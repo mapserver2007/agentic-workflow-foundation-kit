@@ -1532,6 +1532,16 @@ outputs:
       - "check"
       - "scripts"
       - "self"
+  # CLI 許可設定（feature: foundation で条件生成）。プロジェクト側のみ（.cursor/cli.json）。
+  # 個人の許可は ~/.cursor/cli-config.json に置き、生成対象にしない。
+  # bin/foundation-gate をサンドボックス外で実行するための許可を、そのラッパーと同じ条件で生成する。
+  - path: .cursor/cli.json
+    template: cli.json.template
+    mode: render
+    feature: foundation
+    required_sections:
+      - '"allow"'
+      - "Shell(bin/foundation-gate)"
   # agent-workflow docs（feature: agent_workflow で条件生成）。
   # docs/agent-tasks/agent-workflow/ 配下に 6 段階（①〜⑥、①の退出ゲートを内包）+ index + best-practices を生成する。
   # .gitkeep は seed モード（既存ディレクトリがあれば不可侵）。
