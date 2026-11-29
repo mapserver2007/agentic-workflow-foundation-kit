@@ -393,7 +393,7 @@ bin/foundation-gate self
 bin/quality-gate verify
 ```
 
-`agentic-workflow-engine/scripts/generate.py` と `audit.py` を直接呼ぶのは、エンジン単体の検証時だけです。通常の foundation 生成では `run_resolved_engine.py` が upstream metadata と root manifest overlay を解決してから engine を呼びます。`bin/quality-gate` はアプリ品質の公開入口（gen/build/lint/test/verify）、`bin/foundation-gate` は基盤保守の公開入口（generate/audit/check/scripts/self）です（ADR-0001）。
+`agentic-workflow-engine/scripts/generate.py` と `audit.py` を直接呼ぶのは、エンジン単体の検証時だけです。通常の foundation 生成では `run_resolved_engine.py` が upstream metadata と root manifest overlay を解決してから engine を呼びます。`bin/quality-gate` はアプリ品質の公開入口（gen/build/lint/test/verify）、`bin/foundation-gate` は基盤保守の公開入口（generate/audit/check/scripts/self）です。
 
 ## 生成物
 

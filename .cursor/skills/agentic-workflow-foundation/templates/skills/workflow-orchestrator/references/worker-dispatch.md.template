@@ -15,11 +15,11 @@
 | ① | Gate C 検査 | 親直接実行 | — | — | standard: 調査 Subagent 完走後 / deep: deep-thinking 完了後 |
 | ② | — | subagent dispatch | step2_report | generalPurpose | task report + step envelope のみ。source は変更しない |
 | ③ | — | subagent dispatch | step3_implementation | generalPurpose | source / test / report / maintenance-docs/ + step envelope。Domain docs 本体は不可。commit / push 禁止 |
-| ④ | — | subagent dispatch | step4_testing | generalPurpose | test / report + step envelope。`gate_results` は `gen/build/lint/test` の整数 exit code 4キーのみ（文字列ステータス禁止）。application は G-GEN 条件に従って個別実測、foundation は `self` 成功を全4キー `0` へ正規化。commit / push 禁止 |
+| ④ | — | subagent dispatch | step4_testing | generalPurpose | test / report + step envelope。`gate_results` の契約は下記「正式成果物」表 ④。commit / push 禁止 |
 | ⑤ | — | 親直接実行 | —（config 対象外） | — | 親が対話・承認を担当 |
 | ⑥ | — | 親直接実行 | —（config 対象外） | — | maintenance-docs/ 最終確認 + archive |
 
-> **中間 Subagent の制約**: 要求正規化・分析深度判定 Subagent は中間 artifact を**必須で書き出す**（入力が詳しくても省略不可）。最終 step1 envelope は書かない（親が書く）。Subagent から deep-thinking を入れ子起動しない。親は最終 envelope に `normalize_artifact_path` / `depth_triage_artifact_path` を記録する。`gate-artifact.py` が中間 artifact の存在・schema・整合を機械検査する。Step①系 artifact の保持は下記「例外（Step①系）」特則に従う。
+> **中間 Subagent の制約**: 要求正規化・分析深度判定 Subagent は中間 artifact を**必須で書き出す**（入力が詳しくても省略不可）。最終 step1 envelope は親が書き、`normalize_artifact_path` / `depth_triage_artifact_path` を記録する。Subagent から deep-thinking を入れ子起動しない。機械検査は下記「正式成果物」表 ①、保持は下記「例外（Step①系）」特則に従う（詳細は `requirement-analysis/SKILL.md`「中間 Subagent の制約」）。
 
 {{else}}
 | Step | モード | config キー | subagent_type | 書込み責務境界 |
@@ -27,7 +27,7 @@
 | ① | subagent dispatch | step1_investigation | generalPurpose | step envelope のみ。source / report は変更しない |
 | ② | subagent dispatch | step2_report | generalPurpose | task report + step envelope のみ。source は変更しない |
 | ③ | subagent dispatch | step3_implementation | generalPurpose | source / test / report / maintenance-docs/ + step envelope。Domain docs 本体は不可。commit / push 禁止 |
-| ④ | subagent dispatch | step4_testing | generalPurpose | test / report + step envelope。`gate_results` は `gen/build/lint/test` の整数 exit code 4キーのみ（文字列ステータス禁止）。application は G-GEN 条件に従って個別実測、foundation は `self` 成功を全4キー `0` へ正規化。commit / push 禁止 |
+| ④ | subagent dispatch | step4_testing | generalPurpose | test / report + step envelope。`gate_results` の契約は下記「正式成果物」表 ④。commit / push 禁止 |
 | ⑤ | 親直接実行 | —（config 対象外） | — | 親が対話・承認を担当 |
 | ⑥ | 親直接実行 | —（config 対象外） | — | maintenance-docs/ 最終確認 + archive |
 {{/if}}
@@ -40,7 +40,7 @@ Subagent dispatch が指定された Step（①〜④）の worker 責務を、�
 
 各 subagent dispatch ステップで、orchestrator は以下を実行する:
 
-1. Step①の最初の worker dispatch 前に `02-report-creation.md §2.1` の既存命名規約を一度だけ実行して `campaign_slug` を決定・凍結する。要求正規化・深度判定・standard/deep 調査・Step②へ同じ値を渡し、worker は独自に再計算・再命名・再発明せず、親から受領した値を artifact（front matter を含む）へそのまま記録する。Step②は `report_slug = campaign_slug` を必須とする
+1. `campaign_slug` は `02-report-creation.md §2.1`（campaign_slug の凍結契約）に従い、Step①の最初の worker dispatch 前に一度だけ決定・凍結し、Step①の各 worker と Step②へ同じ値を渡す（Step②は `report_slug = campaign_slug` 必須。worker の再計算禁止・artifact への同値記録も同節に従う）
    - `campaign_slug` は report / envelope の命名専用で、campaign の runtime 親 ID ではない。親 = campaign、子 = session の bind は `state.campaign_id` が担う
    - `campaign_id` は sessionStart で mint または handoff から bind し、Red 後の新 session でも再採番しない。tracker は `state.campaign_id` から解決する
 2. `config.yaml > models.{config_key}` からモデルスラグを取得する{{#if requirement_analysis.enabled}}（Step ① は `requirement-analysis/config.yaml` が SoT）{{/if}}
@@ -113,7 +113,7 @@ Step② phase complete 後にだけ、完成レポートのレビューと実装
 
 ## モデル利用不可時の挙動
 
-指定モデルが利用できない場合は、worker 起動前に親が **ABORT** する。フォールバックは行わない。ユーザーに `config.yaml` の該当モデルスラグを修正するよう案内して中止する。起動済み worker の実行時致命エラーは Worker Contract の `status: fatal` として扱う。
+指定モデルが利用できない場合は、worker 起動前に親が **ABORT** する（フォールバックなし）。取り扱いは「Subagent 起動方式」手順 4・5 のとおり。
 
 **例外（Step① deep 経路のみ）**: deep-thinking モデル利用不可の場合は、`requirement-analysis/references/analysis-depth.md` の「deep 起動の前提条件と失敗時動作」に従い、親がユーザーに継続可否を確認する。承認時は standard へフォールバックし、拒否時は `status: blocked` とする。
 

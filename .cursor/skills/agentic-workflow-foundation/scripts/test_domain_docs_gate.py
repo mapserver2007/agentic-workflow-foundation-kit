@@ -19,6 +19,7 @@ sys.path.insert(0, str(ENGINE_DIR))
 import domain_docs_apply as da  # noqa: E402
 import domain_docs_gate as gate  # noqa: E402
 import genlib  # noqa: E402
+from _foundation_assert import _assert, _expect  # noqa: E402
 
 FIXTURE = HERE.parent / "fixtures" / "domain-docs" / "library"
 # domain_docs_apply は Design Doc を自動検知しない。テストでは PO が選んだ体で、このパスを明示する。
@@ -92,21 +93,6 @@ stateDiagram-v2
 
 失敗は `already_taken` を返す。`thing_id` は列名。`GET /things` は文中の例。
 """
-
-
-def _assert(condition: bool, message: str) -> None:
-    if not condition:
-        raise AssertionError(message)
-
-
-def _expect(exc_type: type, label: str, fn) -> Exception:
-    try:
-        fn()
-    except exc_type as exc:
-        return exc
-    except Exception as exc:  # noqa: BLE001
-        raise AssertionError(f"{label}: expected {exc_type.__name__}, got {type(exc).__name__}: {exc}") from exc
-    raise AssertionError(f"{label}: {exc_type.__name__} was not raised")
 
 
 def _ids(report: gate.Report, level: str | None = None) -> list[str]:

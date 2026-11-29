@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -35,6 +36,9 @@ def _load_module(path: Path, name: str):
 
 UPDATE = _load_module(UPDATE_SCRIPT, "test_kit_update_impl")
 RUNNER = _load_module(RUNNER_SCRIPT, "test_kit_update_runner")
+
+
+GATE_STUB = "#!/usr/bin/env bash\nexit 0\n"
 
 
 def _write(root: Path, relative: str, content: str, mode: int | None = None) -> None:
@@ -76,6 +80,37 @@ def _root_manifest(*, code_review: bool = False) -> str:
     )
 
 
+def _seed_kit_clone(clone: Path) -> None:
+    """clone に実物の foundation scripts / engine scripts / updater を複製する。"""
+    for source in (FOUNDATION_SKILL / "scripts", ENGINE_SCRIPTS, UPDATER_SKILL):
+        _copy_tree(ROOT / source, clone / source)
+
+
+def _text(root: Path, relative: str | Path) -> str:
+    return (root / relative).read_text(encoding="utf-8")
+
+
+@contextmanager
+def _fails(kind: type[Exception], message: str, *needles: str, exit_code: int | None = None):
+    """body が kind を送出し、needles を含み、exit_code が一致することを検査する。"""
+    try:
+        yield
+    except kind as exc:
+        for needle in needles:
+            assert needle in str(exc), f"{message}: {needle!r} not in {exc}"
+        if exit_code is not None:
+            assert exc.exit_code == exit_code, f"{message}: exit_code={exc.exit_code}"
+    else:
+        raise AssertionError(message)
+
+
+def _contains(label: str, content: str, present: tuple[str, ...] = (), absent: tuple[str, ...] = ()) -> None:
+    for needle in present:
+        assert needle in content, f"{label}: {needle!r} がない"
+    for needle in absent:
+        assert needle not in content, f"{label}: {needle!r} が残っている"
+
+
 def _fixture(
     *,
     outputs: list[tuple[str, str, str | None]] | None = None,
@@ -105,27 +140,11 @@ def _fixture(
     _write(app, "docs/spec.md", "domain-owned\n")
     _write(app, "docs/DECISIONS.md", "decision-owned\n")
     _write(app, "docs/GOTCHAS.md", "gotcha-owned\n")
-    _write(app, "bin/quality-gate", "#!/usr/bin/env bash\nexit 0\n", 0o755)
+    _write(app, "bin/quality-gate", GATE_STUB, 0o755)
 
     _write(clone, ".cursor/skills/agentic-workflow-foundation/manifest.yaml", _manifest(outputs))
     _write(clone, ".cursor/skills/agentic-workflow-foundation/scripts/run_resolved_engine.py", "")
-    shutil.copytree(
-        ROOT / ".cursor/skills/agentic-workflow-foundation/scripts",
-        clone / ".cursor/skills/agentic-workflow-foundation/scripts",
-        dirs_exist_ok=True,
-        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
-    )
-    shutil.copytree(
-        ROOT / ".cursor/skills/agentic-workflow-engine/scripts",
-        clone / ".cursor/skills/agentic-workflow-engine/scripts",
-        dirs_exist_ok=True,
-        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
-    )
-    shutil.copytree(
-        ROOT / ".cursor/skills/agentic-workflow-update",
-        clone / ".cursor/skills/agentic-workflow-update",
-        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
-    )
+    _seed_kit_clone(clone)
     subprocess.run(["git", "init", "-q"], cwd=clone, check=True)
     subprocess.run(["git", "config", "user.email", "kit-update-test@example.invalid"], cwd=clone, check=True)
     subprocess.run(["git", "config", "user.name", "kit-update-test"], cwd=clone, check=True)
@@ -136,6 +155,28 @@ def _fixture(
     for relative, content in candidate_updates.items():
         _write(work, relative, content)
     return app, clone, work, temp
+
+
+AGENTS_ONLY = {
+    "outputs": [("AGENTS.md", "render", None)],
+    "candidate_updates": {"AGENTS.md": "generated-v2\n"},
+}
+
+
+@contextmanager
+def _sandbox(**kwargs):
+    """`_fixture` を作り、(app, clone, work, base) を渡して必ず片付ける。"""
+    app, clone, work, temp = _fixture(**kwargs)
+    try:
+        yield app, clone, work, Path(temp.name)
+    finally:
+        temp.cleanup()
+
+
+@contextmanager
+def _tmp(prefix: str):
+    with tempfile.TemporaryDirectory(prefix=prefix) as name:
+        yield Path(name)
 
 
 def _revision(clone: Path) -> str:
@@ -149,38 +190,15 @@ def _revision(clone: Path) -> str:
 
 def _worker_contract_fixture(base: Path) -> tuple[Path, Path]:
     """clone 側に worker test/fixture、work 側に生成済み gate を用意する。"""
-    clone_skill = (
-        base
-        / "clone"
-        / ".cursor"
-        / "skills"
-        / "agentic-workflow-foundation"
-    )
+    clone_skill = base / "clone" / FOUNDATION_SKILL
     clone_scripts = clone_skill / "scripts"
     clone_scripts.mkdir(parents=True)
-    shutil.copytree(
-        ROOT / ".cursor/skills/agentic-workflow-foundation/scripts",
-        clone_scripts,
-        dirs_exist_ok=True,
-        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
-    )
-    shutil.copytree(
-        ROOT / ".cursor/skills/agentic-workflow-foundation/fixtures",
-        clone_skill / "fixtures",
-    )
+    _copy_tree(ROOT / FOUNDATION_SKILL / "scripts", clone_scripts)
+    shutil.copytree(ROOT / FOUNDATION_SKILL / "fixtures", clone_skill / "fixtures")
 
     work_root = base / "work"
     work_root.mkdir()
-    step_templates = (
-        ROOT
-        / ".cursor"
-        / "skills"
-        / "agentic-workflow-foundation"
-        / "templates"
-        / "docs"
-        / "agent-tasks"
-        / "agent-workflow"
-    )
+    step_templates = ROOT / FOUNDATION_SKILL / "templates/docs/agent-tasks/agent-workflow"
     step_docs = work_root / "docs/agent-tasks/agent-workflow"
     step_docs.mkdir(parents=True)
     for index, name in enumerate(
@@ -198,17 +216,7 @@ def _worker_contract_fixture(base: Path) -> tuple[Path, Path]:
 def _install_worker_gate(work_root: Path) -> Path:
     gate = work_root / ".cursor/skills/session-handover/scripts/gate-artifact.py"
     gate.parent.mkdir(parents=True)
-    template = (
-        ROOT
-        / ".cursor"
-        / "skills"
-        / "agentic-workflow-foundation"
-        / "templates"
-        / "skills"
-        / "session-handover"
-        / "scripts"
-        / "gate-artifact.py.template"
-    )
+    template = ROOT / FOUNDATION_SKILL / "templates/skills/session-handover/scripts/gate-artifact.py.template"
     gate.write_text(
         template.read_text(encoding="utf-8").replace(
             "{{agent_workflow.artifact.envelope.parser_missing_exit}}",
@@ -278,8 +286,7 @@ def test_public_fetch_contract() -> None:
 
 
 def test_consumer_plan_and_apply_sync_kit_body_except_updater() -> None:
-    app, clone, work, temp = _fixture()
-    try:
+    with _sandbox() as (app, clone, work, _):
         roots = (FOUNDATION_SKILL, Path(".cursor/skills/agentic-workflow-engine"))
         plan = _plan(app, clone, work, kit_body_roots=roots)
         paths = {item["path"] for item in plan["changes"]}
@@ -296,7 +303,7 @@ def test_consumer_plan_and_apply_sync_kit_body_except_updater() -> None:
         assert not plan["blocking_issues"], plan
         UPDATE._validate_plan(plan, app, plan["plan_digest"])
         UPDATE._apply_plan(plan)
-        assert (app / "AGENTS.md").read_text(encoding="utf-8") == "generated-v2\n"
+        assert _text(app, "AGENTS.md") == "generated-v2\n"
         assert (app / ".cursor/agentic-workflow-update.lock.yaml").is_file()
         assert _read_tree(app / FOUNDATION_SKILL) == _read_tree(clone / FOUNDATION_SKILL)
         assert _read_tree(app / ".cursor/skills/agentic-workflow-engine") == _read_tree(
@@ -304,26 +311,20 @@ def test_consumer_plan_and_apply_sync_kit_body_except_updater() -> None:
         )
         assert not (app / UPDATER_SKILL).exists()
         UPDATE._run_application_validation(app, clone, app / "manifest.yaml")
-    finally:
-        temp.cleanup()
 
 
 def test_empty_kit_body_roots_leave_kit_body_untouched() -> None:
-    app, clone, work, temp = _fixture()
-    try:
+    with _sandbox() as (app, clone, work, _):
         plan = _plan(app, clone, work)
         assert plan["kit_body_roots"] == []
         assert plan["post_apply_check"] is False
         assert not any(item["kind"] == "kit_body" for item in plan["changes"])
         UPDATE._apply_plan(plan)
         assert not (app / FOUNDATION_SKILL).exists()
-    finally:
-        temp.cleanup()
 
 
 def test_plan_creates_lock_when_cursor_directory_is_absent() -> None:
-    app, clone, work, temp = _fixture()
-    try:
+    with _sandbox() as (app, clone, work, _):
         cursor = work / ".cursor"
         if cursor.exists():
             shutil.rmtree(cursor)
@@ -333,8 +334,6 @@ def test_plan_creates_lock_when_cursor_directory_is_absent() -> None:
         assert (work / lock).is_file()
         assert lock in {item["path"] for item in plan["changes"]}
         assert not plan["blocking_issues"], plan
-    finally:
-        temp.cleanup()
 
 
 def test_resolved_catalog_applies_overlay_features() -> None:
@@ -342,18 +341,15 @@ def test_resolved_catalog_applies_overlay_features() -> None:
         ("AGENTS.md", "render", None),
         ("optional.md", "render", "code_review"),
     ]
-    app, clone, work, temp = _fixture(
+    with _sandbox(
         outputs=outputs,
         candidate_updates={"AGENTS.md": "generated-v2\n"},
         app_manifest=_root_manifest(code_review=False),
-    )
-    try:
+    ) as (app, clone, work, _):
         plan = _plan(app, clone, work)
         catalog_paths = {item["path"] for item in plan["catalog"]}
         assert "AGENTS.md" in catalog_paths
         assert "optional.md" not in catalog_paths
-    finally:
-        temp.cleanup()
 
 
 def test_split_mode_is_not_in_catalog_and_blueprint_is_denied() -> None:
@@ -373,23 +369,16 @@ def test_split_mode_is_not_in_catalog_and_blueprint_is_denied() -> None:
 
 
 def test_initial_adopt_does_not_infer_orphans() -> None:
-    app, clone, work, temp = _fixture()
-    try:
+    with _sandbox() as (app, clone, work, _):
         _write(app, "legacy-project-owned.md", "keep\n")
         plan = _plan(app, clone, work)
         assert plan["baseline"] == "adopt"
         assert plan["orphan"] == []
         assert "KU-ORPHAN-001" not in plan["blocking_issues"]
-    finally:
-        temp.cleanup()
 
 
 def test_lock_catalog_detects_removed_managed_output() -> None:
-    app, clone, work, temp = _fixture(
-        outputs=[("AGENTS.md", "render", None)],
-        candidate_updates={"AGENTS.md": "generated-v2\n"},
-    )
-    try:
+    with _sandbox(**AGENTS_ONLY) as (app, clone, work, _):
         _write(app, "removed-managed.md", "old\n")
         _write(
             app,
@@ -405,16 +394,10 @@ def test_lock_catalog_detects_removed_managed_output() -> None:
         assert plan["orphan"] == ["removed-managed.md"]
         assert plan["retirement"] is None
         assert "KU-ORPHAN-001" in plan["blocking_issues"]
-        try:
+        with _fails(UPDATE.UpdateError, "未指定の orphan が apply 検証を通過した", "KU-ORPHAN-001"):
             UPDATE._validate_plan(plan, app, plan["plan_digest"])
-        except UPDATE.UpdateError as exc:
-            assert "KU-ORPHAN-001" in str(exc)
-        else:
-            raise AssertionError("未指定の orphan が apply 検証を通過した")
         assert (app / "removed-managed.md").is_file()
-        assert (app / "docs/spec.md").read_text(encoding="utf-8") == "domain-owned\n"
-    finally:
-        temp.cleanup()
+        assert _text(app, "docs/spec.md") == "domain-owned\n"
 
 
 def _write_removed_lock(app: Path, clone: Path, relative: str = "removed-managed.md") -> None:
@@ -430,63 +413,45 @@ def _write_removed_lock(app: Path, clone: Path, relative: str = "removed-managed
     )
 
 
-def test_retire_keep_leaves_file_and_drops_lock() -> None:
-    app, clone, work, temp = _fixture(
-        outputs=[("AGENTS.md", "render", None)],
-        candidate_updates={"AGENTS.md": "generated-v2\n"},
-    )
-    try:
+def _retire_check(retirement: str) -> None:
+    """keep / delete 共通。差分は削除 change の有無・catalog 除外・旧ファイルの残存のみ。"""
+    keep = retirement == "keep"
+    with _sandbox(**AGENTS_ONLY) as (app, clone, work, _):
         _write(app, "removed-managed.md", "local-edit\n")
         _write(app, "app-owned.md", "owned\n")
         _write_removed_lock(app, clone)
-        plan = _plan(app, clone, work, retirement="keep")
-        assert plan["retirement"] == "keep"
+        plan = _plan(app, clone, work, retirement=retirement)
+        assert plan["retirement"] == retirement
         assert "KU-ORPHAN-001" not in plan["blocking_issues"]
-        assert not any(item["path"] == "removed-managed.md" for item in plan["catalog"])
-        assert not any(
+        deleted = any(
             item["path"] == "removed-managed.md" and item.get("action") == "delete"
             for item in plan["changes"]
         )
+        assert deleted is not keep, f"{retirement}: 削除 change の有無が不正 ({deleted})"
+        if keep:
+            assert not any(item["path"] == "removed-managed.md" for item in plan["catalog"])
         UPDATE._validate_plan(plan, app, plan["plan_digest"])
         UPDATE._apply_plan(plan)
-        assert (app / "removed-managed.md").read_text(encoding="utf-8") == "local-edit\n"
-        assert (app / "app-owned.md").read_text(encoding="utf-8") == "owned\n"
-        assert (app / "docs/spec.md").read_text(encoding="utf-8") == "domain-owned\n"
-    finally:
-        temp.cleanup()
+        assert (app / "removed-managed.md").exists() is keep, retirement
+        if keep:
+            assert _text(app, "removed-managed.md") == "local-edit\n"
+        assert _text(app, "app-owned.md") == "owned\n"
+        assert _text(app, "docs/spec.md") == "domain-owned\n"
+
+
+def test_retire_keep_leaves_file_and_drops_lock() -> None:
+    _retire_check("keep")
 
 
 def test_retire_delete_removes_only_former_managed_file() -> None:
-    app, clone, work, temp = _fixture(
-        outputs=[("AGENTS.md", "render", None)],
-        candidate_updates={"AGENTS.md": "generated-v2\n"},
-    )
-    try:
-        _write(app, "removed-managed.md", "local-edit\n")
-        _write(app, "app-owned.md", "owned\n")
-        _write_removed_lock(app, clone)
-        plan = _plan(app, clone, work, retirement="delete")
-        assert plan["retirement"] == "delete"
-        assert "KU-ORPHAN-001" not in plan["blocking_issues"]
-        assert any(
-            item["path"] == "removed-managed.md" and item.get("action") == "delete"
-            for item in plan["changes"]
-        )
-        UPDATE._validate_plan(plan, app, plan["plan_digest"])
-        UPDATE._apply_plan(plan)
-        assert not (app / "removed-managed.md").exists()
-        assert (app / "app-owned.md").read_text(encoding="utf-8") == "owned\n"
-        assert (app / "docs/spec.md").read_text(encoding="utf-8") == "domain-owned\n"
-    finally:
-        temp.cleanup()
+    _retire_check("delete")
 
 
 def test_retire_delete_renames_by_removing_old_path_only() -> None:
-    app, clone, work, temp = _fixture(
+    with _sandbox(
         outputs=[("docs/new-guide.md", "render", None)],
         candidate_updates={"docs/new-guide.md": "same-bytes\n"},
-    )
-    try:
+    ) as (app, clone, work, _):
         _write(app, "docs/old-guide.md", "same-bytes\n")
         _write_removed_lock(app, clone, "docs/old-guide.md")
         plan = _plan(app, clone, work, retirement="delete")
@@ -495,26 +460,14 @@ def test_retire_delete_renames_by_removing_old_path_only() -> None:
         ]
         UPDATE._apply_plan(plan)
         assert not (app / "docs/old-guide.md").exists()
-        assert (app / "docs/new-guide.md").read_text(encoding="utf-8") == "same-bytes\n"
-        assert (app / "docs/spec.md").read_text(encoding="utf-8") == "domain-owned\n"
-    finally:
-        temp.cleanup()
+        assert _text(app, "docs/new-guide.md") == "same-bytes\n"
+        assert _text(app, "docs/spec.md") == "domain-owned\n"
 
 
 def test_retire_without_targets_is_fatal() -> None:
-    app, clone, work, temp = _fixture(
-        outputs=[("AGENTS.md", "render", None)],
-        candidate_updates={"AGENTS.md": "generated-v2\n"},
-    )
-    try:
-        try:
+    with _sandbox(**AGENTS_ONLY) as (app, clone, work, _):
+        with _fails(UPDATE.FatalUpdateError, "解消対象がない retirement が受理された", "KU-ORPHAN-001"):
             _plan(app, clone, work, retirement="keep")
-        except UPDATE.FatalUpdateError as exc:
-            assert "KU-ORPHAN-001" in str(exc)
-        else:
-            raise AssertionError("解消対象がない retirement が受理された")
-    finally:
-        temp.cleanup()
 
 
 def test_split_index_paths_come_only_from_split_outputs() -> None:
@@ -532,29 +485,18 @@ def test_split_index_paths_come_only_from_split_outputs() -> None:
 
 def test_render_to_split_transfer_is_not_orphan() -> None:
     """以前の kit では docs/tech-stack.md が render だった。split の索引へ所有が移っただけなので orphan にしない。"""
-    outputs = [("AGENTS.md", "render", None)]
-    split_manifest = _manifest(outputs) + (
-        '  - path: "docs/tech-stack/"\n'
-        '    template: "docs/tech-stack.md.template"\n'
-        "    mode: split\n"
-        '    index_path: "docs/tech-stack.md"\n'
-    )
     # 対照: split の出力が無ければ、旧 lock にだけあるパスは従来どおり orphan（検知の経路が生きている）。
-    app, clone, work, temp = _fixture(outputs=outputs, candidate_updates={"AGENTS.md": "generated-v2\n"})
-    try:
+    with _sandbox(**AGENTS_ONLY) as (app, clone, work, base):
         _write(app, "docs/tech-stack.md", "old-render\n")
         _write_removed_lock(app, clone, "docs/tech-stack.md")
         plan = _plan(app, clone, work)
         assert plan["orphan"] == ["docs/tech-stack.md"], plan["orphan"]
         assert "KU-ORPHAN-001" in plan["blocking_issues"]
-    finally:
-        temp.cleanup()
     # split の索引になったパスは、orphan にも削除にもしない。
-    app, clone, work, temp = _fixture(outputs=outputs, candidate_updates={"AGENTS.md": "generated-v2\n"})
-    try:
+    with _sandbox(**AGENTS_ONLY) as (app, clone, work, base):
         _write(app, "docs/tech-stack.md", "old-render\n")
         _write_removed_lock(app, clone, "docs/tech-stack.md")
-        _write(clone, ".cursor/skills/agentic-workflow-foundation/manifest.yaml", split_manifest)
+        _write(clone, f"{FOUNDATION_SKILL}/manifest.yaml", _split_manifest(AGENTS_ONLY["outputs"]))
         plan = _plan(app, clone, work)
         assert plan["orphan"] == [], plan["orphan"]
         assert plan["rename_candidates"] == [], plan["rename_candidates"]
@@ -563,88 +505,60 @@ def test_render_to_split_transfer_is_not_orphan() -> None:
         assert not any(item["path"] == "docs/tech-stack.md" for item in plan["catalog"])
         UPDATE._validate_plan(plan, app, plan["plan_digest"])
         UPDATE._apply_plan(plan)
-        assert (app / "docs/tech-stack.md").read_text(encoding="utf-8") == "old-render\n"
-        assert (app / "AGENTS.md").read_text(encoding="utf-8") == "generated-v2\n"
+        assert _text(app, "docs/tech-stack.md") == "old-render\n"
+        assert _text(app, "AGENTS.md") == "generated-v2\n"
         # 解消対象が無いので、retirement の指定は致命的エラー（delete でも新索引を消す変更は作らない）。
-        try:
+        with _fails(UPDATE.FatalUpdateError, "所有移管のパスに retirement=delete が受理された", "KU-ORPHAN-001"):
             _plan(app, clone, work, retirement="delete")
-        except UPDATE.FatalUpdateError as exc:
-            assert "KU-ORPHAN-001" in str(exc)
-        else:
-            raise AssertionError("所有移管のパスに retirement=delete が受理された")
-    finally:
-        temp.cleanup()
+
+
+def _app_repo(base: Path) -> Path:
+    app = base / "app"
+    (app / ".git").mkdir(parents=True)
+    return app
+
+
+def _assert_stops_before_fetch(app: Path, message: str, *extra: str) -> None:
+    """plan が fetch に到達せず exit 2 で止まることを検査する（呼び出し有無も確認）。"""
+    called = False
+
+    def fail_fetch(_clone: Path) -> dict:
+        nonlocal called
+        called = True
+        raise AssertionError(message)
+
+    with patch.object(UPDATE, "_fetch_kit", side_effect=fail_fetch):
+        assert UPDATE.main(["plan", "--app-root", str(app), *extra]) == 2, message
+    assert not called, message
 
 
 def test_overlay_preflight_happens_before_fetch() -> None:
-    with tempfile.TemporaryDirectory(prefix="kit-update-preflight-") as temp_dir:
-        app = Path(temp_dir) / "app"
-        (app / ".git").mkdir(parents=True)
-        called = False
-
-        def fail_fetch(_clone: Path) -> dict:
-            nonlocal called
-            called = True
-            raise AssertionError("fetch が overlay preflight より先に実行された")
-
-        with patch.object(UPDATE, "_fetch_kit", side_effect=fail_fetch):
-            result = UPDATE.main(["plan", "--app-root", str(app)])
-        assert result == 2
-        assert not called
+    with _tmp("kit-update-preflight-") as base:
+        _assert_stops_before_fetch(_app_repo(base), "fetch が overlay preflight より先に実行された")
 
 
 def test_malformed_overlay_stops_before_fetch() -> None:
-    with tempfile.TemporaryDirectory(prefix="kit-update-preflight-yaml-") as temp_dir:
-        app = Path(temp_dir) / "app"
-        (app / ".git").mkdir(parents=True)
-        (app / "manifest.yaml").write_text(
-            "project:\n  malformed: [\n",
-            encoding="utf-8",
-        )
-        with patch.object(
-            UPDATE,
-            "_fetch_kit",
-            side_effect=AssertionError("malformed overlay の後に fetch が呼ばれた"),
-        ):
-            assert UPDATE.main(["plan", "--app-root", str(app)]) == 2
+    with _tmp("kit-update-preflight-yaml-") as base:
+        app = _app_repo(base)
+        _write(app, "manifest.yaml", "project:\n  malformed: [\n")
+        _assert_stops_before_fetch(app, "malformed overlay の後に fetch が呼ばれた")
 
 
 def test_divergent_external_overlay_stops_before_fetch() -> None:
-    with tempfile.TemporaryDirectory(prefix="kit-update-overlay-") as temp_dir:
-        base = Path(temp_dir)
-        app = base / "app"
-        (app / ".git").mkdir(parents=True)
+    with _tmp("kit-update-overlay-") as base:
+        app = _app_repo(base)
         _write(app, "manifest.yaml", _root_manifest())
-        overlay = base / "overlay.yaml"
         _write(base, "overlay.yaml", _root_manifest(code_review=True))
         before = (app / "manifest.yaml").read_bytes()
-        with patch.object(
-            UPDATE,
-            "_fetch_kit",
-            side_effect=AssertionError("不一致 overlay の後に fetch が呼ばれた"),
-        ):
-            assert (
-                UPDATE.main(
-                    [
-                        "plan",
-                        "--app-root",
-                        str(app),
-                        "--root-manifest",
-                        str(overlay),
-                    ]
-                )
-                == 2
-            )
+        _assert_stops_before_fetch(app, "不一致 overlay の後に fetch が呼ばれた", "--root-manifest", str(base / "overlay.yaml"))
         assert (app / "manifest.yaml").read_bytes() == before
 
 
 def test_same_digest_overlay_copies_work_tree_only() -> None:
-    with tempfile.TemporaryDirectory(prefix="kit-update-overlay-same-") as temp_dir:
-        base = Path(temp_dir)
-        app = base / "app"
+    with _tmp("kit-update-overlay-same-") as base:
+        app = _app_repo(base)
         work = base / "work"
         overlay = base / "overlay.yaml"
-        (app / ".git").mkdir(parents=True)
         _write(app, "manifest.yaml", _root_manifest())
         _write(app, "AGENTS.md", "owned\n")
         _write(base, "overlay.yaml", _root_manifest())
@@ -656,47 +570,29 @@ def test_same_digest_overlay_copies_work_tree_only() -> None:
 
 
 def test_plan_digest_and_preimage_reject_unapproved_apply() -> None:
-    app, clone, work, temp = _fixture()
-    try:
+    with _sandbox() as (app, clone, work, _):
         plan = _plan(app, clone, work)
-        try:
+        with _fails(UPDATE.UpdateError, "未承認 plan が受理された", "KU-PREIMAGE-001"):
             UPDATE._validate_plan(plan, app, "unapproved")
-        except UPDATE.UpdateError as exc:
-            assert "KU-PREIMAGE-001" in str(exc)
-        else:
-            raise AssertionError("未承認 plan が受理された")
-        (app / "AGENTS.md").write_text("changed-after-plan\n", encoding="utf-8")
-        try:
+        _write(app, "AGENTS.md", "changed-after-plan\n")
+        with _fails(UPDATE.UpdateError, "preimage drift が受理された", "KU-PREIMAGE-001"):
             UPDATE._apply_plan(plan)
-        except UPDATE.UpdateError as exc:
-            assert "KU-PREIMAGE-001" in str(exc)
-        else:
-            raise AssertionError("preimage drift が受理された")
-    finally:
-        temp.cleanup()
 
 
 def test_dirty_clone_updater_is_rejected_after_plan() -> None:
-    app, clone, work, temp = _fixture()
-    try:
+    with _sandbox() as (app, clone, work, _):
         plan = _plan(app, clone, work)
         updater = clone / ".cursor/skills/agentic-workflow-update/SKILL.md"
         updater.write_text("tampered\n", encoding="utf-8")
-        try:
+        with _fails(UPDATE.UpdateError, "plan 後に変更された host updater が受理された", "KU-PREIMAGE-001"):
             UPDATE._validate_plan(plan, app, plan["plan_digest"])
-        except UPDATE.UpdateError as exc:
-            assert "KU-PREIMAGE-001" in str(exc)
-        else:
-            raise AssertionError("plan 後に変更された host updater が受理された")
-    finally:
-        temp.cleanup()
 
 
 def test_root_separation_rejects_app_overlap() -> None:
-    with tempfile.TemporaryDirectory(prefix="kit-update-root-scope-") as temp_dir:
-        app = Path(temp_dir) / "app"
-        clone = Path(temp_dir) / "clone"
-        work = Path(temp_dir) / "work"
+    with _tmp("kit-update-root-scope-") as temp_dir:
+        app = temp_dir / "app"
+        clone = temp_dir / "clone"
+        work = temp_dir / "work"
         app.mkdir()
         UPDATE._validate_root_separation(app, clone, work, None)
         for bad_clone, bad_work, bad_plan in (
@@ -704,30 +600,23 @@ def test_root_separation_rejects_app_overlap() -> None:
             (clone, app / "candidate", None),
             (clone, work, app / "plan.json"),
         ):
-            try:
+            with _fails(UPDATE.FatalUpdateError, "対象アプリと重なる updater path が受理された", "KU-SCOPE-001"):
                 UPDATE._validate_root_separation(app, bad_clone, bad_work, bad_plan)
-            except UPDATE.FatalUpdateError as exc:
-                assert "KU-SCOPE-001" in str(exc)
-            else:
-                raise AssertionError("対象アプリと重なる updater path が受理された")
 
 
 def test_domain_path_mode_change_is_blocked() -> None:
-    app, clone, work, temp = _fixture(
+    with _sandbox(
         outputs=[("docs/spec.md", "render", None)],
         candidate_updates={"docs/spec.md": "upstream-overwrite\n"},
-    )
-    try:
+    ) as (app, clone, work, _):
         plan = _plan(app, clone, work)
         assert "docs/spec.md" in {item["path"] for item in plan["changes"]}
         assert "KU-DENY-001" in plan["blocking_issues"]
-    finally:
-        temp.cleanup()
 
 
 def test_malformed_plan_root_is_exit_2() -> None:
-    with tempfile.TemporaryDirectory(prefix="kit-update-plan-schema-") as temp_dir:
-        plan = Path(temp_dir) / "plan.json"
+    with _tmp("kit-update-plan-schema-") as temp_dir:
+        plan = temp_dir / "plan.json"
         plan.write_text("[]\n", encoding="utf-8")
         assert (
             UPDATE.main(
@@ -744,138 +633,97 @@ def test_malformed_plan_root_is_exit_2() -> None:
 
 
 def test_apply_lock_does_not_follow_symlink() -> None:
-    app, _clone, _work, temp = _fixture()
-    lock_path = (
-        Path(tempfile.gettempdir())
-        / f"agentic-workflow-update-{hashlib.sha256(str(app.resolve()).encode()).hexdigest()[:24]}.lock"
-    )
-    try:
-        victim = Path(temp.name) / "victim"
+    with _sandbox() as (app, _clone, _work, base):
+        lock_path = (
+            Path(tempfile.gettempdir())
+            / f"agentic-workflow-update-{hashlib.sha256(str(app.resolve()).encode()).hexdigest()[:24]}.lock"
+        )
+        victim = base / "victim"
         victim.write_text("safe\n", encoding="utf-8")
-        if lock_path.is_symlink() or lock_path.exists():
-            lock_path.unlink()
-        lock_path.symlink_to(victim)
         try:
-            with UPDATE._app_apply_lock(app):
-                raise AssertionError("symlink の apply lock が受理された")
-        except UPDATE.FatalUpdateError as exc:
-            assert "apply lock" in str(exc)
-        assert victim.read_text(encoding="utf-8") == "safe\n"
-    finally:
-        if lock_path.is_symlink() or lock_path.exists():
-            lock_path.unlink()
-        temp.cleanup()
+            if lock_path.is_symlink() or lock_path.exists():
+                lock_path.unlink()
+            lock_path.symlink_to(victim)
+            with _fails(UPDATE.FatalUpdateError, "symlink の apply lock が受理された", "apply lock"):
+                with UPDATE._app_apply_lock(app):
+                    pass
+            assert victim.read_text(encoding="utf-8") == "safe\n"
+        finally:
+            if lock_path.is_symlink() or lock_path.exists():
+                lock_path.unlink()
 
 
 def test_unchanged_catalog_is_rechecked_at_apply() -> None:
-    app, clone, work, temp = _fixture(
+    with _sandbox(
         outputs=[("AGENTS.md", "render", None), ("README.md", "render", None)],
         candidate_updates={"AGENTS.md": "generated-v2\n", "README.md": "stable\n"},
-    )
-    try:
+    ) as (app, clone, work, _):
         _write(app, "README.md", "stable\n")
         plan = _plan(app, clone, work)
         assert "README.md" not in {item["path"] for item in plan["changes"]}
         _write(app, "README.md", "tampered\n")
-        try:
+        with _fails(UPDATE.UpdateError, "計画後の未変更ファイル改変が適用された", "KU-PREIMAGE-001", "README.md"):
             UPDATE._apply_plan(plan)
-        except UPDATE.UpdateError as exc:
-            assert "KU-PREIMAGE-001" in str(exc)
-            assert "README.md" in str(exc)
-        else:
-            raise AssertionError("計画後の未変更ファイル改変が適用された")
-        assert (app / "AGENTS.md").read_text(encoding="utf-8") == "generated-v1\n"
-    finally:
-        temp.cleanup()
+        assert _text(app, "AGENTS.md") == "generated-v1\n"
 
 
 def test_tampered_plan_cannot_apply_denied_path() -> None:
-    app, clone, work, temp = _fixture(
+    with _sandbox(
         outputs=[("docs/spec.md", "render", None)],
         candidate_updates={"docs/spec.md": "upstream-overwrite\n"},
-    )
-    try:
+    ) as (app, clone, work, _):
         plan = _plan(app, clone, work)
         plan["blocking_issues"] = []
         protected = plan.get("protected")
         if isinstance(protected, dict):
             protected.pop("docs/spec.md", None)
-        try:
+        with _fails(UPDATE.UpdateError, "保護対象の改ざん plan が適用された", "KU-DENY-001"):
             UPDATE._apply_plan(plan)
-        except UPDATE.UpdateError as exc:
-            assert "KU-DENY-001" in str(exc)
-        else:
-            raise AssertionError("保護対象の改ざん plan が適用された")
-        assert (app / "docs/spec.md").read_text(encoding="utf-8") == "domain-owned\n"
-    finally:
-        temp.cleanup()
+        assert _text(app, "docs/spec.md") == "domain-owned\n"
 
 
 def test_schema_mismatch_and_bad_relative_path_are_fatal() -> None:
-    app, clone, work, temp = _fixture()
-    try:
+    with _sandbox() as (app, clone, work, _):
         plan = _plan(app, clone, work)
         plan["schema_version"] = 99
         plan["plan_digest"] = UPDATE._plan_digest(plan)
-        try:
+        with _fails(UPDATE.FatalUpdateError, "schema 不一致が致命的エラーにならなかった", "schema", exit_code=2):
             UPDATE._validate_plan(plan, app, plan["plan_digest"])
-        except UPDATE.FatalUpdateError as exc:
-            assert exc.exit_code == 2
-            assert "schema" in str(exc)
-        else:
-            raise AssertionError("schema 不一致が致命的エラーにならなかった")
-    finally:
-        temp.cleanup()
-    try:
+    with _fails(UPDATE.FatalUpdateError, "不正な相対パスが致命的エラーにならなかった", "KU-SCOPE-001", exit_code=2):
         UPDATE._safe_rel("../outside")
-    except UPDATE.FatalUpdateError as exc:
-        assert exc.exit_code == 2
-        assert "KU-SCOPE-001" in str(exc)
-    else:
-        raise AssertionError("不正な相対パスが致命的エラーにならなかった")
 
 
 def test_ephemeral_cleanup_rejects_symlink_root() -> None:
-    with tempfile.TemporaryDirectory(prefix="kit-update-ephemeral-link-") as temp_dir:
-        base = Path(temp_dir)
+    with _tmp("kit-update-ephemeral-link-") as base:
         victim = base / "victim"
         victim.mkdir()
-        (victim / "keep.txt").write_text("keep\n", encoding="utf-8")
+        _write(victim, "keep.txt", "keep\n")
         (victim / UPDATE.OWNED_ROOT_MARKER).write_text("owned\n", encoding="utf-8")
         link = base / "link"
         link.symlink_to(victim, target_is_directory=True)
-        try:
+        with _fails(UPDATE.UpdateError, "symlink temp が削除された", "symlink"):
             UPDATE._cleanup_ephemeral_root({"ephemeral_root": str(link)})
-        except UPDATE.UpdateError as exc:
-            assert "symlink" in str(exc)
-        else:
-            raise AssertionError("symlink temp が削除された")
         assert (victim / "keep.txt").is_file()
 
 
 def test_host_source_symlink_is_rejected() -> None:
-    with tempfile.TemporaryDirectory(prefix="kit-update-host-link-") as temp_dir:
-        base = Path(temp_dir)
+    with _tmp("kit-update-host-link-") as base:
         source = base / "source"
         source.mkdir()
-        (source / "SKILL.md").write_text("skill\n", encoding="utf-8")
+        _write(source, "SKILL.md", "skill\n")
         link = base / "link"
         link.symlink_to(source)
         host = base / "host"
-        try:
+        with _fails(UPDATE.HostInstallError, "symlink 正本が受理された", "symlink"):
             UPDATE.stage_host_updater(link, host)
-        except UPDATE.HostInstallError as exc:
-            assert "symlink" in str(exc)
-        else:
-            raise AssertionError("symlink 正本が受理された")
         assert not (host / "agentic-workflow-update").exists()
 
 
 def test_host_lock_rejects_symlink_and_serializes() -> None:
-    with tempfile.TemporaryDirectory(prefix="kit-update-host-lock-") as temp_dir:
-        base = Path(temp_dir) / "host"
+    with _tmp("kit-update-host-lock-") as temp_dir:
+        base = temp_dir / "host"
         base.mkdir()
-        victim = Path(temp_dir) / "victim"
+        victim = temp_dir / "victim"
         victim.write_text("safe\n", encoding="utf-8")
         lock = base / ".agentic-workflow-update.lock"
         lock.symlink_to(victim)
@@ -913,8 +761,8 @@ def test_host_lock_rejects_symlink_and_serializes() -> None:
 
 
 def test_worker_contract_missing_step_docs_is_exit_2() -> None:
-    with tempfile.TemporaryDirectory(prefix="kit-update-missing-steps-") as temp_dir:
-        work_root = Path(temp_dir)
+    with _tmp("kit-update-missing-steps-") as temp_dir:
+        work_root = temp_dir
         _install_worker_gate(work_root)
         env = dict(os.environ)
         env["AGENTIC_WORKFLOW_WORK_ROOT"] = str(work_root)
@@ -929,55 +777,34 @@ def test_worker_contract_missing_step_docs_is_exit_2() -> None:
 
 
 def test_owned_temp_cleanup_requires_marker() -> None:
-    with tempfile.TemporaryDirectory(prefix="kit-update-cleanup-") as temp_dir:
-        root = Path(temp_dir) / "owned"
+    with _tmp("kit-update-cleanup-") as temp_dir:
+        root = temp_dir / "owned"
         root.mkdir()
         plan = {"ephemeral_root": str(root)}
-        try:
+        with _fails(UPDATE.UpdateError, "marker なし temp が削除された", "KU-SCOPE-001"):
             UPDATE._cleanup_ephemeral_root(plan)
-        except UPDATE.UpdateError as exc:
-            assert "KU-SCOPE-001" in str(exc)
-        else:
-            raise AssertionError("marker なし temp が削除された")
         (root / UPDATE.OWNED_ROOT_MARKER).write_text("owned\n", encoding="utf-8")
         UPDATE._cleanup_ephemeral_root(plan)
         assert not root.exists()
 
 
 def test_subprocess_error_keeps_exit_and_stderr() -> None:
-    try:
+    with _fails(UPDATE.CommandUpdateError, "subprocess failure が受理された", "exit 2", exit_code=2):
         UPDATE._run(
             [sys.executable, "-c", "import sys; print('diagnostic', file=sys.stderr); sys.exit(2)"],
             Path.cwd(),
         )
-    except UPDATE.CommandUpdateError as exc:
-        assert exc.exit_code == 2
-        assert "exit 2" in str(exc)
-    else:
-        raise AssertionError("subprocess failure が受理された")
 
 
 def test_candidate_validation_scopes_seed_audit() -> None:
-    with tempfile.TemporaryDirectory(prefix="kit-update-audit-scope-") as temp_dir:
-        base = Path(temp_dir)
+    with _tmp("kit-update-audit-scope-") as base:
         clone = base / "clone"
         work = base / "work"
-        runner = clone / ".cursor/skills/agentic-workflow-foundation/scripts/run_resolved_engine.py"
-        seed = clone / ".cursor/skills/agentic-workflow-foundation/manifest.yaml"
-        (runner.parent).mkdir(parents=True)
-        seed.parent.mkdir(parents=True, exist_ok=True)
-        runner.write_text("", encoding="utf-8")
-        seed.write_text("version: 1\n", encoding="utf-8")
-        (clone / ".cursor/skills/agentic-workflow-engine").mkdir(parents=True)
-        (clone / ".cursor/skills/agentic-workflow-foundation/scripts").mkdir(
-            parents=True,
-            exist_ok=True,
-        )
-        (work / "manifest.yaml").parent.mkdir(parents=True)
-        (work / "manifest.yaml").write_text("version: 1\n", encoding="utf-8")
-        gate = work / "bin/quality-gate"
-        gate.parent.mkdir()
-        gate.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+        _write(clone, f"{FOUNDATION_SKILL}/scripts/run_resolved_engine.py", "")
+        _write(clone, f"{FOUNDATION_SKILL}/manifest.yaml", "version: 1\n")
+        (clone / ENGINE_SCRIPTS.parent).mkdir(parents=True)
+        _write(work, "manifest.yaml", "version: 1\n")
+        _write(work, "bin/quality-gate", GATE_STUB)
 
         calls: list[list[str]] = []
 
@@ -1009,18 +836,13 @@ def test_candidate_validation_scopes_seed_audit() -> None:
                 raise UPDATE.CommandUpdateError("audit failed", 1)
 
         with patch.object(UPDATE, "_run", side_effect=fail_on_audit):
-            try:
+            with _fails(UPDATE.CommandUpdateError, "audit failure が quality gate へ進行した", exit_code=1):
                 UPDATE._run_candidate_validation(clone, work)
-            except UPDATE.CommandUpdateError as exc:
-                assert exc.exit_code == 1
-            else:
-                raise AssertionError("audit failure が quality gate へ進行した")
         assert len(calls) == 3
 
 
 def test_candidate_validation_rehearses_existing_seed() -> None:
-    with tempfile.TemporaryDirectory(prefix="kit-update-rehearsal-") as temp_dir:
-        base = Path(temp_dir)
+    with _tmp("kit-update-rehearsal-") as base:
         clone = base / "clone"
         work = base / "work"
         seed_dir = clone / ".cursor/skills/agentic-workflow-foundation"
@@ -1048,43 +870,20 @@ outputs:
       - KIT-SEED-SECTION
 """,
         )
-        foundation_scripts = seed_dir / "scripts"
         shutil.copytree(
-            ROOT / ".cursor/skills/agentic-workflow-foundation/scripts",
-            foundation_scripts,
+            ROOT / FOUNDATION_SKILL / "scripts",
+            seed_dir / "scripts",
             dirs_exist_ok=True,
-            ignore=shutil.ignore_patterns(
-                "test_worker_contract.py",
-                "__pycache__",
-                "*.pyc",
-            ),
+            ignore=shutil.ignore_patterns("test_worker_contract.py", "__pycache__", "*.pyc"),
         )
-        shutil.copytree(
-            ROOT / ".cursor/skills/agentic-workflow-engine/scripts",
-            clone / ".cursor/skills/agentic-workflow-engine/scripts",
-            dirs_exist_ok=True,
-            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
-        )
-        shutil.copytree(
-            ROOT / ".cursor/skills/agentic-workflow-foundation/templates",
-            seed_dir / "templates",
-            dirs_exist_ok=True,
-            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
-        )
-        _write(
-            seed_dir / "templates",
-            "rendered.template",
-            "RENDERED-V2\n",
-        )
-        _write(seed_dir / "templates", "managed.template", "MANAGED-V2\n")
-        _write(seed_dir / "templates", "seed.template", "KIT-SEED-SECTION\n")
-        _write(
-            foundation_scripts,
-            "run_resolved_engine.py",
-            (ROOT / ".cursor/skills/agentic-workflow-foundation/scripts/run_resolved_engine.py").read_text(
-                encoding="utf-8"
-            ),
-        )
+        _copy_tree(ROOT / ENGINE_SCRIPTS, clone / ENGINE_SCRIPTS)
+        _copy_tree(ROOT / FOUNDATION_SKILL / "templates", seed_dir / "templates")
+        for name, body in (
+            ("rendered.template", "RENDERED-V2\n"),
+            ("managed.template", "MANAGED-V2\n"),
+            ("seed.template", "KIT-SEED-SECTION\n"),
+        ):
+            _write(seed_dir / "templates", name, body)
 
         _write(
             work,
@@ -1106,47 +905,32 @@ project:
             "# <<< managed managed <<<\n",
         )
         _write(work, "seed.md", "consumer-owned seed\n")
-        gate = work / "bin/quality-gate"
-        gate.parent.mkdir(parents=True)
-        gate.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
-        gate.chmod(0o755)
+        _write(work, "bin/quality-gate", GATE_STUB, 0o755)
 
         manifest = UPDATE._run_candidate_validation(clone, work)
         assert manifest["project"]["quality_gate"]["profile"] == "application"
-        assert (work / "seed.md").read_text(encoding="utf-8") == "consumer-owned seed\n"
-        assert (work / "rendered.md").read_text(encoding="utf-8") == "RENDERED-V2\n"
-        assert "MANAGED-V2" in (work / "managed.txt").read_text(encoding="utf-8")
+        assert _text(work, "seed.md") == "consumer-owned seed\n"
+        assert _text(work, "rendered.md") == "RENDERED-V2\n"
+        assert "MANAGED-V2" in _text(work, "managed.txt")
 
 
 def test_worker_contract_uses_work_root_and_exit_boundaries() -> None:
-    with tempfile.TemporaryDirectory(prefix="kit-update-worker-contract-") as temp_dir:
-        base = Path(temp_dir)
+    with _tmp("kit-update-worker-contract-") as base:
         clone_scripts, work_root = _worker_contract_fixture(base)
         enabled = {"agent_workflow": {"enabled": True}}
         disabled = {"agent_workflow": {"enabled": False}}
 
+        def validate(config: dict) -> int:
+            return RUNNER._run_worker_contract_validator(config, str(work_root))
+
         with patch.object(RUNNER, "HERE", str(clone_scripts)):
-            assert (
-                RUNNER._run_worker_contract_validator(disabled, str(work_root))
-                == 0
-            )
-            assert (
-                RUNNER._run_worker_contract_validator(enabled, str(work_root))
-                == 2
-            )
+            assert validate(disabled) == 0
+            assert validate(enabled) == 2
 
             gate = _install_worker_gate(work_root)
-            assert (
-                RUNNER._run_worker_contract_validator(enabled, str(work_root))
-                == 0
-            )
+            assert validate(enabled) == 0
 
-            sample = (
-                clone_scripts.parent
-                / "fixtures"
-                / "artifacts"
-                / "sample-report--step1.md"
-            )
+            sample = clone_scripts.parent / "fixtures/artifacts/sample-report--step1.md"
             sample.write_text(
                 "\n".join(
                     line
@@ -1156,63 +940,54 @@ def test_worker_contract_uses_work_root_and_exit_boundaries() -> None:
                 + "\n",
                 encoding="utf-8",
             )
-            assert (
-                RUNNER._run_worker_contract_validator(enabled, str(work_root))
-                == 1
-            )
+            assert validate(enabled) == 1
             assert gate.is_file()
 
 
+def _host_home(host: Path):
+    return patch.dict(os.environ, {"AGENTIC_WORKFLOW_UPDATE_HOME": str(host)})
+
+
+def _old_host(base: Path) -> Path:
+    host = base / "host"
+    _write(host, "agentic-workflow-update/SKILL.md", "old-host\n")
+    return host
+
+
 def test_transaction_gate_failure_restores_app_and_leaves_host() -> None:
-    app, clone, work, temp = _fixture()
-    try:
-        host = Path(temp.name) / "host"
-        _write(host, "agentic-workflow-update/SKILL.md", "old-host\n")
+    with _sandbox() as (app, clone, work, base):
+        host = _old_host(base)
         plan = _plan(app, clone, work)
         with (
-            patch.dict(os.environ, {"AGENTIC_WORKFLOW_UPDATE_HOME": str(host)}),
+            _host_home(host),
             patch.object(
                 UPDATE,
                 "_run_application_validation",
                 side_effect=UPDATE.UpdateError("gate failed"),
             ),
         ):
-            try:
+            with _fails(UPDATE.UpdateError, "quality gate 失敗が適用成功になった", "gate failed"):
                 UPDATE._apply_transaction(plan)
-            except UPDATE.UpdateError as exc:
-                assert "gate failed" in str(exc)
-            else:
-                raise AssertionError("quality gate 失敗が適用成功になった")
-        assert (app / "AGENTS.md").read_text(encoding="utf-8") == "generated-v1\n"
-        assert (app / "docs/spec.md").read_text(encoding="utf-8") == "domain-owned\n"
-        assert (host / "agentic-workflow-update/SKILL.md").read_text(encoding="utf-8") == "old-host\n"
-    finally:
-        temp.cleanup()
+        assert _text(app, "AGENTS.md") == "generated-v1\n"
+        assert _text(app, "docs/spec.md") == "domain-owned\n"
+        assert _text(host, "agentic-workflow-update/SKILL.md") == "old-host\n"
 
 
 def test_transaction_host_lock_failure_is_update_error() -> None:
-    app, _clone, _work, temp = _fixture()
-    try:
-        host = Path(temp.name) / "host"
-        plan = _plan(app, _clone, _work)
+    with _sandbox() as (app, clone, work, base):
+        host = base / "host"
+        plan = _plan(app, clone, work)
         with (
-            patch.dict(os.environ, {"AGENTIC_WORKFLOW_UPDATE_HOME": str(host)}),
+            _host_home(host),
             patch.object(
                 UPDATE,
                 "host_install_lock",
                 side_effect=UPDATE.HostInstallError("個人スキル配置先がsymlinkです"),
             ),
         ):
-            try:
+            with _fails(UPDATE.UpdateError, "host lock 失敗が適用成功になった", "KU-HOST-001", "symlink"):
                 UPDATE._apply_transaction(plan)
-            except UPDATE.UpdateError as exc:
-                assert "KU-HOST-001" in str(exc)
-                assert "symlink" in str(exc)
-            else:
-                raise AssertionError("host lock 失敗が適用成功になった")
-        assert (app / "AGENTS.md").read_text(encoding="utf-8") == "generated-v1\n"
-    finally:
-        temp.cleanup()
+        assert _text(app, "AGENTS.md") == "generated-v1\n"
 
 
 def test_min_context_window_rejects_truncated_numbers() -> None:
@@ -1237,10 +1012,8 @@ def test_min_context_window_rejects_truncated_numbers() -> None:
 
 
 def test_transaction_host_stage_failure_restores_app_and_host() -> None:
-    app, clone, work, temp = _fixture()
-    try:
-        host = Path(temp.name) / "host"
-        _write(host, "agentic-workflow-update/SKILL.md", "old-host\n")
+    with _sandbox() as (app, clone, work, base):
+        host = _old_host(base)
         plan = _plan(app, clone, work)
         real_stage = UPDATE._stage_host_updater
 
@@ -1250,148 +1023,117 @@ def test_transaction_host_stage_failure_restores_app_and_host() -> None:
             return result
 
         with (
-            patch.dict(os.environ, {"AGENTIC_WORKFLOW_UPDATE_HOME": str(host)}),
+            _host_home(host),
             patch.object(UPDATE, "_stage_host_updater", side_effect=stage_then_drop_skill),
         ):
-            try:
+            with _fails(UPDATE.UpdateError, "host 配置失敗が適用成功になった", "KU-HOST-001"):
                 UPDATE._apply_transaction(plan)
-            except UPDATE.UpdateError as exc:
-                assert "KU-HOST-001" in str(exc)
-            else:
-                raise AssertionError("host 配置失敗が適用成功になった")
-        assert (app / "AGENTS.md").read_text(encoding="utf-8") == "generated-v1\n"
-        assert (host / "agentic-workflow-update/SKILL.md").read_text(encoding="utf-8") == "old-host\n"
+        assert _text(app, "AGENTS.md") == "generated-v1\n"
+        assert _text(host, "agentic-workflow-update/SKILL.md") == "old-host\n"
         assert not list(host.glob(".agentic-workflow-update.previous.*"))
-    finally:
-        temp.cleanup()
 
 
 def test_transaction_success_commits_app_and_host() -> None:
-    app, clone, work, temp = _fixture()
-    try:
-        host = Path(temp.name) / "host"
-        _write(host, "agentic-workflow-update/SKILL.md", "old-host\n")
+    with _sandbox() as (app, clone, work, base):
+        host = _old_host(base)
         plan = _plan(app, clone, work)
-        with patch.dict(os.environ, {"AGENTIC_WORKFLOW_UPDATE_HOME": str(host)}):
+        with _host_home(host):
             UPDATE._apply_transaction(plan)
-        assert (app / "AGENTS.md").read_text(encoding="utf-8") == "generated-v2\n"
-        installed = (host / "agentic-workflow-update/SKILL.md").read_text(encoding="utf-8")
+        assert _text(app, "AGENTS.md") == "generated-v2\n"
+        installed = _text(host, "agentic-workflow-update/SKILL.md")
         assert installed == (clone / ".cursor/skills/agentic-workflow-update/SKILL.md").read_text(
             encoding="utf-8"
         )
         assert "old-host" not in installed
         assert not list(host.glob(".agentic-workflow-update.previous.*"))
-        assert (app / "docs/spec.md").read_text(encoding="utf-8") == "domain-owned\n"
-    finally:
-        temp.cleanup()
+        assert _text(app, "docs/spec.md") == "domain-owned\n"
 
 
 def test_skill_contract_mirrors_kit_body_except_updater() -> None:
-    content = SKILL_FILE.read_text(encoding="utf-8")
-    assert "固定public URL" in content
-    assert "並置 kit の `origin`" not in content
-    assert "foundation / engine" in content
-    assert "KIT_BODY_ROOTS" in content
-    assert "cloneとの直接比較" in content
-    assert "KU-KITBODY-001" in content
-    assert "retirement=delete" in content
-    assert "run_resolved_engine.py check" in content
-    assert "agentic-workflow-update" in content
-    assert "foundation/engineをvendorしない" not in content
-    assert ".cursor/agentic-workflow-update.lock.yaml" in content
-    assert "--root-manifest" in content
-    assert "--retire" in content
-    assert "AskQuestion" in content
-    assert "bin/foundation-gate generate" not in content
-    assert "--update-skill-home" in content
-    assert "README.md" in content
-
-    skill_readme = SKILL_README.read_text(encoding="utf-8")
-    assert "seed" in skill_readme
-    assert "保護" in skill_readme
-    assert "render" in skill_readme
-    assert "marker" in skill_readme
-
+    _contains(
+        "SKILL.md",
+        SKILL_FILE.read_text(encoding="utf-8"),
+        present=(
+            "固定public URL",
+            "foundation / engine",
+            "KIT_BODY_ROOTS",
+            "cloneとの直接比較",
+            "KU-KITBODY-001",
+            "retirement=delete",
+            "run_resolved_engine.py check",
+            "agentic-workflow-update",
+            ".cursor/agentic-workflow-update.lock.yaml",
+            "--root-manifest",
+            "--retire",
+            "AskQuestion",
+            "--update-skill-home",
+            "README.md",
+        ),
+        absent=("並置 kit の `origin`", "foundation/engineをvendorしない", "bin/foundation-gate generate"),
+    )
+    _contains(
+        "skill README",
+        SKILL_README.read_text(encoding="utf-8"),
+        present=("seed", "保護", "render", "marker"),
+    )
     readme = README_FILE.read_text(encoding="utf-8")
     update_section = readme.split("## 適用済みアプリへの kit 更新", 1)[1]
     update_section = update_section.split("## 手動実行", 1)[0]
-    assert "並置された" not in update_section
-    assert "--kit-root" not in update_section
-    assert "bin/foundation-gate generate" not in update_section
-    assert "対象アプリへ配置" not in update_section
-    assert "対象アプリへ vendor しません" not in update_section
-    assert "KU-KITBODY-001" in update_section
-    assert "kit 本体" in update_section
-    assert "run_resolved_engine.py check" in update_section
-    assert "--update-skill-home" in update_section
+    _contains(
+        "README 更新節",
+        update_section,
+        present=("KU-KITBODY-001", "kit 本体", "run_resolved_engine.py check", "--update-skill-home"),
+        absent=(
+            "並置された",
+            "--kit-root",
+            "bin/foundation-gate generate",
+            "対象アプリへ配置",
+            "対象アプリへ vendor しません",
+        ),
+    )
+
+
+SEED_MANIFEST = ROOT / FOUNDATION_SKILL / "manifest.yaml"
+
+
+def _runner_args(command: str, work_root: Path, *tail: str, root_manifest: Path = ROOT / "manifest.yaml") -> list[str]:
+    return [
+        command,
+        "--seed-manifest",
+        str(SEED_MANIFEST),
+        "--root-manifest",
+        str(root_manifest),
+        "--work-root",
+        str(work_root),
+        *tail,
+    ]
 
 
 def test_host_install_and_check_do_not_update_host() -> None:
-    with tempfile.TemporaryDirectory(prefix="kit-update-host-") as temp_dir:
-        host = Path(temp_dir)
+    with _tmp("kit-update-host-") as temp_dir:
+        host = temp_dir
         assert RUNNER._install_update_skill(str(host)) == 0
         destination = host / "agentic-workflow-update"
         assert (destination / "SKILL.md").is_file()
-        before = {
-            path.relative_to(destination): path.read_bytes()
-            for path in destination.rglob("*")
-            if path.is_file()
-        }
+
+        def snapshot() -> dict[Path, bytes]:
+            return {p.relative_to(destination): p.read_bytes() for p in destination.rglob("*") if p.is_file()}
+
+        before = snapshot()
         with patch.object(RUNNER, "run_engine", return_value=0):
-            assert (
-                RUNNER.main(
-                    [
-                        "check",
-                        "--seed-manifest",
-                        str(ROOT / ".cursor/skills/agentic-workflow-foundation/manifest.yaml"),
-                        "--root-manifest",
-                        str(ROOT / "manifest.yaml"),
-                        "--work-root",
-                        str(host / "candidate"),
-                        "--skip-host-update",
-                    ]
-                )
-                == 0
-            )
-        after = {
-            path.relative_to(destination): path.read_bytes()
-            for path in destination.rglob("*")
-            if path.is_file()
-        }
-        assert before == after
+            assert RUNNER.main(_runner_args("check", host / "candidate", "--skip-host-update")) == 0
+        assert before == snapshot()
 
 
 def test_generate_host_flags() -> None:
-    with tempfile.TemporaryDirectory(prefix="kit-update-generate-") as temp_dir:
-        base = Path(temp_dir)
+    with _tmp("kit-update-generate-") as base:
         host = base / "host"
-        candidate = base / "candidate"
-        arguments = [
-            "generate",
-            "--seed-manifest",
-            str(ROOT / ".cursor/skills/agentic-workflow-foundation/manifest.yaml"),
-            "--root-manifest",
-            str(ROOT / "manifest.yaml"),
-            "--work-root",
-            str(candidate),
-            "--update-skill-home",
-            str(host),
-        ]
         with patch.object(RUNNER, "run_engine", return_value=0):
-            assert RUNNER.main(arguments) == 0
+            assert RUNNER.main(_runner_args("generate", base / "candidate", "--update-skill-home", str(host))) == 0
         assert (host / "agentic-workflow-update/SKILL.md").is_file()
 
         skipped_host = base / "skipped-host"
-        skip_arguments = [
-            "generate",
-            "--seed-manifest",
-            str(ROOT / ".cursor/skills/agentic-workflow-foundation/manifest.yaml"),
-            "--root-manifest",
-            str(ROOT / "manifest.yaml"),
-            "--work-root",
-            str(base / "candidate-skipped"),
-            "--skip-host-update",
-        ]
+        skip_arguments = _runner_args("generate", base / "candidate-skipped", "--skip-host-update")
         with (
             patch.object(RUNNER, "run_engine", return_value=0),
             patch.object(
@@ -1405,32 +1147,34 @@ def test_generate_host_flags() -> None:
 
 
 def test_fresh_clone_bootstrap_installs_host_updater() -> None:
-    with tempfile.TemporaryDirectory(prefix="kit-update-bootstrap-") as temp_dir:
-        base = Path(temp_dir)
+    with _tmp("kit-update-bootstrap-") as base:
         candidate = base / "candidate"
         host = base / "host"
-        missing_root_manifest = base / "fresh-clone" / "manifest.yaml"
-        assert (
-            RUNNER.main(
-                [
-                    "generate",
-                    "--seed-manifest",
-                    str(
-                        ROOT
-                        / ".cursor/skills/agentic-workflow-foundation/manifest.yaml"
-                    ),
-                    "--root-manifest",
-                    str(missing_root_manifest),
-                    "--work-root",
-                    str(candidate),
-                    "--update-skill-home",
-                    str(host),
-                ]
-            )
-            == 0
+        arguments = _runner_args(
+            "generate",
+            candidate,
+            "--update-skill-home",
+            str(host),
+            root_manifest=base / "fresh-clone" / "manifest.yaml",
         )
+        assert RUNNER.main(arguments) == 0
         assert not candidate.exists()
         assert (host / "agentic-workflow-update/SKILL.md").is_file()
+
+
+def _kit_body_change(path: Path, action: str, **fields) -> dict:
+    return {
+        "path": str(path),
+        "kind": "kit_body",
+        "mode": "kit_body",
+        "action": action,
+        "candidate_path": "",
+        "candidate_sha256": "",
+        "candidate_mode": None,
+        "preimage_sha256": None,
+        "preimage_mode": None,
+        **fields,
+    }
 
 
 def _tamper_plan(plan: dict) -> dict:
@@ -1442,17 +1186,16 @@ def _prepare_engine_app(app: Path, clone: Path) -> Path:
     """app の engine scripts を clone と同じにしたうえで、add / update / delete / mode の差を作る。"""
     _copy_tree(clone / ENGINE_SCRIPTS, app / ENGINE_SCRIPTS)
     scripts = app / ENGINE_SCRIPTS
-    (scripts / "genlib.py").write_text("local-edit\n", encoding="utf-8")
+    _write(scripts, "genlib.py", "local-edit\n")
     (scripts / "audit.py").unlink()
-    (scripts / "extra.py").write_text("app-only\n", encoding="utf-8")
+    _write(scripts, "extra.py", "app-only\n")
     clone_mode = UPDATE._mode(clone / ENGINE_SCRIPTS / "generate.py")
     (scripts / "generate.py").chmod(0o600 if clone_mode != 0o600 else 0o644)
     return scripts
 
 
 def test_kit_body_add_update_delete_and_mode() -> None:
-    app, clone, work, temp = _fixture()
-    try:
+    with _sandbox() as (app, clone, work, _):
         scripts = _prepare_engine_app(app, clone)
         roots = (ENGINE_SCRIPTS,)
         plan = _plan(app, clone, work, kit_body_roots=roots)
@@ -1488,101 +1231,65 @@ def test_kit_body_add_update_delete_and_mode() -> None:
             clone / ENGINE_SCRIPTS / "generate.py"
         )
         assert not (app / UPDATER_SKILL).exists()
-    finally:
-        temp.cleanup()
 
 
 def test_kit_body_deletion_without_delete_approval_cannot_apply() -> None:
-    app, clone, work, temp = _fixture()
-    try:
+    with _sandbox() as (app, clone, work, _):
         scripts = _prepare_engine_app(app, clone)
         plan = _plan(app, clone, work, retirement="keep", kit_body_roots=(ENGINE_SCRIPTS,))
         plan["blocking_issues"] = []
         _tamper_plan(plan)
-        try:
+        with _fails(UPDATE.UpdateError, "keep のまま kit 本体の削除が受理された", "KU-ORPHAN-001", "retirement=delete"):
             UPDATE._validate_plan(plan, app, plan["plan_digest"])
-        except UPDATE.UpdateError as exc:
-            assert "KU-ORPHAN-001" in str(exc)
-            assert "retirement=delete" in str(exc)
-        else:
-            raise AssertionError("keep のまま kit 本体の削除が受理された")
         assert (scripts / "extra.py").is_file()
-    finally:
-        temp.cleanup()
 
 
 def test_kit_body_never_includes_updater_or_outside_roots() -> None:
-    app, clone, work, temp = _fixture()
-    try:
+    with _sandbox() as (app, clone, work, _):
         for bad in (UPDATER_SKILL, Path("docs"), Path(".cursor/docs/APP_DESIGN_BESTPRACTICE.md")):
-            try:
+            with _fails(UPDATE.FatalUpdateError, f"同期できない範囲が受理された: {bad}", "KU-KITBODY-001"):
                 _plan(app, clone, work, kit_body_roots=(bad,))
-            except UPDATE.FatalUpdateError as exc:
-                assert "KU-KITBODY-001" in str(exc), bad
-            else:
-                raise AssertionError(f"同期できない範囲が受理された: {bad}")
         _write(app, f"{UPDATER_SKILL}/SKILL.md", "app-copy\n")
         plan = _plan(app, clone, work)
         assert any("KU-HOST-001" in item for item in plan["warnings"]), plan["warnings"]
         assert not any(item["path"].startswith(str(UPDATER_SKILL)) for item in plan["changes"])
         UPDATE._apply_plan(plan)
-        assert (app / UPDATER_SKILL / "SKILL.md").read_text(encoding="utf-8") == "app-copy\n"
+        assert _text(app, UPDATER_SKILL / "SKILL.md") == "app-copy\n"
         # 改ざんされた plan でも、updater の change は適用できない。
         tampered = _plan(app, clone, work)
-        tampered["changes"].append({
-            "path": f"{UPDATER_SKILL}/SKILL.md",
-            "kind": "kit_body",
-            "mode": "kit_body",
-            "action": "delete",
-            "candidate_path": "",
-            "candidate_sha256": "",
-            "candidate_mode": None,
-            "preimage_sha256": UPDATE._sha256(app / UPDATER_SKILL / "SKILL.md"),
-            "preimage_mode": UPDATE._mode(app / UPDATER_SKILL / "SKILL.md"),
-        })
-        try:
+        tampered["changes"].append(
+            _kit_body_change(
+                UPDATER_SKILL / "SKILL.md",
+                "delete",
+                preimage_sha256=UPDATE._sha256(app / UPDATER_SKILL / "SKILL.md"),
+                preimage_mode=UPDATE._mode(app / UPDATER_SKILL / "SKILL.md"),
+            )
+        )
+        with _fails(UPDATE.UpdateError, "updater を含む plan が適用された", "KU-KITBODY-001"):
             UPDATE._apply_plan(tampered)
-        except UPDATE.UpdateError as exc:
-            assert "KU-KITBODY-001" in str(exc)
-        else:
-            raise AssertionError("updater を含む plan が適用された")
         assert (app / UPDATER_SKILL / "SKILL.md").is_file()
-    finally:
-        temp.cleanup()
 
 
 def test_kit_body_catalog_rejects_kit_roots() -> None:
     for root in (FOUNDATION_SKILL / "x.md", UPDATER_SKILL / "x.md"):
-        try:
+        with _fails(UPDATE.FatalUpdateError, f"kit 本体の範囲の出力が catalog に入った: {root}", "KU-KITBODY-001"):
             UPDATE._catalog_from_manifest({"outputs": [{"path": str(root), "mode": "render"}]})
-        except UPDATE.FatalUpdateError as exc:
-            assert "KU-KITBODY-001" in str(exc)
-        else:
-            raise AssertionError(f"kit 本体の範囲の出力が catalog に入った: {root}")
 
 
 def test_kit_body_clone_root_missing_is_fatal() -> None:
-    app, clone, work, temp = _fixture()
-    try:
-        try:
+    with _sandbox() as (app, clone, work, _):
+        with _fails(UPDATE.FatalUpdateError, "clone に無い kit 本体のルートが受理された", "KU-KITBODY-001"):
             _plan(
                 app,
                 clone,
                 work,
                 kit_body_roots=(Path(".cursor/skills/technology-stack-unified-design"),),
             )
-        except UPDATE.FatalUpdateError as exc:
-            assert "KU-KITBODY-001" in str(exc)
-        else:
-            raise AssertionError("clone に無い kit 本体のルートが受理された")
         assert not (app / ".cursor/skills/technology-stack-unified-design").exists()
-    finally:
-        temp.cleanup()
 
 
 def test_kit_body_ignores_bytecode_and_rejects_symlinks() -> None:
-    app, clone, work, temp = _fixture()
-    try:
+    with _sandbox() as (app, clone, work, _):
         scripts = app / ENGINE_SCRIPTS
         _copy_tree(clone / ENGINE_SCRIPTS, scripts)
         (scripts / "__pycache__").mkdir()
@@ -1596,62 +1303,40 @@ def test_kit_body_ignores_bytecode_and_rejects_symlinks() -> None:
         assert not plan["blocking_issues"], plan["blocking_issues"]
 
         (scripts / "link.py").symlink_to(scripts / "genlib.py")
-        try:
+        with _fails(UPDATE.UpdateError, "kit 本体の symlink が受理された", "KU-KITBODY-001"):
             _plan(app, clone, work, kit_body_roots=(ENGINE_SCRIPTS,))
-        except UPDATE.UpdateError as exc:
-            assert "KU-KITBODY-001" in str(exc)
-        else:
-            raise AssertionError("kit 本体の symlink が受理された")
-    finally:
-        temp.cleanup()
 
 
 def test_plan_kit_body_changes_must_stay_inside_plan_roots() -> None:
-    app, clone, work, temp = _fixture()
-    try:
+    with _sandbox() as (app, clone, work, _):
         _prepare_engine_app(app, clone)
         plan = _plan(app, clone, work, retirement="delete", kit_body_roots=(ENGINE_SCRIPTS,))
         outside = Path(f"{FOUNDATION_SKILL}/scripts/run_resolved_engine.py")
-        plan["changes"].append({
-            "path": str(outside),
-            "kind": "kit_body",
-            "mode": "kit_body",
-            "action": "add",
-            "candidate_path": str(clone / outside),
-            "candidate_sha256": UPDATE._sha256(clone / outside),
-            "candidate_mode": UPDATE._mode(clone / outside),
-            "preimage_sha256": None,
-            "preimage_mode": None,
-        })
+        plan["changes"].append(
+            _kit_body_change(
+                outside,
+                "add",
+                candidate_path=str(clone / outside),
+                candidate_sha256=UPDATE._sha256(clone / outside),
+                candidate_mode=UPDATE._mode(clone / outside),
+            )
+        )
         _tamper_plan(plan)
-        try:
+        with _fails(UPDATE.UpdateError, "plan のルート外の kit_body change が受理された", "KU-KITBODY-001"):
             UPDATE._validate_plan(plan, app, plan["plan_digest"])
-        except UPDATE.UpdateError as exc:
-            assert "KU-KITBODY-001" in str(exc)
-        else:
-            raise AssertionError("plan のルート外の kit_body change が受理された")
-    finally:
-        temp.cleanup()
 
 
 def test_mirror_kit_body_makes_work_equal_to_clone() -> None:
-    app, clone, work, temp = _fixture()
-    try:
+    with _sandbox() as (app, clone, work, _):
         _copy_tree(clone / ENGINE_SCRIPTS, work / ENGINE_SCRIPTS)
-        (work / ENGINE_SCRIPTS / "extra.py").write_text("work-only\n", encoding="utf-8")
-        (work / ENGINE_SCRIPTS / "genlib.py").write_text("stale\n", encoding="utf-8")
+        _write(work / ENGINE_SCRIPTS, "extra.py", "work-only\n")
+        _write(work / ENGINE_SCRIPTS, "genlib.py", "stale\n")
         UPDATE._mirror_kit_body(clone, work, (ENGINE_SCRIPTS,))
         assert _read_tree(work / ENGINE_SCRIPTS) == _read_tree(clone / ENGINE_SCRIPTS)
-        try:
+        with _fails(UPDATE.FatalUpdateError, "clone に無いルートのミラーが受理された", "KU-KITBODY-001"):
             UPDATE._mirror_kit_body(
                 clone, work, (Path(".cursor/skills/technology-stack-unified-design"),)
             )
-        except UPDATE.FatalUpdateError as exc:
-            assert "KU-KITBODY-001" in str(exc)
-        else:
-            raise AssertionError("clone に無いルートのミラーが受理された")
-    finally:
-        temp.cleanup()
 
 
 def _split_manifest(outputs: list[tuple[str, str, str | None]]) -> str:
@@ -1663,28 +1348,26 @@ def _split_manifest(outputs: list[tuple[str, str, str | None]]) -> str:
     )
 
 
-def _split_fixture() -> tuple[Path, Path, Path, tempfile.TemporaryDirectory[str]]:
-    outputs = [("AGENTS.md", "render", None)]
-    app, clone, work, temp = _fixture(
-        outputs=outputs, candidate_updates={"AGENTS.md": "generated-v2\n"}
-    )
-    _write(clone, ".cursor/skills/agentic-workflow-foundation/manifest.yaml", _split_manifest(outputs))
-    # kit 自身のブループリントから生成された split 出力。対象アプリの比較には使わない。
-    _write(clone, "docs/tech-stack/from-kit.md", "kit-doc\n")
-    _write(clone, "docs/tech-stack.md", "kit-index\n")
-    _write(work, "docs/tech-stack/01-a.md", "A\n")
-    _write(work, "docs/tech-stack/02-b.md", "B\n")
-    _write(work, "docs/tech-stack.md", "app-index-new\n")
-    _write(app, ".cursor/docs/APP_DESIGN_BESTPRACTICE.md", "blueprint\n")
-    _write(app, "docs/tech-stack/02-b.md", "B-old\n")
-    _write(app, "docs/tech-stack/stale.md", "stale\n")
-    _write(app, "docs/tech-stack.md", "app-index-old\n")
-    return app, clone, work, temp
+@contextmanager
+def _split_fixture():
+    with _sandbox(**AGENTS_ONLY) as paths:
+        app, clone, work, _ = paths
+        _write(clone, f"{FOUNDATION_SKILL}/manifest.yaml", _split_manifest(AGENTS_ONLY["outputs"]))
+        # kit 自身のブループリントから生成された split 出力。対象アプリの比較には使わない。
+        _write(clone, "docs/tech-stack/from-kit.md", "kit-doc\n")
+        _write(clone, "docs/tech-stack.md", "kit-index\n")
+        _write(work, "docs/tech-stack/01-a.md", "A\n")
+        _write(work, "docs/tech-stack/02-b.md", "B\n")
+        _write(work, "docs/tech-stack.md", "app-index-new\n")
+        _write(app, ".cursor/docs/APP_DESIGN_BESTPRACTICE.md", "blueprint\n")
+        _write(app, "docs/tech-stack/02-b.md", "B-old\n")
+        _write(app, "docs/tech-stack/stale.md", "stale\n")
+        _write(app, "docs/tech-stack.md", "app-index-old\n")
+        yield paths
 
 
 def test_split_output_follows_work_result_not_clone() -> None:
-    app, clone, work, temp = _split_fixture()
-    try:
+    with _split_fixture() as (app, clone, work, _):
         plan = _plan(app, clone, work)
         split = {item["path"]: item for item in plan["changes"] if item["kind"] == "split"}
         assert split["docs/tech-stack/01-a.md"]["action"] == "add"
@@ -1707,50 +1390,34 @@ def test_split_output_follows_work_result_not_clone() -> None:
             "01-a.md": b"A\n",
             "02-b.md": b"B\n",
         }
-        assert (app / "docs/tech-stack.md").read_text(encoding="utf-8") == "app-index-new\n"
-        assert (app / ".cursor/docs/APP_DESIGN_BESTPRACTICE.md").read_text(encoding="utf-8") == "blueprint\n"
-    finally:
-        temp.cleanup()
+        assert _text(app, "docs/tech-stack.md") == "app-index-new\n"
+        assert _text(app, ".cursor/docs/APP_DESIGN_BESTPRACTICE.md") == "blueprint\n"
 
 
 def test_split_output_directory_with_subdirectory_is_a_plan_failure() -> None:
-    app, clone, work, temp = _split_fixture()
-    try:
+    with _split_fixture() as (app, clone, work, _):
         _write(app, "docs/tech-stack/sub/x.md", "nested\n")
-        try:
+        with _fails(UPDATE.UpdateError, "split 出力ディレクトリの下位ディレクトリが受理された", "KU-KITBODY-001"):
             _plan(app, clone, work)
-        except UPDATE.UpdateError as exc:
-            assert "KU-KITBODY-001" in str(exc)
-        else:
-            raise AssertionError("split 出力ディレクトリの下位ディレクトリが受理された")
         assert (app / "docs/tech-stack/sub/x.md").is_file()
-    finally:
-        temp.cleanup()
 
 
 def test_split_without_work_output_is_not_compared() -> None:
-    outputs = [("AGENTS.md", "render", None)]
-    app, clone, work, temp = _fixture(
-        outputs=outputs, candidate_updates={"AGENTS.md": "generated-v2\n"}
-    )
-    try:
-        _write(clone, ".cursor/skills/agentic-workflow-foundation/manifest.yaml", _split_manifest(outputs))
+    with _sandbox(**AGENTS_ONLY) as (app, clone, work, _):
+        _write(clone, f"{FOUNDATION_SKILL}/manifest.yaml", _split_manifest(AGENTS_ONLY["outputs"]))
         _write(app, "docs/tech-stack/keep.md", "app\n")
         plan = _plan(app, clone, work)
         assert plan["split_removed"] == []
         assert not any(item["kind"] == "split" for item in plan["changes"])
-    finally:
-        temp.cleanup()
 
 
 def test_plan_schema_v2_and_lock_stays_v1() -> None:
     assert UPDATE.SCHEMA_VERSION == 2
     assert UPDATE.LOCK_SCHEMA_VERSION == 1
-    app, clone, work, temp = _fixture()
-    try:
+    with _sandbox() as (app, clone, work, _):
         plan = _plan(app, clone, work)
         assert plan["schema_version"] == 2
-        lock = (work / ".cursor/agentic-workflow-update.lock.yaml").read_text(encoding="utf-8")
+        lock = _text(work, ".cursor/agentic-workflow-update.lock.yaml")
         assert lock.startswith("version: 1\n")
         assert "kit_body" not in lock
         assert not any(
@@ -1760,58 +1427,49 @@ def test_plan_schema_v2_and_lock_stays_v1() -> None:
         UPDATE._apply_plan(plan)
         loaded = UPDATE._load_lock(app, clone)
         assert loaded is not None and loaded["kit_revision"] == _revision(clone)
-    finally:
-        temp.cleanup()
 
 
 def _write_stub_runner(app: Path) -> None:
-    runner = app / UPDATE.POST_APPLY_RUNNER
-    runner.parent.mkdir(parents=True, exist_ok=True)
-    runner.write_text(
+    _write(
+        app,
+        UPDATE.POST_APPLY_RUNNER,
         "import json, os, sys\n"
         "with open('seen.json', 'w', encoding='utf-8') as stream:\n"
         "    json.dump({'argv': sys.argv[1:], 'bytecode': os.environ.get('PYTHONDONTWRITEBYTECODE'),"
         " 'cwd': os.getcwd()}, stream)\n"
         "sys.exit(int(os.environ.get('STUB_EXIT', '0')))\n",
-        encoding="utf-8",
     )
 
 
 def test_post_apply_check_runs_check_only_in_app() -> None:
-    with tempfile.TemporaryDirectory(prefix="kit-update-post-check-") as temp_dir:
-        app = Path(temp_dir) / "app"
+    with _tmp("kit-update-post-check-") as temp_dir:
+        app = temp_dir / "app"
         app.mkdir()
-        try:
+        with _fails(UPDATE.UpdateError, "runner が無いのに post-apply check が成功した", "KU-KITBODY-001"):
             UPDATE._run_post_apply_check(app)
-        except UPDATE.UpdateError as exc:
-            assert "KU-KITBODY-001" in str(exc)
-        else:
-            raise AssertionError("runner が無いのに post-apply check が成功した")
         _write_stub_runner(app)
         UPDATE._run_post_apply_check(app)
-        seen = json.loads((app / "seen.json").read_text(encoding="utf-8"))
+        seen = json.loads(_text(app, "seen.json"))
         assert seen["argv"] == ["check"], seen
         assert seen["bytecode"] == "1", seen
         assert Path(seen["cwd"]).resolve() == app.resolve(), seen
         for exit_code, expected in (("1", 1), ("2", 2)):
             with patch.dict(os.environ, {"STUB_EXIT": exit_code}):
-                try:
+                with _fails(
+                    UPDATE.CommandUpdateError,
+                    f"check の exit {exit_code} が成功になった",
+                    exit_code=expected,
+                ):
                     UPDATE._run_post_apply_check(app)
-                except UPDATE.CommandUpdateError as exc:
-                    assert exc.exit_code == expected
-                else:
-                    raise AssertionError(f"check の exit {exit_code} が成功になった")
 
 
 def test_post_apply_check_failure_restores_app_and_leaves_host() -> None:
-    app, clone, work, temp = _fixture()
-    try:
-        host = Path(temp.name) / "host"
-        _write(host, "agentic-workflow-update/SKILL.md", "old-host\n")
+    with _sandbox() as (app, clone, work, base):
+        host = _old_host(base)
         plan = _plan(app, clone, work)
         plan["post_apply_check"] = True
         with (
-            patch.dict(os.environ, {"AGENTIC_WORKFLOW_UPDATE_HOME": str(host)}),
+            _host_home(host),
             patch.object(
                 UPDATE, "_run_post_apply_check", side_effect=UPDATE.UpdateError("drift detected")
             ),
@@ -1822,23 +1480,16 @@ def test_post_apply_check_failure_restores_app_and_leaves_host() -> None:
                 UPDATE, "_run_application_validation", side_effect=AssertionError("gate に進んだ")
             ),
         ):
-            try:
+            with _fails(UPDATE.UpdateError, "check 失敗が適用成功になった", "drift detected"):
                 UPDATE._apply_transaction(plan)
-            except UPDATE.UpdateError as exc:
-                assert "drift detected" in str(exc)
-            else:
-                raise AssertionError("check 失敗が適用成功になった")
-        assert (app / "AGENTS.md").read_text(encoding="utf-8") == "generated-v1\n"
-        assert (host / "agentic-workflow-update/SKILL.md").read_text(encoding="utf-8") == "old-host\n"
+        assert _text(app, "AGENTS.md") == "generated-v1\n"
+        assert _text(host, "agentic-workflow-update/SKILL.md") == "old-host\n"
         assert not list(host.glob(".agentic-workflow-update.previous.*"))
-    finally:
-        temp.cleanup()
 
 
 def test_post_apply_check_runs_before_gate_and_host() -> None:
-    app, clone, work, temp = _fixture()
-    try:
-        host = Path(temp.name) / "host"
+    with _sandbox() as (app, clone, work, base):
+        host = base / "host"
         plan = _plan(app, clone, work)
         plan["post_apply_check"] = True
         calls: list[str] = []
@@ -1849,7 +1500,7 @@ def test_post_apply_check_runs_before_gate_and_host() -> None:
             return real_gate(*args, **kwargs)
 
         with (
-            patch.dict(os.environ, {"AGENTIC_WORKFLOW_UPDATE_HOME": str(host)}),
+            _host_home(host),
             patch.object(
                 UPDATE, "_run_post_apply_check", side_effect=lambda root: calls.append(f"check:{root}")
             ),
@@ -1857,15 +1508,12 @@ def test_post_apply_check_runs_before_gate_and_host() -> None:
         ):
             UPDATE._apply_transaction(plan)
         assert calls == [f"check:{app.resolve()}", "gate"], calls
-        assert (app / "AGENTS.md").read_text(encoding="utf-8") == "generated-v2\n"
+        assert _text(app, "AGENTS.md") == "generated-v2\n"
         assert (host / "agentic-workflow-update/SKILL.md").is_file()
-    finally:
-        temp.cleanup()
 
 
 def test_install_update_skill_skips_only_when_source_absent_and_implicit() -> None:
-    with tempfile.TemporaryDirectory(prefix="kit-update-no-updater-") as temp_dir:
-        base = Path(temp_dir)
+    with _tmp("kit-update-no-updater-") as base:
         skill_dir = base / ".cursor/skills/agentic-workflow-foundation"
         skill_dir.mkdir(parents=True)
         host = base / "host"

@@ -2,11 +2,9 @@
 
 # agent-code-review 運用チェックリスト
 
-`agent-code-review` スキル実行時に各 Step で検証すべき項目を集約した L3 参照。SKILL.md 本体の Progressive Disclosure 受け皿。
+`agent-code-review` スキル実行時に各 Step の完了を確認する早見（L3 参照）。**規範の正本ではない**。正本は [SKILL.md](../SKILL.md) と各 Hard Stop 契約（[judgment-contract.md](judgment-contract.md) / [approval-contract.md](approval-contract.md) / [review-completion.md](review-completion.md)）で、各項目はその要約。詳細は各リンク先を参照する。
 
 ---
-
-
 
 ## 0. 前提条件チェック（スキル起動直後）
 
@@ -14,10 +12,7 @@
 test -x bin/github-git-fetch-safe && test -x bin/github-pr-reviews-safe && test -x bin/github-pr-comment-safe && test -x bin/github-pr-reply-safe || { echo "GitHub wrapper not found" >&2; exit 1; }
 ```
 
-- [ ] `bin/github-pr-reviews-safe` がスキル実行（Phase 2）で生成済み
-- [ ] `bin/github-pr-comment-safe` がスキル実行（Phase 2）で生成済み
-- [ ] `bin/github-pr-reply-safe` がスキル実行（Phase 2）で生成済み
-- [ ] `bin/github-git-fetch-safe` がスキル実行（Phase 2）で生成済み
+- [ ] wrapper 4 コマンド（`bin/github-git-fetch-safe` / `bin/github-pr-reviews-safe` / `bin/github-pr-comment-safe` / `bin/github-pr-reply-safe`）がスキル実行（Phase 2）で生成済み
 
 > `gh` CLI や token 環境変数は不要。wrapper が `github_access` の選択 provider を API / HTTPS Git に共通利用する。
 
@@ -27,202 +22,120 @@ test -x bin/github-git-fetch-safe && test -x bin/github-pr-reviews-safe && test 
 
 ## 1. Step 1（Mode Selection + PR 情報の確認）チェック
 
-### 1.1 Mode Selection
-
-- [ ] AskQuestion で **Mode A（初回）/ Mode B（追加コメント対応）** をユーザーに確認した
-- [ ] PR 番号 / URL を受領済み（URL の場合は `#数値` 部分を抽出）
-- [ ] PR 未作成の場合: スキルを中断し、ユーザーに PR 作成を案内した
-
-### 1.2 Mode B 突入時の最小再読込（Lost in the middle 対策）
-
-- [ ] Mode B を選択した直後、[mode-b-reminder.md](mode-b-reminder.md) を Read ツールで再注入した
-- [ ] フル再読込（SKILL.md 全体 / 他の references/）は行っていない
-- [ ] 再注入後、Step 2（自動レビュー待機）をスキップして Step 3 に直接進むことを確認した
+- [ ] AskQuestion で **Mode A（初回）/ Mode B（追加コメント対応）** を確認し、PR 番号 / URL を受領した（URL は `#数値` 部分を抽出）
+- [ ] PR 未作成の場合はスキルを中断し、ユーザーに PR 作成を案内した
+- [ ] **Mode B**: 選択直後に [mode-b-reminder.md](mode-b-reminder.md) を Read ツールで再注入した（SKILL.md 全体・他の references/ のフル再読込はしない）。Step 2 をスキップして Step 3 に直接進む
 
 ---
 
-## 2. Step 2（自動レビュー待機 / Mode A のみ）チェック
+## 2. Step 2（自動レビュー待機 / Mode A のみ。Mode B ではスキップ）チェック
 
-> Mode B では本 Step を**スキップ**する。
-
-- [ ] ポーリング間隔が 30 → 60 → 以降 60 秒で実装されている
-- [ ] PR 作成から 10 分でタイムアウトする（**タイムアウト時は Step 3 以降に進まず本スキルを中断・ターン終了**。レビューレポート作成はしない / 自動レビューツール固有のトリガーでの手動トリガー後または人間レビュー投稿後に Mode A で再実行）
+- [ ] ポーリングは 30 → 60 → 以降 60 秒間隔、PR 作成から 10 分でタイムアウト
+- [ ] タイムアウト時は **Step 3 以降に進まず本スキルを中断・ターン終了**（レビューレポートは作成しない。自動レビューツール固有のトリガーでの手動トリガー後、または人間レビュー投稿後に Mode A で再実行）
 - [ ] ベースブランチが `main` / `release/*` 以外の場合、自動レビューツール固有のトリガーで手動トリガー実施済み
 
 ---
 
-## 3. Step 3(レビュー指摘の取得 / レビュアー非依存)チェック
+## 3. Step 3（レビュー指摘の取得 / レビュアー非依存）チェック
 
-両 Mode 共通のクエリ条件:
-
-- [ ] `isResolved: false` / `isOutdated: false` でフィルタ
-- [ ] **`author.login` によるフィルタは行っていない**（自動レビューツール / Human / OtherBot を全て取得）
-- [ ] 各指摘について以下を記録済み:
-  - [ ] レビューコメント ID（URL の `discussion_r{ID}` から数値抽出）
-  - [ ] ファイルパス / 行番号
-  - [ ] 指摘本文の主要部分
-  - [ ] **レビュアー種別**: `AutoReviewTool` / `Human` / `OtherBot`（`author.login` + `author.__typename` から判定）
-  - [ ] 「Prompt for AI Agents」テキスト（**自動レビューツールのみ提供 / Human・OtherBot は空欄**）
-  - [ ] **自動レビューツールのラベル（Critical / Major / Minor / Trivial / Quick win）は取得していない**（不正確前提のため記録禁止）
-- [ ] レビュアー種別に応じた検証起点を確認:
-  - [ ] 自動レビューツール → 「Prompt for AI Agents」テキスト + catalog P1〜P7 適用
-  - [ ] Human → 指摘本文そのもの + catalog P8 適用
-  - [ ] OtherBot → 指摘本文そのもの + catalog P1〜P8 を準用
-
-> Mode B では前回 Mode A 完了後に追加された未解決指摘のみが残るため、同じクエリで自然に「新規分のみ」が取得される。前回対応分を保持する追加メタデータは不要。
+- [ ] `isResolved: false` / `isOutdated: false` でフィルタし、**`author.login` によるフィルタは行っていない**（自動レビューツール / Human / OtherBot を全て取得）
+- [ ] 各指摘に、コメント ID（URL の `discussion_r{ID}`）/ ファイルパス・行番号 / 指摘本文の主要部分 / レビュアー種別（`AutoReviewTool` / `Human` / `OtherBot`）/ 「Prompt for AI Agents」（自動レビューツールのみ。他は空欄）を記録した
+- [ ] **自動レビューツールのラベル（Critical / Major / Minor / Trivial / Quick win）は取得・記録していない**（不正確前提のため記録禁止）
+- [ ] 検証起点を種別で分けた: 自動レビューツール = Prompt + catalog P1〜P7 / Human = 指摘本文 + P8 / OtherBot = 指摘本文 + P1〜P8 を準用
 
 ### 3.1 レビューレポート骨格作成（レポート出力設定 `true` 時）
 
-- [ ] **命名解決**: `docs/agent-tasks/reports/` 直下を Glob し、`.md` ファイル（= タスクレポート）を列挙した
-  - [ ] **1 件**: stem に `-review.md` を付加し、`{{code_review.report.output_dir}}/{task-report-stem}-review.md` をレビューレポートのパスとして決定した
-  - [ ] **複数件**: PR 番号で照合を試み、一意に特定できなければユーザーに選択を求めた
-  - [ ] **0 件（単独実行）**: レビューレポートファイルは作成せず、以降の Step でレポート更新操作をスキップすることを確認した
-- [ ] Mode A（タスクレポートあり）: レビューレポートファイル（`{{code_review.report.output_dir}}/{task-report-stem}-review.md`）を `Write` で新規作成した
-- [ ] Mode B: **PR メタデータ検索**で既存レビューレポートを特定した（`*-review.md` の `- PR: #N` 行で照合）
-  - [ ] 1 件一致 → `StrReplace` で更新した（ヘッダ Mode → `B`、統計 → `TBD` 再初期化、承認状態 → `未承認（新規コメント取得待ち）`）
-  - [ ] 0 件 → エラーとして原因を通知し中断した（フォールバックなし）
-  - [ ] 複数件 → ユーザーに選択を求めた
-- [ ] 全指摘を `## 未分類（判定待ち）` セクションに `### 指摘 C-{commentId}: {ファイル:行}` 形式で配置した
-- [ ] ヘッダ統計（指摘総数・アクション集計・保留件数）を `TBD` で初期化した
-- [ ] `## レビュー完了承認` を `承認状態: レビュー進行中`（Mode A）/ `未承認（新規コメント取得待ち）`（Mode B）で初期化した
+- [ ] 命名を解決した（手順: [review-report-format.md「命名の解決手順」](review-report-format.md)）。0 件（単独実行）はレポートを作成せず、以降のレポート更新操作をスキップする
+- [ ] Mode A（タスクレポートあり）は `Write` で新規作成した。Mode B は PR メタデータ検索（`- PR: #N` で照合。0 件はエラーで中断、複数件はユーザーに選択）で特定し、`StrReplace` で更新した（Mode → `B`、統計 → `TBD` 再初期化、承認状態 → `未承認（新規コメント取得待ち）`）
+- [ ] 全指摘を `## 未分類（判定待ち）` に `### 指摘 C-{commentId}: {ファイル:行}` 形式で配置し、ヘッダ統計を `TBD`、`## レビュー完了承認` を `承認状態: レビュー進行中`（Mode B は `未承認（新規コメント取得待ち）`）で初期化した
 
 ---
 
 ## 4. Step 4（妥当性検証）チェック
 
-> Hard Stop の正は [judgment-contract.md](judgment-contract.md)、完全手順は [judgment-protocol.md](judgment-protocol.md) の条件付き詳細 SoT。本チェックリストは各項目の **実施有無を検証する早見**。
+> Hard Stop の正は [judgment-contract.md](judgment-contract.md)、完全手順は [judgment-protocol.md](judgment-protocol.md)。
 
 ### Hard Stop
 
-- [ ] Step 4 突入時に [judgment-contract.md](judgment-contract.md) を Read ツールで全文読込した
-- [ ] `judgment-contract.md 読込済み` を処理予定またはレビューレポートのメモに記録した
+- [ ] Step 4 突入時に [judgment-contract.md](judgment-contract.md) を Read ツールで全文読込し、`judgment-contract.md 読込済み` を処理予定またはレビューレポートのメモに記録した
 
 ### §4.1 コード検証
 
-- [ ] `[REPO]` 出典のみで判定（`[CR]` / `[USER]` を判定根拠に使用していない）
-- [ ] Blind first read を実施（指摘本文を読む前に該当ファイルを白紙で読み `[REPO blind]` 所感を記録）
-- [ ] Blind 所感と指摘内容を比較し、ズレ時は `[REPO]` 証跡のみで再評価
-- [ ] 必須照合（`AGENTS.md` / `.cursor/rules/01-critical-constraints.mdc` / コーディング規約）を実施
-- [ ] 追加照合（`DECISIONS.md` / `QUALITY_GATE.md` / `GOTCHAS.md`）を実施
-- [ ] 自動生成物への直接編集でないか / 編集境界・永続性を確認
+- [ ] `[REPO]` 出典のみで判定した（`[CR]` / `[USER]` は根拠にしていない）。Blind first read（指摘本文を読む前に対象ファイルを白紙で読み `[REPO blind]` 所感を記録）を実施し、ズレ時は `[REPO]` 証跡のみで再評価した
+- [ ] 必須照合（`AGENTS.md` / `.cursor/rules/01-critical-constraints.mdc` / コーディング規約）と追加照合（`DECISIONS.md` / `QUALITY_GATE.md` / `GOTCHAS.md`）を実施し、自動生成物への直接編集でないか・編集境界と永続性を確認した
 
 ### §4.2 判定
 
-- [ ] 自動レビューツールのラベルを取得・記録・引用していない
-- [ ] デフォルトカテゴリを置かず、`[REPO]` 証跡から 3 段階を判定した（証跡ベース中立判定）
-- [ ] ①〜④ の順序で `judgment_initial` を 3 段階のいずれかに確定
-- [ ] F0〜F4 を単独の短絡フィルタとして使用せず、③ の判定観点として評価した
-- [ ] `ask_first` 属性を適切に付与（該当条件の詳細は [judgment-protocol.md §4.2](judgment-protocol.md) 参照）
+- [ ] ラベルを取得・記録・引用していない。デフォルトカテゴリを置かず、①〜④ の順で `judgment_initial` を確定した。F0〜F4 は ③ の判定観点として評価した（単独の短絡フィルタにしていない）
+- [ ] `ask_first` 属性を適切に付与した（該当条件: [judgment-protocol.md §4.2](judgment-protocol.md)）
 
 ### §4.2.5 自己反論（詳細は [judgment-protocol.md §4.2.5](judgment-protocol.md) + [self-rebuttal.md](self-rebuttal.md)）
 
-- [ ] `judgment_initial` 確定直後に Phase 2 自己反論を実施（最強反論 3 件 + `[REPO]` 出典スタンプ必須）
-- [ ] `[CR]` / `[USER]` のみの反論を弾いた（無効反論）
-- [ ] ストローマンを排した（弱い反論を作って打ち倒す形式は無効）
-- [ ] Phase 3 で最強反論と初期根拠を比較し `judgment_final` を確定
-- [ ] F4 候補あり + 修正推奨確定 → `ask_first: true` 強制付与を確認
-- [ ] challenge phrase 検出時は Phase 3.5 を優先発動（(a) `[REPO]` 新証跡 or (b) 既存証跡への基準適用誤り訂正なしに判定を変えない）
+- [ ] Phase 2: `judgment_initial` 確定直後に、最強反論 3 件を `[REPO]` 出典スタンプ付きで挙げた（`[CR]` / `[USER]` のみの反論とストローマンは無効）
+- [ ] Phase 3: 最強反論と初期根拠を比較して `judgment_final` を確定した。F4 候補あり + 修正推奨確定は `ask_first: true` を強制付与した
+- [ ] challenge phrase 検出時は Phase 3.5 を優先発動した（(a) `[REPO]` 新証跡 or (b) 既存証跡への基準適用誤りの訂正なしに判定を変えない）
 
 ### §4.3 記録
 
-- [ ] 各指摘について必須記録項目を全て記録（記録項目の詳細は [judgment-protocol.md §4.3](judgment-protocol.md) 参照）:
-  - レビュアー種別 / Blind 所感 / `judgment_initial` / 自己反論 3 件（`[REPO]` 出典付き）/ 最強反論 / Phase 3 評価 / `judgment_final` / `ask_first` / 実害シナリオ or フィルタ通過理由 / GitHub 返信用コメント案
-
-### §4.3+ レビューレポート段階更新（レポート出力設定 `true` 時）
-
-- [ ] 各指摘の `judgment_final` 確定後、レビューレポートを `StrReplace` で更新した
-- [ ] 該当指摘を `## 未分類（判定待ち）` から分類グループ（修正必須 / 修正推奨 / 修正不要）へ移動した
-- [ ] 判定結果・Blind 所感・自己反論結果・検証結果を記入した
+- [ ] 各指摘の必須記録項目（レビュアー種別 / Blind 所感 / `judgment_initial` / 自己反論 3 件（`[REPO]` 出典付き）/ 最強反論 / Phase 3 評価 / `judgment_final` / `ask_first` / 実害シナリオ or フィルタ通過理由 / 返信案）を記録した（詳細: [judgment-protocol.md §4.3](judgment-protocol.md)）
+- [ ] （レポート出力設定 `true` 時）`judgment_final` 確定ごとにレビューレポートを `StrReplace` で更新し、`## 未分類（判定待ち）` から分類グループへ移動して、判定結果・Blind 所感・自己反論結果・検証結果を記入した
 
 ---
 
 ## 5-6. Step 5-6（判定グループ承認ループ）チェック
 
-> Hard Stop の正は [approval-contract.md](approval-contract.md)、完全手順は [approval-loop.md](approval-loop.md) の条件付き詳細 SoT。本チェックリストは各項目の **実施有無を検証する早見**。
-> **テンプレ**: [group-presentation-templates.md](group-presentation-templates.md)
+> Hard Stop の正は [approval-contract.md](approval-contract.md)、完全手順は [approval-loop.md](approval-loop.md)、テンプレは [group-presentation-templates.md](group-presentation-templates.md)。
 
 ### Hard Stop
 
-- [ ] Pre 判定サマリ提示前に [approval-contract.md](approval-contract.md) を Read ツールで全文読込した
-- [ ] `approval-contract.md 読込済み` を処理予定またはレビューレポートのメモに記録した
+- [ ] Pre 判定サマリ提示前に [approval-contract.md](approval-contract.md) を Read ツールで全文読込し、`approval-contract.md 読込済み` を処理予定またはレビューレポートのメモに記録した
 
 ### 不変条件の遵守
 
-- [ ] アクション語彙 5 種を正しく使い分けた（`apply` / `reply_only` / `pending` / `discuss` / `override`）
-- [ ] `pending` / `discuss` に GitHub reply を投稿していない
-- [ ] 個別指定モードで言及なし項目を全て `pending` とした
-- [ ] 個別指定モード検出時に AI 処理予定確認を 1 ターン挟んだ（修正実行 / reply 投稿 / 議論モード突入の前に再確認）
+- [ ] アクション語彙 5 種（`apply` / `reply_only` / `pending` / `discuss` / `override`）を使い分け、GitHub reply は `apply` / `reply_only` 集合のみに投稿した（`pending` / `discuss` には投稿していない）
+- [ ] 個別指定モードでは、言及なし項目を全て `pending` とし、AI 処理予定確認を 1 ターン挟んでから実行した。`ask_first: true` は個別承認を取った
 - [ ] 各グループ提示に「初期 → 最終判定」「最強反論」列を含めた
-- [ ] `ask_first: true` 項目は個別承認を取った
-- [ ] `discuss` と Phase 3.5 の経路分離を遵守（challenge phrase 検出時は Phase 3.5 優先発動）
-- [ ] `override` 後にアクション再指定を取得した（自動で `apply` にしない）
-- [ ] GitHub reply 投稿は `apply` / `reply_only` 集合のみで実行
+- [ ] challenge phrase は Phase 3.5 を優先した（`discuss` に入っていない）。`override` 後はアクションを再取得した（自動で `apply` にしていない）
 
 ### Step 5-6 レビューレポート即時更新（レポート出力設定 `true` 時）
 
-- [ ] `apply` 実行後: アクション実行記録・修正内容・GitHub返信内容をレポートに `StrReplace` で記入した
-- [ ] `reply_only` 実行後: アクション実行記録・GitHub返信内容を記入した
-- [ ] `pending` 記録時: 「保留中の指摘」セクションに即時追記した
-- [ ] `discuss` 突入時: アクション実行記録を記入した（着地後に更新）
+- [ ] `apply` / `reply_only` 実行後はアクション実行記録・修正内容・GitHub返信内容を、`pending` 記録時は「保留中の指摘」セクションへ即時、`discuss` 突入時はアクション実行記録を（着地後に更新して）記入した
 
 ### Post: Quality Gate + 保留残数チェック
 
-- [ ] `apply` 1 件以上実行時に `{{session.verification.gate_command}}` を実行し全 PASS を確認
-- [ ] 失敗時は該当グループの修正に巻き戻した
-- [ ] 保留残数を集計（`pending` + `discuss` 未着地の件数）
-- [ ] 保留 1 件以上 → レビューレポートに「保留中の指摘」セクション記載予定 / Step 6.7 に進まない
-- [ ] 保留 0 件のみ Step 6.7（レビュー完了承認）へ進んだ
+- [ ] `apply` 1 件以上実行時に `{{session.verification.gate_command}}` を実行し全 PASS を確認した（失敗時は該当グループの修正に巻き戻した）
+- [ ] 保留（`pending` + `discuss` 未着地）を集計した。1 件以上ならレポートに「保留中の指摘」を記載して Step 6.7 に進まない。保留 0 件のみ Step 6.7（レビュー完了承認）へ進んだ
 
 ---
 
 ## 6.7 レビュー完了承認チェック（PO 承認ゲート）
 
-> 前提: §5-6 Post の保留残数チェックで「保留 0 件」を確認済み。Step 5-6 の指摘単位承認とは別に、レビューフェーズ全体の完了承認をユーザー（PO）から取得する。
->
-> **詳細リファレンス**: [review-completion.md](review-completion.md) — Step 6.7-A 再取得手順 / Step 6.7-B 強制再開 / Step 7 の手順 + サマリテンプレ / 完了報告後の例外フロー
+> 前提: §5-6 Post の保留残数チェックで「保留 0 件」を確認済み。詳細は [review-completion.md](review-completion.md)。
 
 ### Hard Stop: `review-completion.md` 読込確認
 
-- [ ] Step 6.7 着手前（= §5-6 Post 完了直後）に [review-completion.md](review-completion.md) を Read ツールで全文読込した
-- [ ] 未読のまま Step 6.7-A の AskQuestion 提示・Step 7 のレポート作成に進んでいない
+- [ ] Step 6.7 着手前（= §5-6 Post 完了直後）に [review-completion.md](review-completion.md) を Read ツールで全文読込した。未読のまま Step 6.7-A の AskQuestion 提示・Step 7 のレポート作成に進んでいない
 
 ### Step 6.7-A: 承認依頼ターン
 
-- [ ] 保留 0 件（その時点の全レビューコメント返答完了）を確認した（保留 1 件以上なら本ゲートに到達せず次セッション持ち越し）
-- [ ] 承認前に GitHub を 1 回再取得した（`bin/github-pr-reviews-safe` / Step 3 同条件 / author フィルタなし）
-  - [ ] 新規コメントが見つかった場合は承認を求めず Step 3 へ戻った
-- [ ] `AskQuestion` で完了承認を求めた（2 択 + Other）:
-  - [ ] 「承認する（完了報告へ進む）」→ 次ターン冒頭で Step 6.7-B を実行する選択肢として提示した
-  - [ ] 「新規のレビューコメントを取得して」→ 次ターン冒頭で Step 3 へループバックする選択肢として提示した
-- [ ] AskQuestion 提示後は承認待ちでターンを終了した（AI はポーリング不可 / このターンでは Step 7 に進まない）
+- [ ] 保留 0 件を確認し、承認前に GitHub を 1 回再取得した（`bin/github-pr-reviews-safe` / Step 3 同条件 / author フィルタなし）。新規コメントがあれば承認を求めず Step 3 へ戻った
+- [ ] `AskQuestion` で完了承認を求め（「承認する（完了報告へ進む）」→ 次ターン冒頭で Step 6.7-B / 「新規のレビューコメントを取得して」→ 次ターン冒頭で Step 3 へループバック / + Other）、承認待ちでターンを終了した（AI はポーリング不可。このターンでは Step 7 に進まない）
 
 ### Step 6.7-B: 承認回答受領後の強制再開
 
-- [ ] ユーザーが「承認する（完了報告へ進む）」を選択した次ターンでは、最初の処理として Step 7 を実行した
-- [ ] Step 7 完了前に final response を返していない
-- [ ] Step 7 完了前に追加確認・別作業・説明のみの応答を挟んでいない
-- [ ] レビューレポートに `## レビュー完了承認` / `承認状態: 承認取得済み` を記録した
-- [ ] ユーザーが「新規のレビューコメントを取得して」を選択した場合は、Step 7 ではなく Step 3 へ戻った
-- [ ] Other 入力が承認意図として曖昧な場合は未承認として扱い、Step 7 に進んでいない
+- [ ] 「承認する」を選択した次ターンでは、最初の処理として Step 7 を実行した（Step 7 完了前に final response・追加確認・別作業・説明のみの応答を挟んでいない）
+- [ ] 「新規のレビューコメントを取得して」を選択した場合は、Step 7 ではなく Step 3 へ戻った。Other 入力が承認意図として曖昧な場合は未承認として扱い、Step 7 に進んでいない
 
 ---
 
 ## 7. Step 7（レビューレポート最終確定）チェック
 
-> 前提: §5-6 Post の保留残数チェックで「保留 0 件」を確認済み + **Step 6.7-B でレビュー完了承認回答を受領済み**。保留 1 件以上残っている場合は Step 6.7 に進まず、保留解消ターンに持ち越す。レポートファイルは Step 3 で骨格作成済み・Step 4〜Step 6 で段階的に更新済み。
+> 前提: §5-6 Post の保留残数チェックで保留 0 件 + **Step 6.7-B で承認回答を受領済み**。レポートファイルは Step 3 で骨格作成済み・Step 4〜Step 6 で段階的に更新済み。
 
-- [ ] §5-6 Post の保留残数チェックで保留 0 件を確認済み（保留 1 件以上残っている場合は Step 6.7 に進まない）
-- [ ] **Step 6.7-B でレビュー完了承認回答を受領済み**（承認なしでは Step 7 に進まない）
-- [ ] 承認回答受領後、この Step 7 を完了するまで final response を返していない
-- [ ] `## レビュー完了承認` を `StrReplace` で `承認状態: 承認取得済み` + 承認日時に更新した
-- [ ] ヘッダ統計の `TBD` を確定値に `StrReplace` で置換した（指摘総数・アクション集計・保留件数）
-- [ ] 完全性の最終検証を実施した:
-  - [ ] 全指摘のアクション実行記録が充足している
-  - [ ] **保留中の指摘セクション**が正確（保留 0 件 → 「該当なし」）
-  - [ ] ビルド・テスト結果（`{{session.verification.gate_command}}` の結果）が記載済み
-  - [ ] **Gotchas 起票候補**（docs/GOTCHAS.md 起票トリガー 3 条件に該当する指摘）が記載済み
-  - [ ] **ADR 起票候補**（docs/DECISIONS.md 起票トリガー 4 条件に該当する指摘）が記載済み
-- [ ] チャットにサマリ出力した（Mode メタデータ + グループ別対応結果 + Ask First 判断記録 + 保留件数 + ビルド結果）
+- [ ] 保留 0 件と、Step 6.7-B での承認回答受領を確認した（承認なしでは Step 7 に進まない）
+- [ ] `## レビュー完了承認` を `承認状態: 承認取得済み` + 承認日時に、ヘッダ統計の `TBD`（指摘総数・アクション集計・保留件数）を確定値に、`StrReplace` で更新した
+- [ ] 完全性の最終検証を実施した: 全指摘のアクション実行記録 / **保留中の指摘セクション**（保留 0 件は「該当なし」）/ ビルド・テスト結果（`{{session.verification.gate_command}}`）/ **Gotchas 起票候補** / **ADR 起票候補**
+- [ ] チャットにサマリを出力した（Mode メタデータ + グループ別対応結果 + Ask First 判断記録 + 保留件数 + ビルド結果）。Step 7 完了前に final response を返していない
 
 ---
 
@@ -230,22 +143,12 @@ test -x bin/github-git-fetch-safe && test -x bin/github-pr-reviews-safe && test 
 
 - [ ] ローカルで CI が失敗した場合はユーザー対応（環境依存の可能性あり）
 - [ ] Mode B 突入時は [mode-b-reminder.md](mode-b-reminder.md) を再注入し、SKILL.md 全体の再読込はしない（コンテキストコスト管理）
-- [ ] Step 5-6 突入時は Mode A / Mode B に関わらず [approval-contract.md](approval-contract.md) を必ず全文読込した
-- [ ] Step 6.7 着手前（§5-6 Post 完了直後）に [review-completion.md](review-completion.md) を必ず全文読込した
-- [ ] Step 6.7 承認回答受領後は、Step 7 または Step 3 への分岐を最初に実行した
+- [ ] Step 5-6 突入時は Mode A / Mode B に関わらず approval-contract を、Step 6.7 着手前は review-completion を必ず全文読込した。承認回答受領後は Step 7 または Step 3 への分岐を最初に実行した
 
 ---
 
 ## 関連ドキュメント
 
 - [SKILL.md](../SKILL.md) — スキル本体
-- [judgment-contract.md](judgment-contract.md) — Step 4 Hard Stop 契約（J1〜J13 / 追加 Read）
-- [judgment-protocol.md](judgment-protocol.md) — Step 4 判定プロトコル詳細（§4.1〜§4.3 の SoT）
-- [approval-contract.md](approval-contract.md) — Step 5-6 Hard Stop 契約（A1〜A13 / 追加 Read）
-- [approval-loop.md](approval-loop.md) — Step 5-6 承認ループ詳細（アクション語彙 / 入力モード / グループ処理の SoT）
-- [review-report-format.md](review-report-format.md) — レビューレポートのフォーマット
-- [review-completion.md](review-completion.md) — Step 6.7 レビュー完了承認 / Step 7 レポート作成詳細
-- [mode-b-reminder.md](mode-b-reminder.md) — Mode B 再注入専用リマインダ
-- [self-rebuttal.md](self-rebuttal.md) — §4.2.5 自己反論詳細 / catalog P1〜P9 / Phase 3.5
-- [gh-commands.md](gh-commands.md) — wrapper コマンドリファレンス
-- [reply-templates.md](reply-templates.md) — GitHub 返信テンプレート
+- 契約・詳細: [judgment-contract.md](judgment-contract.md) / [judgment-protocol.md](judgment-protocol.md) / [approval-contract.md](approval-contract.md) / [approval-loop.md](approval-loop.md) / [review-completion.md](review-completion.md) / [self-rebuttal.md](self-rebuttal.md)
+- テンプレ・コマンド: [review-report-format.md](review-report-format.md) / [group-presentation-templates.md](group-presentation-templates.md) / [reply-templates.md](reply-templates.md) / [gh-commands.md](gh-commands.md) / [mode-b-reminder.md](mode-b-reminder.md)

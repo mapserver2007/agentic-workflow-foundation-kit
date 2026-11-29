@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -u
 
-# foundation-gate — 基盤保守ゲートの公開入口 (ADR-0001)
+# foundation-gate — 基盤保守ゲートの公開入口
 #
 # Agentic Workflow Foundation の生成・監査・テストを一元化する wrapper。
 # foundation.enabled: true の場合のみ生成される（fail-closed）。

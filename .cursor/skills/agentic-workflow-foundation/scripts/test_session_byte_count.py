@@ -82,6 +82,18 @@ def read_jsonl(path: Path) -> list[dict]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
 
 
+def run_bash(*argv: object, **kwargs: object) -> subprocess.CompletedProcess:
+    return subprocess.run(  # noqa: S603 - controlled helper fixture
+        [BASH, *argv], capture_output=True, check=False, timeout=10, **kwargs
+    )
+
+
+def assert_silent_failure(result: subprocess.CompletedProcess, label: str, empty: str | bytes) -> None:
+    assert_equal(result.returncode, 2, f"{label} return code")
+    assert_equal(result.stdout, empty, f"{label} stdout")
+    assert_equal(result.stderr, empty, f"{label} stderr")
+
+
 def helper_call(helper: Path, operation: str, text: str, limit: int = 0) -> tuple[str, str]:
     program = r'''
 source "$1"
@@ -95,13 +107,9 @@ printf '\n'
 IFS= read -r line || true
 printf 'stdin=%s\n' "$line"
 '''
-    result = subprocess.run(  # noqa: S603 - controlled helper fixture
-        [BASH, "-c", program, "byte-count-test", str(helper), operation, str(limit), text],
-        input="preserved\n",
-        text=True,
-        capture_output=True,
-        check=False,
-        timeout=10,
+    result = run_bash(
+        "-c", program, "byte-count-test", str(helper), operation, str(limit), text,
+        input="preserved\n", text=True,
     )
     assert_equal(result.returncode, 0, f"helper {operation} return code")
     output, stdin_line = result.stdout.split("\n", 1)
@@ -125,24 +133,11 @@ def test_helper_api_and_boundaries() -> None:
             actual, _ = helper_call(helper, "count", text)
             assert_equal(int(actual), expected_bytes, f"{label} byte count")
 
-        invalid = subprocess.run(  # noqa: S603 - controlled helper fixture
-            [
-                BASH,
-                "-c",
-                'source "$1"; session_byte_count "$4"',
-                "byte-count-invalid",
-                str(helper),
-                "count",
-                "0",
-                b"\xff",
-            ],
-            capture_output=True,
-            check=False,
-            timeout=10,
+        invalid = run_bash(
+            "-c", 'source "$1"; session_byte_count "$4"', "byte-count-invalid",
+            str(helper), "count", "0", b"\xff",
         )
-        assert_equal(invalid.returncode, 2, "invalid UTF-8 byte count return code")
-        assert_equal(invalid.stdout, b"", "invalid UTF-8 byte count stdout")
-        assert_equal(invalid.stderr, b"", "invalid UTF-8 byte count stderr")
+        assert_silent_failure(invalid, "invalid UTF-8 byte count", b"")
 
         missing_argument_cases = (
             ("count", "session_byte_count"),
@@ -150,39 +145,36 @@ def test_helper_api_and_boundaries() -> None:
             ("suffix", "session_byte_suffix 1"),
         )
         for label, invocation in missing_argument_cases:
-            missing = subprocess.run(  # noqa: S603 - controlled helper fixture
-                [BASH, "-c", f'source "$1"; {invocation}', "byte-count-missing", str(helper)],
-                text=True,
-                capture_output=True,
-                check=False,
-                timeout=10,
+            missing = run_bash(
+                "-c", f'source "$1"; {invocation}', "byte-count-missing", str(helper), text=True
             )
-            assert_equal(missing.returncode, 2, f"{label} missing argument return code")
-            assert_equal(missing.stdout, "", f"{label} missing argument stdout")
-            assert_equal(missing.stderr, "", f"{label} missing argument stderr")
+            assert_silent_failure(missing, f"{label} missing argument", "")
+
+        def affixes(text: str, limit: int) -> tuple[str, str, str, str]:
+            data = text.encode("utf-8")
+            return (
+                helper_call(helper, "prefix", text, limit)[0],
+                helper_call(helper, "suffix", text, limit)[0],
+                data[:limit].decode("utf-8", "ignore"),
+                data[-limit:].decode("utf-8", "ignore"),
+            )
 
         code_point_fixtures = (("A", 1), ("é", 2), ("あ", 3), ("😀", 4))
         for text, size in code_point_fixtures:
             actual, _ = helper_call(helper, "count", text)
             assert_equal(int(actual), size, f"code point size for {text}")
             for limit in range(1, 5):
-                prefix, _ = helper_call(helper, "prefix", text, limit)
-                suffix, _ = helper_call(helper, "suffix", text, limit)
-                expected = text.encode("utf-8")[:limit].decode("utf-8", "ignore")
-                expected_suffix = text.encode("utf-8")[-limit:].decode("utf-8", "ignore")
+                prefix, suffix, expected, expected_suffix = affixes(text, limit)
                 assert_equal(prefix, expected, f"prefix {text} at {limit}")
                 assert_equal(suffix, expected_suffix, f"suffix {text} at {limit}")
 
         boundary_text = ("あ😀" * 5000) + "終端"
         for limit in (1000, 4096, 6144, 8192):
-            prefix, _ = helper_call(helper, "prefix", boundary_text, limit)
-            suffix, _ = helper_call(helper, "suffix", boundary_text, limit)
+            prefix, suffix, expected_prefix, expected_suffix = affixes(boundary_text, limit)
             for label, result in (("prefix", prefix), ("suffix", suffix)):
                 encoded = result.encode("utf-8")
                 assert len(encoded) <= limit, f"{label} exceeds {limit} bytes"
                 encoded.decode("utf-8")
-            expected_prefix = boundary_text.encode("utf-8")[:limit].decode("utf-8", "ignore")
-            expected_suffix = boundary_text.encode("utf-8")[-limit:].decode("utf-8", "ignore")
             assert_equal(prefix, expected_prefix, f"prefix boundary {limit}")
             assert_equal(suffix, expected_suffix, f"suffix boundary {limit}")
 

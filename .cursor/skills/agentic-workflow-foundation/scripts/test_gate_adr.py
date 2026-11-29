@@ -99,7 +99,7 @@ def test_workflow_gate_adr_subcommand():
 
 
 def test_quality_gate_adr_rejected():
-    """bin/quality-gate adr は exit 2 で拒否されることを検証する（ADR-0001）。"""
+    """bin/quality-gate adr は exit 2 で拒否されることを検証する。"""
     wrapper = ROOT / "bin" / "quality-gate"
     result = subprocess.run(
         [str(wrapper), "adr"],
@@ -114,7 +114,7 @@ def test_quality_gate_adr_rejected():
 
 
 def test_quality_gate_self_rejected():
-    """bin/quality-gate self は exit 2 で拒否されることを検証する（ADR-0001）。"""
+    """bin/quality-gate self は exit 2 で拒否されることを検証する。"""
     wrapper = ROOT / "bin" / "quality-gate"
     result = subprocess.run(
         [str(wrapper), "self"],

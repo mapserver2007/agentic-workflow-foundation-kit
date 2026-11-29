@@ -262,7 +262,7 @@ framework:
         - "auto compact の発火 % 分布を確認し、compact_yellow/red_percent の位置を評価する"
         - "prompt_count / shell_bytes と context_usage_percent の相関を分析し、proxy 閾値を調整する"
         - "1 セッション中の compact 回数分布から Thrashing リスクを評価する"
-      decision_record: "校正による閾値変更は値チューニング（D-* 不該当）のため ADR 不要。変更理由は compact-events の分析結果として docs/DECISIONS.md の ADR-0001 Follow-up に追記する"
+      decision_record: "校正による閾値変更は値チューニング（D-* 不該当）のため ADR 不要。変更理由は compact-events の分析結果として記録する"
     # 意図的に採用しない設計（YAGNI）。閾値は manifest が SoT であり、
     # 外部設定機構や個人別オーバーライドは観測ベースの必要性が複数回確認されるまで作らない。
     non_goals:
@@ -669,7 +669,7 @@ cross_repo_knowledge:
   clone_base_path: "/tmp/cross-repo-knowledge"
 
 # ------------------------------------------------------------
-# (2l) foundation — 基盤保守ゲート（条件生成 / ADR-0001）
+# (2l) foundation — 基盤保守ゲート（条件生成）
 #   foundation.enabled: true の場合のみ bin/foundation-gate を生成する。
 #   seed default は true。下流プロジェクトは root overlay で false に設定できる。
 #   ROOT_OVERLAY_KEYS に "foundation" を含め、root manifest から合成する。
@@ -1492,7 +1492,7 @@ outputs:
     required_sections:
       - "_github_git_with_remote"
       - "_github_api_request"
-  # quality-gate wrapper（常時生成・必須。ADR-0001）。
+  # quality-gate wrapper（常時生成・必須）。
   # アプリ品質の公開入口。AI・docs・gate scripts はこの wrapper 経由で検証を実行する。
   - path: bin/quality-gate
     template: bin/quality-gate.template
@@ -1517,7 +1517,7 @@ outputs:
       - "project-setup"
       - "--plan"
       - "--apply"
-  # foundation-gate wrapper（feature: foundation で条件生成。ADR-0001）。
+  # foundation-gate wrapper（feature: foundation で条件生成）。
   # 基盤保守の公開入口。foundation.enabled: true の場合のみ生成される。
   - path: bin/foundation-gate
     template: bin/foundation-gate.template

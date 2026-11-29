@@ -100,10 +100,6 @@ PR 作成後、レビューコメント（自動レビューツール / 人間�
 <!-- contract: pr-review-report-update-end -->
 {{/if}}
 
-```markdown
-- [x] PRレビュー検証完了
-```
-
 <!-- contract: pr-review-completion-conditions -->
 ## 5.6 完了条件
 

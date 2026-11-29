@@ -338,33 +338,31 @@ def test_review_approval_transition_feature_matrix():
     """code_review / gate_scripts の4分岐で承認順序と必須契約の存在を固定する。"""
     for code_review in (True, False):
         for gate_scripts in (True, False):
+            feats = {"code_review": code_review, "gate_scripts": gate_scripts}
             variant = f"code_review={code_review} gate_scripts={gate_scripts}"
 
-            pr_review = _render_with_features(
-                PR_REVIEW_TEMPLATE,
-                code_review=code_review,
-                gate_scripts=gate_scripts,
-            )
+            lb = f"{{}} ({variant})".format  # lb("検査名") -> "検査名 (variant)"
+
+            pr_review = _render_with_features(PR_REVIEW_TEMPLATE, **feats)
             approval = cm.span(
                 pr_review,
                 "pr-review-approval-gate",
                 "pr-review-approval-fetch-new-comments",
-                label=f"05-pr-review 承認分岐 ({variant})",
+                label=lb("05-pr-review 承認分岐"),
             )
-            cm.require(approval, "pr-review-approval-transition", label=f"05-pr-review ({variant})")
+            cm.require(approval, "pr-review-approval-transition", label=lb("05-pr-review"))
             _assert_approval_transition_line(
                 pr_review,
                 "pr-review-approval-transition",
-                code_review=code_review,
-                gate_scripts=gate_scripts,
-                label=f"05-pr-review 承認順序 ({variant})",
+                **feats,
+                label=lb("05-pr-review 承認順序"),
             )
 
             completion = cm.span(
                 pr_review,
                 "pr-review-completion-conditions",
                 "pr-review-approval-gate",
-                label=f"05-pr-review 完了条件 ({variant})",
+                label=lb("05-pr-review 完了条件"),
             )
             step6_marker = "pr-review-completion-step6-after-approval"
             if gate_scripts:
@@ -372,59 +370,54 @@ def test_review_approval_transition_feature_matrix():
                     pr_review,
                     step6_marker,
                     ("workflow-gate.sh step6",),
-                    label=f"05-pr-review step6 通過条件 ({variant})",
+                    label=lb("05-pr-review step6 通過条件"),
                 )
                 cm.require_in_span(
                     pr_review,
                     "pr-review-completion-conditions",
                     step6_marker,
                     end_outer="pr-review-approval-gate",
-                    label=f"05-pr-review step6 通過条件の位置 ({variant})",
+                    label=lb("05-pr-review step6 通過条件の位置"),
                 )
             else:
                 reference = _render_with_features(PR_REVIEW_TEMPLATE, gate_scripts=True)
                 cm.require_absent(
-                    completion, step6_marker, reference=reference, label=f"05-pr-review ({variant})"
+                    completion, step6_marker, reference=reference, label=lb("05-pr-review")
                 )
 
-            orchestrator = _render_with_features(
-                SKILL_TEMPLATE,
-                code_review=code_review,
-                gate_scripts=gate_scripts,
-            )
+            orchestrator = _render_with_features(SKILL_TEMPLATE, **feats)
             step5 = cm.span(
                 orchestrator,
                 "orchestrator-step5",
                 "step5-mode-b-excluded",
-                label=f"orchestrator Step⑤ ({variant})",
+                label=lb("orchestrator Step⑤"),
             )
             step6 = cm.span(
                 orchestrator,
                 "orchestrator-step6",
                 "orchestrator-context-budget",
-                label=f"orchestrator Step⑥ ({variant})",
+                label=lb("orchestrator Step⑥"),
             )
-            cm.require(step5, "step5-approval-transition", label=f"orchestrator Step⑤ ({variant})")
+            cm.require(step5, "step5-approval-transition", label=lb("orchestrator Step⑤"))
             _assert_approval_transition_line(
                 orchestrator,
                 "step5-approval-transition",
-                code_review=code_review,
-                gate_scripts=gate_scripts,
-                label=f"orchestrator Step⑤ 承認順序 ({variant})",
+                **feats,
+                label=lb("orchestrator Step⑤ 承認順序"),
             )
             cm.require_tokens_on_line(
                 orchestrator,
                 "orchestrator-step6-precondition",
                 ("plan-gate.sh review",),
-                label=f"orchestrator Step⑥ 前提 ({variant})",
+                label=lb("orchestrator Step⑥ 前提"),
             )
-            cm.require(step6, "orchestrator-step6-precondition", label=f"orchestrator Step⑥ ({variant})")
+            cm.require(step6, "orchestrator-step6-precondition", label=lb("orchestrator Step⑥"))
             if gate_scripts:
                 cm.require_tokens_on_line(
                     orchestrator,
                     "orchestrator-step6-precondition",
                     ("workflow-gate.sh step6",),
-                    label=f"orchestrator Step⑥ 前提 ({variant})",
+                    label=lb("orchestrator Step⑥ 前提"),
                 )
 
 

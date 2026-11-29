@@ -627,6 +627,14 @@ def _test_gen_skills() -> list[str]:
     return errors
 
 
+def _expect_exit2(errors: list[str], cases: tuple, prefix: str = "") -> None:
+    """(label, init) の各行を MANIFEST_FIXTURE へ apply し、exit 2 を検査する。"""
+    for label, init_text in cases:
+        rc, _, log = _run(MANIFEST_FIXTURE, init_text)
+        if rc != 2:
+            errors.append(f"{prefix}{label}: expected exit 2, got {rc}\n{log}")
+
+
 def main() -> int:
     errors = []
 
@@ -656,30 +664,14 @@ def main() -> int:
     if 'workflow_pattern: "開発型"' not in out:
         errors.append("minimal: missing workflow_pattern")
 
-    # 4. Bad version → exit 2
-    rc, _, log = _run(MANIFEST_FIXTURE, INIT_BAD_VERSION)
-    if rc != 2:
-        errors.append(f"bad version: expected exit 2, got {rc}\n{log}")
-
-    # 5. Forbidden key (features) → exit 2
-    rc, _, log = _run(MANIFEST_FIXTURE, INIT_FORBIDDEN_KEY)
-    if rc != 2:
-        errors.append(f"forbidden key: expected exit 2, got {rc}\n{log}")
-
-    # 6. Empty name → exit 2
-    rc, _, log = _run(MANIFEST_FIXTURE, INIT_EMPTY_NAME)
-    if rc != 2:
-        errors.append(f"empty name: expected exit 2, got {rc}\n{log}")
-
-    # 7. Small window (< 50000) → exit 2
-    rc, _, log = _run(MANIFEST_FIXTURE, INIT_SMALL_WINDOW)
-    if rc != 2:
-        errors.append(f"small window: expected exit 2, got {rc}\n{log}")
-
-    # 8. Unknown project key → exit 2
-    rc, _, log = _run(MANIFEST_FIXTURE, INIT_UNKNOWN_KEY)
-    if rc != 2:
-        errors.append(f"unknown key: expected exit 2, got {rc}\n{log}")
+    # 4-8. bad version / forbidden key (features) / empty name / small window (< 50000) / unknown project key → exit 2
+    _expect_exit2(errors, (
+        ("bad version", INIT_BAD_VERSION),
+        ("forbidden key", INIT_FORBIDDEN_KEY),
+        ("empty name", INIT_EMPTY_NAME),
+        ("small window", INIT_SMALL_WINDOW),
+        ("unknown key", INIT_UNKNOWN_KEY),
+    ))
 
     # 9. --check → exit 0, manifest unchanged
     rc, out, log = _run(MANIFEST_FIXTURE, INIT_VALID, ["--check"])
@@ -707,30 +699,14 @@ def main() -> int:
     if r.returncode != 0:
         errors.append(f"idempotency: second apply exit {r.returncode}")
 
-    # 11. Missing tech_stack_design → exit 2
-    rc, _, log = _run(MANIFEST_FIXTURE, INIT_MISSING_TSD)
-    if rc != 2:
-        errors.append(f"missing tsd: expected exit 2, got {rc}\n{log}")
-
-    # 12. tech_stack_design.filename empty → exit 2
-    rc, _, log = _run(MANIFEST_FIXTURE, INIT_TSD_EMPTY_FILENAME)
-    if rc != 2:
-        errors.append(f"tsd empty filename: expected exit 2, got {rc}\n{log}")
-
-    # 13. tech_stack_design.filename with path traversal → exit 2
-    rc, _, log = _run(MANIFEST_FIXTURE, INIT_TSD_PATH_TRAVERSAL)
-    if rc != 2:
-        errors.append(f"tsd path traversal: expected exit 2, got {rc}\n{log}")
-
-    # 14. tech_stack_design.filename without .md suffix → exit 2
-    rc, _, log = _run(MANIFEST_FIXTURE, INIT_TSD_NO_MD_SUFFIX)
-    if rc != 2:
-        errors.append(f"tsd no .md suffix: expected exit 2, got {rc}\n{log}")
-
-    # 15. tech_stack_design unknown key → exit 2
-    rc, _, log = _run(MANIFEST_FIXTURE, INIT_TSD_UNKNOWN_KEY)
-    if rc != 2:
-        errors.append(f"tsd unknown key: expected exit 2, got {rc}\n{log}")
+    # 11-15. tech_stack_design: 欠落 / filename 空 / path traversal / .md なし / 未知キー → exit 2
+    _expect_exit2(errors, (
+        ("missing tsd", INIT_MISSING_TSD),
+        ("tsd empty filename", INIT_TSD_EMPTY_FILENAME),
+        ("tsd path traversal", INIT_TSD_PATH_TRAVERSAL),
+        ("tsd no .md suffix", INIT_TSD_NO_MD_SUFFIX),
+        ("tsd unknown key", INIT_TSD_UNKNOWN_KEY),
+    ))
 
     # 16. Custom filename → inserted into manifest
     rc, out, log = _run(MANIFEST_FIXTURE, INIT_CUSTOM_FILENAME)
@@ -779,15 +755,11 @@ def main() -> int:
     if "tech_contract_auto_approve: false" not in out:
         errors.append(f"auto_approve omit: expected default false\n{out}")
 
-    # 21. auto_approve が非 bool → exit 2
-    rc, _, log = _run(MANIFEST_FIXTURE, INIT_AUTO_APPROVE_BAD_TYPE)
-    if rc != 2:
-        errors.append(f"auto_approve bad type: expected exit 2, got {rc}\n{log}")
-
-    # 22. tech_contract 未知キー → exit 2
-    rc, _, log = _run(MANIFEST_FIXTURE, INIT_AUTO_APPROVE_UNKNOWN_KEY)
-    if rc != 2:
-        errors.append(f"auto_approve unknown key: expected exit 2, got {rc}\n{log}")
+    # 21-22. auto_approve が非 bool / tech_contract 未知キー → exit 2
+    _expect_exit2(errors, (
+        ("auto_approve bad type", INIT_AUTO_APPROVE_BAD_TYPE),
+        ("auto_approve unknown key", INIT_AUTO_APPROVE_UNKNOWN_KEY),
+    ))
 
     # 23. provisioning.auto_approve: true → project.provisioning_auto_approve: true
     rc, out, log = _run(MANIFEST_FIXTURE, INIT_PROVISIONING_AUTO_APPROVE_TRUE)
@@ -810,26 +782,12 @@ def main() -> int:
     if "provisioning_auto_approve: false" not in out:
         errors.append(f"provisioning auto_approve omit: expected default false\n{out}")
 
-    # 26. provisioning.auto_approve が非 bool → exit 2
-    rc, _, log = _run(MANIFEST_FIXTURE, INIT_PROVISIONING_AUTO_APPROVE_BAD_TYPE)
-    if rc != 2:
-        errors.append(
-            f"provisioning auto_approve bad type: expected exit 2, got {rc}\n{log}"
-        )
-
-    # 27. provisioning.auto_approve: null（明示）→ exit 2
-    rc, _, log = _run(MANIFEST_FIXTURE, INIT_PROVISIONING_AUTO_APPROVE_NULL)
-    if rc != 2:
-        errors.append(
-            f"provisioning auto_approve null: expected exit 2, got {rc}\n{log}"
-        )
-
-    # 28. provisioning 未知キー → exit 2
-    rc, _, log = _run(MANIFEST_FIXTURE, INIT_PROVISIONING_AUTO_APPROVE_UNKNOWN_KEY)
-    if rc != 2:
-        errors.append(
-            f"provisioning auto_approve unknown key: expected exit 2, got {rc}\n{log}"
-        )
+    # 26-28. provisioning.auto_approve が非 bool / null（明示）/ 未知キー → exit 2
+    _expect_exit2(errors, (
+        ("bad type", INIT_PROVISIONING_AUTO_APPROVE_BAD_TYPE),
+        ("null", INIT_PROVISIONING_AUTO_APPROVE_NULL),
+        ("unknown key", INIT_PROVISIONING_AUTO_APPROVE_UNKNOWN_KEY),
+    ), "provisioning auto_approve ")
 
     # 29. github_access 省略時 → github_app + default service
     rc, out, log = _run(MANIFEST_FIXTURE, INIT_MINIMAL)
@@ -873,17 +831,14 @@ def main() -> int:
         errors.append("github_access idempotency: second apply changed manifest or failed")
 
     # 32. github_access schema violations → exit 2
-    for label, fixture in (
+    _expect_exit2(errors, (
         ("bad provider", INIT_GITHUB_BAD_PROVIDER),
         ("empty keychain account", INIT_GITHUB_EMPTY_ACCOUNT),
         ("empty service", INIT_GITHUB_BAD_SERVICE),
         ("unknown key", INIT_GITHUB_UNKNOWN_KEY),
         ("bad type", INIT_GITHUB_BAD_TYPE),
         ("control character", INIT_GITHUB_CONTROL_CHAR),
-    ):
-        rc, _, log = _run(MANIFEST_FIXTURE, fixture)
-        if rc != 2:
-            errors.append(f"github_access {label}: expected exit 2, got {rc}\n{log}")
+    ), "github_access ")
 
     # 33. provider=keychain で keychain block 省略 → 書き込み前に exit 2
     rc, out, log = _run(MANIFEST_FIXTURE, INIT_GITHUB_KEYCHAIN_OMITTED)

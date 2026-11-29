@@ -18,6 +18,7 @@ import domain_docs_apply as da  # noqa: E402
 import domain_docs_gate as gate  # noqa: E402
 import generate  # noqa: E402
 import genlib  # noqa: E402
+from _foundation_assert import _assert, _expect  # noqa: E402
 import tech_contract as tc  # noqa: E402
 from yaml_emitter import dump_yaml_text  # noqa: E402
 
@@ -72,21 +73,6 @@ SPEC_FILES = [
         "body": "## 概要\n\n注文の概要。",
     },
 ]
-
-
-def _assert(condition: bool, message: str) -> None:
-    if not condition:
-        raise AssertionError(message)
-
-
-def _expect(exc_type: type, label: str, fn) -> Exception:
-    try:
-        fn()
-    except exc_type as exc:
-        return exc
-    except Exception as exc:  # noqa: BLE001
-        raise AssertionError(f"{label}: expected {exc_type.__name__}, got {type(exc).__name__}: {exc}") from exc
-    raise AssertionError(f"{label}: {exc_type.__name__} was not raised")
 
 
 # `_skeletons()` の manifest が宣言する契約節（api / data_model / workflow）の title と同じ集合。

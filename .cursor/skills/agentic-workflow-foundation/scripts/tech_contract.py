@@ -570,19 +570,6 @@ def _validate_domain_docs(contract: dict) -> None:
             _require_str(resolved.get(key), f"domain_docs.resolved.{key}")
 
 
-def dedupe_preflight_checks(checks: list[dict]) -> list[dict]:
-    """canonical payload で preflight_checks を決定論的に dedupe する。"""
-    seen: set[str] = set()
-    deduped: list[dict] = []
-    for check in checks:
-        digest = rp.preflight_payload_digest(check)
-        if digest in seen:
-            continue
-        seen.add(digest)
-        deduped.append(check)
-    return deduped
-
-
 def _validate_provisioning(contract: dict) -> None:
     prov = contract.get("provisioning")
     if not isinstance(prov, dict):
