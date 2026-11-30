@@ -146,6 +146,11 @@ kit本体の候補はcloneから直接読む（cloneのrevisionは plan と一�
 適用後 `check` は、対象アプリ内のfoundationの `run_resolved_engine.py check`（`PYTHONDONTWRITEBYTECODE=1`）を実行し、
 再生成差分がゼロであることを確認する。`check` はhost配置より前に走るため、失敗時はアプリだけを適用前へ戻し、hostは未変更のままである。
 host配置などが例外で失敗した場合は、アプリと host を適用前へ戻す。
+ただし、host配置の後に行う updater 旧ツリー（退避）の削除が `OSError` で失敗した場合は、`scope` を問わず戻さず、
+更新済みのアプリと host を保持したまま `KU-HOST-001`（「更新は適用済みですが updater 退避の削除に失敗しました」）で停止する。
+この場合は、アプリは `git status` / `git diff` で kit本体の更新が適用済みであることを、host は
+`~/.cursor/skills/agentic-workflow-update/SKILL.md`（`AGENTIC_WORKFLOW_UPDATE_HOME` を指定した場合はその配下）が
+新しい版であることを確認し、残った退避 `.agentic-workflow-update.previous.<pid>` は新しい版を確認してから手動で削除する。
 
 ## manifest.yaml が無いアプリ（kit 本体のみ）
 
@@ -200,5 +205,7 @@ foundation/engineとupstream design docsは生成依存としてclone側から�
 
 exit `1` は修正可能な候補差分・停止要因、exit `2` は入力不備・契約違反・実行不能を
 表す。例外で失敗した場合は対象アプリと host 個人スキルを適用前へ戻し、報告された停止要因を解消して `plan` から再実行する。
+ただし、`KU-HOST-001` で「更新は適用済みですが updater 退避の削除に失敗しました」と報告されたときは、戻さず更新済みの状態を保持する。
+この場合の確認手順は「2. apply」節を参照する。
 プロセスの強制終了で例外処理が走らなかった混在は、次の apply が preimage 不一致で停止する。
 

@@ -342,7 +342,13 @@ preimage 不一致、生成・監査・`check`・quality gate の失敗は自動
 `scope: full` では、ファイル適用、`check`、quality gate、host 配置は一つのトランザクションです
 （`kit_body_only` はファイル適用と host 配置だけ）。いずれかが例外で
 失敗した場合は、同期済みファイルと host 個人スキルを適用前へ戻します（`check` は host 配置より
-前に走るため、`check` が失敗しても host は未変更です）。プロセスが強制終了された場合は復元されず、
+前に走るため、`check` が失敗しても host は未変更です）。ただし、host 配置の後に行う updater 旧ツリー
+（退避）の削除が `OSError` で失敗した場合は、`scope` を問わず復元せず、更新済みのアプリと host 個人スキルを
+保持したまま `KU-HOST-001`（更新は適用済みであることを示すメッセージ）で停止します。この場合は、アプリは
+`git status` / `git diff` で kit 本体の更新が適用済みであることを、host は
+`~/.cursor/skills/agentic-workflow-update/SKILL.md`（`AGENTIC_WORKFLOW_UPDATE_HOME` を指定した場合はその配下）が
+新しい版であることを確認し、残った退避 `.agentic-workflow-update.previous.<pid>` は新しい版を確認してから
+手動で削除します。プロセスが強制終了された場合は復元されず、
 同期済みファイルや host 個人スキルに混在状態が残ります。次回の apply は preimage 不一致で停止します。
 自動 commit / push は行いません。
 
