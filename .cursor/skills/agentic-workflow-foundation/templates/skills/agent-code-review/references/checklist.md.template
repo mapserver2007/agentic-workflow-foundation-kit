@@ -22,7 +22,7 @@ test -x bin/github-git-fetch-safe && test -x bin/github-pr-reviews-safe && test 
 
 ## 1. Step 1（Mode Selection + PR 情報の確認）チェック
 
-- [ ] AskQuestion で **Mode A（初回）/ Mode B（追加コメント対応）** を確認し、PR 番号 / URL を受領した（URL は `#数値` 部分を抽出）
+- [ ] AskQuestion で **Mode A（初回）/ Mode B（追加コメント対応）** を確認し、PR 番号 / URL を受領した（URL は `/pull/{数値}`、単独の `#数値` 入力は `#` の後の数値を抽出）
 - [ ] PR 未作成の場合はスキルを中断し、ユーザーに PR 作成を案内した
 - [ ] **Mode B**: 選択直後に [mode-b-reminder.md](mode-b-reminder.md) を Read ツールで再注入した（SKILL.md 全体・他の references/ のフル再読込はしない）。Step 2 をスキップして Step 3 に直接進む
 
@@ -71,13 +71,13 @@ test -x bin/github-git-fetch-safe && test -x bin/github-pr-reviews-safe && test 
 
 ### §4.2.5 自己反論（詳細は [judgment-protocol.md §4.2.5](judgment-protocol.md) + [self-rebuttal.md](self-rebuttal.md)）
 
-- [ ] Phase 2: `judgment_initial` 確定直後に、最強反論 3 件を `[REPO]` 出典スタンプ付きで挙げた（`[CR]` / `[USER]` のみの反論とストローマンは無効）
+- [ ] Phase 2: `judgment_initial` 確定直後に、最強反論を最大3件、`[REPO]` 出典スタンプ付きで挙げた。3件に満たない場合は「強い反論なし」と記録した（`[CR]` / `[USER]` のみの反論とストローマンは無効）
 - [ ] Phase 3: 最強反論と初期根拠を比較して `judgment_final` を確定した。F4 候補あり + 修正推奨確定は `ask_first: true` を強制付与した
 - [ ] challenge phrase 検出時は Phase 3.5 を優先発動した（(a) `[REPO]` 新証跡 or (b) 既存証跡への基準適用誤りの訂正なしに判定を変えない）
 
 ### §4.3 記録
 
-- [ ] 各指摘の必須記録項目（レビュアー種別 / Blind 所感 / `judgment_initial` / 自己反論 3 件（`[REPO]` 出典付き）/ 最強反論 / Phase 3 評価 / `judgment_final` / `ask_first` / 実害シナリオ or フィルタ通過理由 / 返信案）を記録した（詳細: [judgment-protocol.md §4.3](judgment-protocol.md)）
+- [ ] 各指摘の必須記録項目（レビュアー種別 / Blind 所感 / `judgment_initial` / 自己反論は最大3件（`[REPO]` 出典付き。3件未満は「強い反論なし」と記録）/ 最強反論 / Phase 3 評価 / `judgment_final` / `ask_first` / 実害シナリオ or フィルタ通過理由 / 返信案）を記録した（詳細: [judgment-protocol.md §4.3](judgment-protocol.md)）
 - [ ] （レポート出力設定 `true` 時）`judgment_final` 確定ごとにレビューレポートを `StrReplace` で更新し、`## 未分類（判定待ち）` から分類グループへ移動して、判定結果・Blind 所感・自己反論結果・検証結果を記入した
 
 ---

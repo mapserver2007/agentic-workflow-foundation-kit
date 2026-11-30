@@ -9,7 +9,7 @@
 |------|----------|--------|------------|---------------|------------------|
 | ① | 要求正規化 | subagent dispatch | requirement_analysis.models.normalize | generalPurpose | 中間 artifact（`{slug}--step1-normalize.md`）書込み必須。`task_type` + 軽量 `fields[]`（`name` / `value` / `provenance` / `evidence_ref`）を出力。最終 envelope は書かない |
 | ① | 深度判定 | subagent dispatch | requirement_analysis.models.depth_triage | generalPurpose | 中間 artifact（`{slug}--step1-depth-triage.md`）書込み必須。最終 envelope は書かない |
-| ① | standard 調査 | subagent dispatch | requirement_analysis.models.standard_investigation | generalPurpose | step envelope body（Investigation Memo） |
+| ① | standard 調査 | subagent dispatch | requirement_analysis.models.standard_investigation | generalPurpose | 本文（Investigation Memo）のみを返す。最終 step1 envelope は書かない |
 | ① | deep 分析 | 親が deep-thinking 起動 | deep-thinking config が SoT | — | step envelope body（Investigation Memo） |
 | ① | Gate 不合格 | 親が質問 | — | — | Issue Ledger 更新 |
 | ① | Gate C 検査 | 親直接実行 | — | — | standard: 調査 Subagent 完走後 / deep: deep-thinking 完了後 |
@@ -34,7 +34,7 @@
 
 ## 親代行の禁止
 
-Subagent dispatch が指定された Step（①〜④）の worker 責務を、親が Subagent を dispatch せず直接実行してはならない。{{#if agent_workflow.gate_scripts}}`workflow-gate.sh step2-report` は step1/step2 の complete envelope を、`workflow-gate.sh step4` は step3/step4 の complete envelope を必須検査するため、{{else}}`gate-artifact.py` 等の個別ゲートが各 envelope を検査するため、{{/if}}dispatch なしではゲートを通過できない。正規の親責務（Gate C の直接検査、ユーザーへの質問、deep-thinking 起動、Step ⑤⑥ の直接実行等）はこの制約の対象外である。
+Subagent dispatch が指定された Step（①〜④）の worker 責務を、親が Subagent を dispatch せず直接実行してはならない。これは手順上の要件である。{{#if agent_workflow.gate_scripts}}`workflow-gate.sh step2-report` は step1/step2 の complete envelope を、`workflow-gate.sh step4` は step3/step4 の complete envelope を必須検査する。{{else}}`gate-artifact.py` 等の個別ゲートは各 envelope の項目・status・成果物を検査する。{{/if}}これらの検査は dispatch の有無を見ないため、内容が正しければ dispatch なしでも通過し得る。正規の親責務（Gate C の直接検査、ユーザーへの質問、deep-thinking 起動、Step ⑤⑥ の直接実行等）はこの制約の対象外である。
 
 ## Subagent 起動方式
 
@@ -63,7 +63,7 @@ Subagent dispatch が指定された Step（①〜④）の worker 責務を、�
 
 ## step envelope と成果物引き継ぎ
 
-各 worker は `complete` / `incomplete` / `blocked` / `fatal` の終端時に、YAML front matter + Markdown body の step envelope を `{{agent_workflow.artifact.dir}}/\{slug\}--step\{N\}.md` へ書き出す。親は Worker Contract の必須フィールドを `gate-artifact.py` で検査する。
+各 worker は `complete` / `incomplete` / `blocked` / `fatal` の終端時に、YAML front matter + Markdown body の step envelope を `{{agent_workflow.artifact.dir}}/\{slug\}--step\{N\}.md` へ書き出す。{{#if requirement_analysis.enabled}}例外: 要求分析有効時の Step①では、standard 調査 worker を含め worker は本文（Investigation Memo）のみを返し、最終 step1 envelope は親が書く。{{/if}}親は Worker Contract の必須フィールドを `gate-artifact.py` で検査する。
 
 `complete` の遷移には step envelope に加えて以下の正式成果物を確認する:
 

@@ -135,7 +135,7 @@ AI エージェントがタスク実行依頼を受けた際の **6 段階標準
 
 **禁止事項**: テスト失敗の無視・lint 一括抑制・テスト skip（原因仮説の文章化が前提）。
 
-**親代行の禁止**: Subagent dispatch が指定された Step（①〜④）の worker 責務を親が直接代行してはならない（step envelope が遷移ゲートで検査されるため、dispatch なしでは通過できない）。正規の親責務（Gate C 検査、ユーザーへの質問、deep-thinking 起動等）は対象外。詳細は [`references/worker-dispatch.md`](references/worker-dispatch.md) を参照。
+**親代行の禁止**: Subagent dispatch が指定された Step（①〜④）の worker 責務を親が直接代行してはならない。これは手順上の要件である。遷移ゲートは step envelope の項目・status・成果物の差分を検査し、dispatch の有無は検査しない。正規の親責務（Gate C 検査、ユーザーへの質問、deep-thinking 起動等）は対象外。詳細は [`references/worker-dispatch.md`](references/worker-dispatch.md) を参照。
 
 <!-- contract: orchestrator-step5 -->
 ### Step ⑤: PR レビュー検証

@@ -209,7 +209,11 @@ D-* 不該当の変更（バグ修正 / 通常リファクタ / 値チューニ�
 
 本ステップを bounded worker に委譲する入出力契約。手順の SoT は上記セクションであり、本節は入出力 schema のみを定義する。
 
+{{#if requirement_analysis.enabled}}
+**許可書込み範囲**: 本文（Investigation Memo）のみ。最終 step1 envelope は親が書く。source / report は変更しない。commit / push 禁止。
+{{else}}
 **許可書込み範囲**: step envelope のみ。source / report は変更しない。commit / push 禁止。
+{{/if}}
 
 ### 入力
 
@@ -221,7 +225,11 @@ D-* 不該当の変更（バグ修正 / 通常リファクタ / 値チューニ�
 
 ### 出力（step envelope: YAML front matter + Markdown body）
 
+{{#if requirement_analysis.enabled}}
+要求分析有効時の例外: worker は本文（Investigation Memo）のみを返す。最終 step1 envelope は親が `{{agent_workflow.artifact.dir}}/{slug}--step1.md` へ書き出す。
+{{else}}
 worker は全終端状態で step envelope を `{{agent_workflow.artifact.dir}}/{slug}--step1.md` へ書き出す。
+{{/if}}
 
 {{#if requirement_analysis.enabled}}
 | フィールド | 型 | 値域 | 説明 |
