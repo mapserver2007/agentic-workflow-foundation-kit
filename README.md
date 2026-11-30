@@ -301,6 +301,16 @@ generate → check → audit → profile quality gate を実行します。audit
 validator も同じ一時 work root を検査します。`--root-manifest` は対象アプリの
 `manifest.yaml` 自身か、同一 sha256 のコピーだけを受け付けます。内容が違う外部ファイルは
 fetch 前に拒否し、アプリの `manifest.yaml` は上書きしません。
+
+対象アプリ直下に `manifest.yaml` が無く、`--root-manifest` も未指定のときは、上の生成・検証を行わず、
+plan が `scope: kit_body_only` になります（ADR-0001）。この plan は
+**kit 本体のミラー同期とホスト個人スキルの配置だけ**を行い、render / marker、`mode: split` の出力、
+lock、適用後の `check` と quality gate は対象外です。plan の `warnings` に警告が出ますが plan は止まらないため、
+承認の前に内容を確認してください。生成成果物も更新するときは `manifest.yaml` を置いて `plan` をやり直します。
+manifest があるアプリの挙動は変わりません（`scope: full`）。対象が Git リポジトリであることは、
+manifest の有無に関わらず必須です。旧 host updater は manifest が無いと停止するため、
+最初の一度は上の初回 bootstrap で updater を更新してください。
+
 候補と digest を確認し、承認した計画だけを適用します。
 
 ```bash
@@ -325,12 +335,20 @@ plan の `retirement` が指定されたときだけ、計画全体の承認後�
 `mode: split` の索引（`docs/tech-stack.md`）は orphan にしません。以前の kit では同じパスが
 `render` で、旧 lock に残っていても、所有が render から split へ移っただけだからです。
 
-適用後は、対象アプリ内の foundation で `run_resolved_engine.py check` を実行し、再生成差分が
-ゼロであることを確認します（`generate` は実行しません）。未指定、allowlist外の差分、
+`scope: full` の適用後は、対象アプリ内の foundation で `run_resolved_engine.py check` を実行し、再生成差分が
+ゼロであることを確認します（`generate` は実行しません）。`scope: kit_body_only` では実行しません。
+未指定、allowlist外の差分、
 preimage 不一致、生成・監査・`check`・quality gate の失敗は自動解決せず、適用を停止します。
-ファイル適用、`check`、quality gate、host 配置は一つのトランザクションです。いずれかが例外で
+`scope: full` では、ファイル適用、`check`、quality gate、host 配置は一つのトランザクションです
+（`kit_body_only` はファイル適用と host 配置だけ）。いずれかが例外で
 失敗した場合は、同期済みファイルと host 個人スキルを適用前へ戻します（`check` は host 配置より
-前に走るため、`check` が失敗しても host は未変更です）。プロセスが強制終了された場合は復元されず、
+前に走るため、`check` が失敗しても host は未変更です）。ただし、host 配置の後に行う updater 旧ツリー
+（退避）の削除が `OSError` で失敗した場合は、`scope` を問わず復元せず、更新済みのアプリと host 個人スキルを
+保持したまま `KU-HOST-001`（更新は適用済みであることを示すメッセージ）で停止します。この場合は、アプリは
+`git status` / `git diff` で kit 本体の更新が適用済みであることを、host は
+`~/.cursor/skills/agentic-workflow-update/SKILL.md`（`AGENTIC_WORKFLOW_UPDATE_HOME` を指定した場合はその配下）が
+新しい版であることを確認し、残った退避 `.agentic-workflow-update.previous.<pid>` は新しい版を確認してから
+手動で削除します。プロセスが強制終了された場合は復元されず、
 同期済みファイルや host 個人スキルに混在状態が残ります。次回の apply は preimage 不一致で停止します。
 自動 commit / push は行いません。
 

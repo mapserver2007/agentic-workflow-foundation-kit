@@ -5,6 +5,7 @@ description: >
   kit本体（updaterを除く）と生成成果物を安全に適用する。
   固定URLからkitを取得し、アプリ固有のmanifest overlayで一時生成・監査した後、
   計画全体の承認とpreimage再検証を経て、kit本体のミラー同期、生成成果物、lockを適用する。
+  アプリ直下に manifest.yaml が無い場合は、kit本体のみを同期する（生成成果物とlockは対象外）。
   Use when - 「kit をインストール」「kit を更新」「kit-update」等の指示。
   Do NOT use for - 通常の基盤生成、Domain docs の更新、アプリコードの変更、PR/commit。
 disable-model-invocation: true
@@ -15,6 +16,8 @@ disable-model-invocation: true
 consumerアプリへ、kit本体（foundation / engine / technology-stack-unified-design / upstream design docs）を
 cloneとの直接比較でミラー同期し、生成成果物を反映する更新専用スキル。
 適用後は、対象アプリ内のfoundationで再生成差分がゼロ（`check`）であることを確認する。
+ただし、アプリ直下に `manifest.yaml` が無いときは kit本体のミラー同期だけを行い、生成成果物の反映と `check` は行わない
+（後述「manifest.yaml が無いアプリ」）。
 
 このスキル自身（`agentic-workflow-update`）は対象アプリへ同期しない。kitのcloneに含まれる最新版を、
 適用成功後にホスト個人スキルへ原子的に配置する。
@@ -26,7 +29,11 @@ cloneとの直接比較でミラー同期し、生成成果物を反映する更
 - plan ごとに権限限定の一意な一時rootを作り、その配下の `kit/` を実行時clone、
   `work/` を一時アプリ作業ツリーとして扱う。plan/apply失敗またはapply完了時に、
   updater所有markerを確認して一時rootを削除する。
-- root `manifest.yaml` はfetch前に検証する。欠落・不正形式は `KU-OVERLAY-001` / exit 2で停止する。
+- root `manifest.yaml` は、存在するときfetch前に検証する。不正形式、symlink、通常ファイルでないもの、
+  `--root-manifest` で明示したパスの欠落は `KU-OVERLAY-001` / exit 2で停止する。
+- 対象アプリ直下に `manifest.yaml` が無く、`--root-manifest` も未指定のときだけ、plan は `scope: kit_body_only`（kit本体のみ）になる。
+  kit本体のミラー同期とホスト個人スキルの配置だけを行い、生成成果物、`mode: split` の出力、lock、適用後の `check`、quality gate は対象外とする
+  （ADR-0001）。manifest がある場合の挙動は変わらない（`scope: full`）。
 - 承認前に対象アプリへ書き込まない。
 - kit本体（`KIT_BODY_ROOTS`: foundation / engine / technology-stack-unified-design / upstream design docs 2本）は、
   kit cloneとの直接比較でミラー同期する。cloneに無いファイルは削除対象になる。
@@ -38,8 +45,8 @@ cloneとの直接比較でミラー同期し、生成成果物を反映する更
   kit本体とsplitの削除は `retirement=delete` のときだけ実行する。`keep` ではミラーが収束しないため `KU-ORPHAN-001` で停止する。
 - preimage不一致、未承認の計画はapplyしない。
 - updater自身（`.cursor/skills/agentic-workflow-update`）は対象アプリへ同期も削除もしない。対象アプリに既にあるときは plan の `warnings` に出す。
-- 適用後の検証は、対象アプリ内のfoundationの `run_resolved_engine.py check` だけを実行する。`generate` は実行しない
-  （manifest移行、legacy cleanup、host配置は承認計画の対象外）。
+- 適用後の検証は、`scope: full` のとき、対象アプリ内のfoundationの `run_resolved_engine.py check` だけを実行する。`generate` は実行しない
+  （manifest移行、legacy cleanup、host配置は承認計画の対象外）。`scope: kit_body_only` では実行しない。
 - 自動 commit / push はしない。
 
 更新責務の詳細は [README.md](README.md) を参照する。
@@ -48,7 +55,9 @@ cloneとの直接比較でミラー同期し、生成成果物を反映する更
 
 ### 1. dry-run
 
-対象アプリのルートで、root `manifest.yaml` を配置済みであることを確認して候補を生成する。
+対象アプリのルートで候補を生成する。生成成果物も更新するときは、root `manifest.yaml` を配置済みであることを確認する。
+manifest が無いアプリでは、同じコマンドで kit本体のみの plan になる（後述「manifest.yaml が無いアプリ」）。
+`plan` を提示するときは、`scope` と `warnings` を必ずユーザーに示す。
 
 ```bash
 python3 ~/.cursor/skills/agentic-workflow-update/scripts/kit_update.py plan \
@@ -129,13 +138,39 @@ python3 ~/.cursor/skills/agentic-workflow-update/scripts/kit_update.py apply \
 `apply` は計画digest、kit revision、overlay preimage、候補ファイル、対象アプリの
 preimage、保護対象digestを再検証する。不一致時は `KU-PREIMAGE-001` で停止し、
 対象アプリへ書かない。
-適用対象は、kit本体、生成されたrender/marker成果物、splitの出力、`.cursor/agentic-workflow-update.lock.yaml` だけである。
+適用対象は、kit本体、生成されたrender/marker成果物、splitの出力、`.cursor/agentic-workflow-update.lock.yaml` だけである（`scope: kit_body_only` では kit本体だけ）。
 kit本体の候補はcloneから直接読む（cloneのrevisionは plan と一致することを検証済み）。
 
-ファイル適用、適用後 `check`、application quality gate、host 個人スキルへの updater 配置は一つのトランザクションである。
+`scope: full` では、ファイル適用、適用後 `check`、application quality gate、host 個人スキルへの updater 配置は一つのトランザクションである。
+`scope: kit_body_only` では、ファイル適用と host 個人スキルへの updater 配置だけが一つのトランザクションになる。
 適用後 `check` は、対象アプリ内のfoundationの `run_resolved_engine.py check`（`PYTHONDONTWRITEBYTECODE=1`）を実行し、
 再生成差分がゼロであることを確認する。`check` はhost配置より前に走るため、失敗時はアプリだけを適用前へ戻し、hostは未変更のままである。
 host配置などが例外で失敗した場合は、アプリと host を適用前へ戻す。
+ただし、host配置の後に行う updater 旧ツリー（退避）の削除が `OSError` で失敗した場合は、`scope` を問わず戻さず、
+更新済みのアプリと host を保持したまま `KU-HOST-001`（「更新は適用済みですが updater 退避の削除に失敗しました」）で停止する。
+この場合は、アプリは `git status` / `git diff` で kit本体の更新が適用済みであることを、host は
+`~/.cursor/skills/agentic-workflow-update/SKILL.md`（`AGENTIC_WORKFLOW_UPDATE_HOME` を指定した場合はその配下）が
+新しい版であることを確認し、残った退避 `.agentic-workflow-update.previous.<pid>` は新しい版を確認してから手動で削除する。
+
+## manifest.yaml が無いアプリ（kit 本体のみ）
+
+kit本体（foundation / engine など）の最新同期は、root `manifest.yaml` を必要としない（ADR-0001）。
+`--root-manifest` を指定せず、アプリ直下に `manifest.yaml` が存在しない（壊れた symlink も存在とみなす）ときだけ、
+`plan` は clone との直接比較だけで plan を作る（`scope: kit_body_only`）。
+
+- 対象: kit本体のミラー同期（add / update / delete、モードビット）と、適用成功後のホスト個人スキル配置。
+- 対象外: 生成成果物（render / marker）、`mode: split` の出力、lock、適用後の `check`、quality gate。
+  生成成果物を更新・検証するには、アプリに root `manifest.yaml` を置いて `plan` をやり直す（`scope: full` になる）。
+- 適用後の `check` を行わない理由: manifest が無いと、`check` は seed の既定値と比較することになり、アプリ設定を反映した検証にならないため。
+- kit本体の削除候補は `retirement=delete` のときだけ実行する。承認は計画全体で行う。
+- 前提: 対象アプリは Git リポジトリであること（manifest の有無に関わらず必須。不在は `KU-SCOPE-001` で停止する）。
+- 前提: ホスト個人スキルの updater が本機能を含む版であること。旧 updater は manifest が無いと `KU-OVERLAY-001` で停止するため、
+  最初の一度は「初回利用時の host updater bootstrap」で updater を更新する。
+- 止まらない警告: plan の `warnings` に `[kit_body_only]` の警告が出る。アプリに lock が残っているときは、
+  過去に manifest で生成した形跡があるため、manifest の置き忘れでないかを確認する警告も出る。警告は plan を止めないので、
+  承認の前に必ず内容を確認する。
+- `apply` は、計画後にアプリへ `manifest.yaml` が追加されていたら `KU-PREIMAGE-001` で停止する。
+  kit本体以外の変更を含む plan と、不正な `scope` は `KU-SCOPE-001` で拒否する。
 
 ## 生成経路
 
@@ -158,8 +193,8 @@ foundation/engineとupstream design docsは生成依存としてclone側から�
 
 ## 検査 ID
 
-- `KU-OVERLAY-001`: fetch前にoverlayを検証し、アプリの manifest と違う外部ファイルを拒否した
-- `KU-SCOPE-001`: 適用対象が、kit本体・生成成果物・split・lockの範囲に収まった
+- `KU-OVERLAY-001`: fetch前にoverlayを検証し、アプリの manifest と違う外部ファイルを拒否した（manifest が無く `--root-manifest` も未指定の場合は kit本体のみの plan になり、この検査の対象外）
+- `KU-SCOPE-001`: 適用対象が、kit本体・生成成果物・split・lockの範囲に収まった（`kit_body_only` では kit本体だけに収まった）
 - `KU-KITBODY-001`: kit本体の同期範囲違反を拒否した（updater混入、ルート外パス、symlink、cloneのルート欠落、生成物とkit本体の重なり）
 - `KU-PREIMAGE-001`: 承認後の対象変更を検出して無変更で停止した
 - `KU-ORPHAN-001`: orphan / rename / kit本体・splitの削除候補を検出し、delete（kit本体とsplitは delete のみ）が計画に含まれるときだけ解消した
@@ -170,5 +205,7 @@ foundation/engineとupstream design docsは生成依存としてclone側から�
 
 exit `1` は修正可能な候補差分・停止要因、exit `2` は入力不備・契約違反・実行不能を
 表す。例外で失敗した場合は対象アプリと host 個人スキルを適用前へ戻し、報告された停止要因を解消して `plan` から再実行する。
+ただし、`KU-HOST-001` で「更新は適用済みですが updater 退避の削除に失敗しました」と報告されたときは、戻さず更新済みの状態を保持する。
+この場合の確認手順は「2. apply」節を参照する。
 プロセスの強制終了で例外処理が走らなかった混在は、次の apply が preimage 不一致で停止する。
 
