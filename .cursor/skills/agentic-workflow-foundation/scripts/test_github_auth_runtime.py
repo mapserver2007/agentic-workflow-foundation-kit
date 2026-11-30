@@ -542,29 +542,15 @@ def _test_cross_repo_branch_selection(errors: list[str]) -> None:
         root = Path(tmp)
         remote = root / "remote.git"
         source = root / "source"
-        subprocess.run(
-            ["git", "init", "--bare", str(remote)],
-            cwd=root,
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-        subprocess.run(
-            ["git", "init", str(source)],
-            cwd=root,
-            check=True,
-            capture_output=True,
-            text=True,
-        )
+
+        def git(*args: str, cwd: Path = root) -> None:
+            subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True)
 
         def source_git(*args: str) -> None:
-            subprocess.run(
-                ["git", *args],
-                cwd=source,
-                check=True,
-                capture_output=True,
-                text=True,
-            )
+            git(*args, cwd=source)
+
+        git("init", "--bare", str(remote))
+        git("init", str(source))
 
         source_git("config", "user.name", "cross-repo-fixture")
         source_git("config", "user.email", "cross-repo-fixture@example.invalid")
@@ -578,13 +564,7 @@ def _test_cross_repo_branch_selection(errors: list[str]) -> None:
         (source / "README.md").write_text("topic\n", encoding="utf-8")
         source_git("commit", "-am", "topic")
         source_git("push", "-u", "origin", "topic")
-        subprocess.run(
-            ["git", "--git-dir", str(remote), "symbolic-ref", "HEAD", "refs/heads/main"],
-            cwd=root,
-            check=True,
-            capture_output=True,
-            text=True,
-        )
+        git("--git-dir", str(remote), "symbolic-ref", "HEAD", "refs/heads/main")
 
         bin_dir = root / "bin"
         bin_dir.mkdir()
@@ -612,119 +592,37 @@ _github_git_run() {{
         wrapper_path.write_text(cross_repo, encoding="utf-8")
         wrapper_path.chmod(0o700)
 
-        def write_config(filename: str, repository: dict[str, object]) -> Path:
+        def check(label: str, filename: str, repository: dict[str, object], rc: int,
+                  expect: str | None = None, **top: object) -> None:
             config = root / filename
             config.write_text(
                 json.dumps(
-                    {
-                        "clone_base_path": str(root / "clones"),
-                        "github_org": "org",
-                        "repositories": [repository],
-                    },
+                    {"clone_base_path": str(root / "clones"), "github_org": "org",
+                     "repositories": [repository], **top},
                     ensure_ascii=False,
                 ),
                 encoding="utf-8",
             )
-            return config
-
-        def run_sync(config: Path) -> subprocess.CompletedProcess[str]:
-            return subprocess.run(
+            result = subprocess.run(
                 [str(wrapper_path), "sync", str(config), "demo"],
-                cwd=root,
-                text=True,
-                capture_output=True,
-                check=False,
+                cwd=root, text=True, capture_output=True, check=False,
             )
+            _assert(result.returncode == rc, f"{label}: expected exit {rc}, got {result.returncode}", errors)
+            if expect is not None and result.returncode == 0:
+                got = json.loads(result.stdout).get("branch")
+                _assert(got == expect, f"{label}: expected branch {expect!r}, got {got!r}", errors)
 
-        default_config = write_config(
-            "default.json",
-            {
-                "name": "demo",
-                "active": True,
-                "branch": "",
-            },
-        )
-        default_data = json.loads(default_config.read_text(encoding="utf-8"))
-        default_data["branch"] = "topic"
-        default_config.write_text(
-            json.dumps(default_data, ensure_ascii=False),
-            encoding="utf-8",
-        )
-        default_result = run_sync(default_config)
-        _assert(default_result.returncode == 0, "origin/HEAD fixture sync failed", errors)
-        if default_result.returncode == 0:
-            default_payload = json.loads(default_result.stdout)
-            _assert(
-                default_payload.get("branch") == "main",
-                "empty branch did not select origin/HEAD",
-                errors,
-            )
+        def repo(**extra: object) -> dict[str, object]:
+            return {"name": "demo", **extra}
 
-        subprocess.run(
-            ["git", "--git-dir", str(remote), "symbolic-ref", "HEAD", "refs/heads/topic"],
-            cwd=root,
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-        refreshed_result = run_sync(default_config)
-        _assert(refreshed_result.returncode == 0, "origin/HEAD refresh sync failed", errors)
-        if refreshed_result.returncode == 0:
-            refreshed_payload = json.loads(refreshed_result.stdout)
-            _assert(
-                refreshed_payload.get("branch") == "topic",
-                "stale origin/HEAD was not refreshed to the remote default",
-                errors,
-            )
-
-        explicit_config = write_config(
-            "explicit.json",
-            {
-                "name": "demo",
-                "active": True,
-                "branch": "topic",
-            },
-        )
-        explicit_result = run_sync(explicit_config)
-        _assert(explicit_result.returncode == 0, "explicit branch fixture sync failed", errors)
-        if explicit_result.returncode == 0:
-            explicit_payload = json.loads(explicit_result.stdout)
-            _assert(
-                explicit_payload.get("branch") == "topic",
-                "explicit repository branch was not selected",
-                errors,
-            )
-
-        missing_config = write_config(
-            "missing.json",
-            {
-                "name": "demo",
-                "active": True,
-                "branch": "missing",
-            },
-        )
-        missing_result = run_sync(missing_config)
-        _assert(missing_result.returncode == 1, "missing branch should exit 1", errors)
-
-        invalid_config = write_config(
-            "invalid.json",
-            {
-                "name": "demo",
-                "active": True,
-                "branch": "bad..branch",
-            },
-        )
-        invalid_result = run_sync(invalid_config)
-        _assert(invalid_result.returncode == 2, "invalid branch should exit 2", errors)
-
-        inactive_config = write_config(
-            "inactive.json",
-            {
-                "name": "demo",
-            },
-        )
-        inactive_result = run_sync(inactive_config)
-        _assert(inactive_result.returncode == 2, "omitted active should default false", errors)
+        # 空 branch は origin/HEAD（top-level の branch は無視される）
+        check("empty branch selects origin/HEAD", "default.json", repo(active=True, branch=""), 0, "main", branch="topic")
+        git("--git-dir", str(remote), "symbolic-ref", "HEAD", "refs/heads/topic")
+        check("stale origin/HEAD refresh", "default.json", repo(active=True, branch=""), 0, "topic", branch="topic")
+        check("explicit branch", "explicit.json", repo(active=True, branch="topic"), 0, "topic")
+        check("missing branch", "missing.json", repo(active=True, branch="missing"), 1)
+        check("invalid branch", "invalid.json", repo(active=True, branch="bad..branch"), 2)
+        check("omitted active defaults false", "inactive.json", repo(), 2)
 
 
 def _test_static_contract(errors: list[str]) -> None:

@@ -49,27 +49,9 @@ test -x bin/github-git-fetch-safe && test -x bin/github-pr-reviews-safe && test 
 
 ### 命名解決規則
 
-レビューレポートのファイル名は、進行中タスクレポートから決定論的に導出する。`{task-report-stem}` = `{ticket}-{slug}` 形式のタスクレポートの拡張子なしファイル名（例: `{{agent_workflow.ticket.example}}-fix-auth-bug`）。
+レビューレポートのファイル名は、進行中タスクレポートから決定論的に導出する（ワークフロー経由 = `{task-report-stem}-review.md`、単独実行 = レポートファイルを作成せずチャットサマリのみ）。`{task-report-stem}` = `{ticket}-{slug}` 形式のタスクレポートの拡張子なしファイル名（例: `{{agent_workflow.ticket.example}}-fix-auth-bug`）。
 
-| 経路 | 命名 |
-|---|---|
-| ワークフロー経由（タスクレポートあり） | `{task-report-stem}-review.md` |
-| 単独実行（タスクレポートなし） | レポートファイルを作成しない（チャットサマリのみ） |
-
-**解決手順（Step 3 骨格作成の直前に実行）**:
-
-1. `docs/agent-tasks/reports/` 直下を Glob し、`.md` ファイル（= タスクレポート）を列挙する
-2. **1 件**: そのファイルの stem に `-review.md` を付加し、`{{code_review.report.output_dir}}/{task-report-stem}-review.md` をレビューレポートのパスとして決定する
-3. **複数件**: PR 番号で照合を試み、一意に特定できなければユーザーに選択を求める
-4. **0 件**: 単独実行と判定し、レビューレポートは作成しない（レポート出力設定を `false` 相当として扱う）
-
-**Mode B でのレポート検索**:
-
-1. `{{code_review.report.output_dir}}/` 直下の `*-review.md` を Glob する
-2. 各ファイルのヘッダ `- PR: #N` 行を Read し、PR 番号が一致するファイルを特定する
-3. **1 件一致**: そのファイルを `StrReplace` で更新する
-4. **0 件**: エラーとして原因を通知し中断する（フォールバックはしない）
-5. **複数件**: ユーザーに選択を求める
+**命名の解決手順（Step 3 骨格作成の直前に実行）と Mode B でのレポート検索（PR 番号による照合）は、[references/review-report-format.md](references/review-report-format.md) の「出力先・命名規則」に従う**。骨格作成の前にこのファイルを Read する。
 
 ### 段階的作成（レポート出力設定 `true` 時）
 
@@ -187,7 +169,7 @@ PR 番号を記録して Step 2（Mode A）または Step 3（Mode B）へ。
 
 #### Step 3 完了時: レビューレポート骨格作成（レポート出力設定 `true` 時）
 
-指摘取得完了後、**命名解決規則**（§「レビューレポート > 命名解決規則」）に従いレビューレポートのファイル名を解決する。
+指摘取得完了後、**命名解決規則**（上の「命名解決規則」。手順は [references/review-report-format.md](references/review-report-format.md) の「出力先・命名規則」）に従いレビューレポートのファイル名を解決する。
 
 - **タスクレポートが存在する場合**: レビューレポートファイル（`{{code_review.report.output_dir}}/{task-report-stem}-review.md`）を `Write` で新規作成する。Mode B の場合は既存ファイルを `StrReplace` で更新する（ヘッダの Mode を `B` に変更、ヘッダ統計を `TBD` に再初期化、`## レビュー完了承認` を `未承認（新規コメント取得待ち）` に戻す）。
 - **タスクレポートが存在しない場合**（単独実行）: レビューレポートファイルは作成しない。以降の Step 4〜Step 7 ではレポート更新操作をスキップし、Step 7 でチャットにサマリのみ出力する。
@@ -278,20 +260,12 @@ Mode B 選択直後に [references/mode-b-reminder.md](references/mode-b-reminde
 
 ## L3 リファレンス一覧
 
-| ファイル | 内容 |
-| --- | --- |
-| [references/judgment-contract.md](references/judgment-contract.md) | Step 4 Hard Stop の正（J1〜J13 / 追加 Read トリガー） |
-| [references/judgment-protocol.md](references/judgment-protocol.md) | Step 4 の条件付き詳細 SoT（コード検証 §4.1 / 判定フロー §4.2 / 自己反論 §4.2.5 / 検証記録 §4.3） |
-| [references/checklist.md](references/checklist.md) | 前提条件 + 各 Step の完了チェック項目 |
-| [references/review-report-format.md](references/review-report-format.md) | レビューレポートの完全フォーマット + Gotchas / ADR 候補ブロック |
-| [references/gh-commands.md](references/gh-commands.md) | wrapper コマンドリファレンス（`bin/github-pr-reviews-safe` / `bin/github-pr-comment-safe` / `bin/github-pr-reply-safe`） |
-| [references/reply-templates.md](references/reply-templates.md) | GitHub 返信テンプレート（**文体原則** + 修正必須 / 修正推奨 / 修正不要 + Ask First マーク付き項目用の追加文言） |
-| [references/self-rebuttal.md](references/self-rebuttal.md) | §4.2.5 自己反論ステップ詳細（Phase 2 反論記述例 / catalog P1〜P9 詳細表 / Phase 3.5 強制手順 + 失敗パターン例） |
-| [references/approval-contract.md](references/approval-contract.md) | Step 5-6 Hard Stop の正（A1〜A13 / 追加 Read トリガー） |
-| [references/approval-loop.md](references/approval-loop.md) | Step 5-6 の条件付き詳細 SoT（アクション別挙動 / 個別指定モード処理予定確認 / グループ別追加確認） |
-| [references/group-presentation-templates.md](references/group-presentation-templates.md) | グループ提示・AI 処理予定確認テンプレ集（Pre 判定サマリ / Step 5-6.1 / 5-6.2 / 5-6.3 / 個別指定モード処理予定確認） |
-| [references/review-completion.md](references/review-completion.md) | Step 6.7 レビュー完了承認 / Step 7 レポート最終確定詳細（6.7-A 再取得 / 6.7-B 強制再開 / Step 7 の最終確定手順 + サマリテンプレ） |
-| [references/mode-b-reminder.md](references/mode-b-reminder.md) | Mode B 再注入専用リマインダ（Lost in the middle 対策 / 判定ルール・Step 順序・Hard Stop の要約） |
+各 Step で Read する範囲は Step Gate Matrix と各 Step の Hard Stop が定める。ファイルの責務は次のとおり:
+
+- **Hard Stop の正**: [judgment-contract](references/judgment-contract.md)（Step 4 / J1〜J13）/ [approval-contract](references/approval-contract.md)（Step 5-6 / A1〜A13）/ [review-completion](references/review-completion.md)（Step 6.7 / Step 7）
+- **条件付き詳細 SoT**: [judgment-protocol](references/judgment-protocol.md)（コード検証 §4.1 / 判定フロー §4.2 / 自己反論 §4.2.5 / 検証記録 §4.3）/ [self-rebuttal](references/self-rebuttal.md)（反論記述例 / catalog P1〜P9 / Phase 3.5 強制手順）/ [approval-loop](references/approval-loop.md)（アクション別挙動 / 個別指定モードの処理予定確認 / グループ別追加確認）/ [group-presentation-templates](references/group-presentation-templates.md)（Pre 判定サマリ / グループ提示 / 処理予定確認）/ [reply-templates](references/reply-templates.md)（GitHub 返信の **文体原則** + 判定別テンプレ + Ask First 用の追加文言）
+- **コマンド・フォーマット**: [gh-commands](references/gh-commands.md)（`bin/github-pr-reviews-safe` / `bin/github-pr-comment-safe` / `bin/github-pr-reply-safe` ほか）/ [review-report-format](references/review-report-format.md)（レポートの完全フォーマット + Gotchas / ADR 候補ブロック）
+- **補助**: [checklist](references/checklist.md)（前提条件 + 各 Step の完了チェック項目）/ [mode-b-reminder](references/mode-b-reminder.md)（Mode B 再注入専用。Lost in the middle 対策）
 
 ---
 

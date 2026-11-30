@@ -60,17 +60,16 @@ AI エージェントがタスク実行依頼を受けた際の **6 段階標準
 
 1. ユーザーとの対話で問題・要件を把握する（親が担当）
 2. **campaign_slug の凍結**: 親が `02-report-creation.md §2.1` の既存命名規約を一度だけ実行し、最初の worker dispatch 前に `campaign_slug` を決定する。要求正規化・深度判定・standard/deep 調査・Step②へ同値を渡し、以後変更しない
-   - `campaign_slug` は report / step envelope の命名専用であり、runtime の親 ID ではない。親 = campaign、子 = session の関係は `state.campaign_id` が表す
-   - `campaign_id` は sessionStart で mint または handoff bind され、Red 後の新 session でも再採番しない。tracker は `state.campaign_id` から解決する
+   - `campaign_slug` は report / step envelope の命名専用で、runtime の親 ID ではない。親 = campaign、子 = session は `state.campaign_id` が表し、再採番しない（tracker は `state.campaign_id` から解決。`campaign_id` の mint / bind は [`references/worker-dispatch.md`](references/worker-dispatch.md) §Subagent 起動方式 手順 1 と同じ）
 3. **要求正規化**: Subagent（`requirement-analysis/config.yaml > models.normalize`）で要求を構造化する
 4. **要求の完全性チェック（Gate A）**: 正規化結果のタスク種別対応マトリクスで検査。`INCOMPLETE` → 親が [`user-presentation.md`](../requirement-analysis/references/user-presentation.md) のテンプレに従いユーザーに質問
 4. **docs-first**: `AGENTS.md > Documentation Navigation` の参照順序に従い docs を先に確認する
-5. **仕様との整合性チェック（Gate B）**: 要求と既存仕様の矛盾を検査。`INCOMPLETE` → 親が `user-presentation.md` のテンプレに従いユーザーに質問
+5. **仕様との整合性チェック（Gate B）**: 要求と既存仕様の矛盾を検査。`INCOMPLETE` → Gate A と同じくユーザーに質問
 6. **分析深度判定**: Subagent（`requirement-analysis/config.yaml > models.depth_triage`）で判定
    - `standard`: 調査 Subagent（`requirement-analysis/config.yaml > models.standard_investigation`）を dispatch
    - `deep`: 親は [deep-brief.md](../requirement-analysis/references/deep-brief.md) を読み、空でない検査次元インベントリを含むブリーフを渡して [deep-thinking](../deep-thinking/SKILL.md) を C 役として起動する。空の場合は A/B を起動せず、呼出元ブリーフ不備として既存の deep 起動失敗処理へ戻す。**deep-thinking の `config.yaml` が SoT**
    - `deferred`: standard 調査 Subagent を dispatch → 完走後に親がスコア起動条件を事後判定
-7. **実現可能性チェック（Gate C）**: コード調査後に親が直接実施。`INCOMPLETE` → 親が `user-presentation.md` のテンプレに従いユーザーに質問
+7. **実現可能性チェック（Gate C）**: コード調査後に親が直接実施。`INCOMPLETE` → Gate A と同じくユーザーに質問
 8. ADR 起票判定（D-* 該当検知時は ADR worker を dispatch — [`references/worker-dispatch.md §ADR Worker 契約`](references/worker-dispatch.md) 参照）
 9. **①退出ゲート**: 既存5項目 + 3段階ガード全PASS + 先に回答が必要な確認事項がない（blocking_open_issues: []）。不合格時は `user-presentation.md` の退出不合格テンプレに従いユーザーに状況報告
 
@@ -94,9 +93,9 @@ AI エージェントがタスク実行依頼を受けた際の **6 段階標準
 {{/if}}
 
 {{#if requirement_analysis.enabled}}
-**deferred 再判定**: worker 完走後、親がスコア起動条件を事後判定する。deep へ遷移する場合は [deep-brief.md](../requirement-analysis/references/deep-brief.md) を読み、空でない検査次元インベントリを含むブリーフを渡す。空の場合は A/B を起動せず、呼出元ブリーフ不備として既存の deep 起動失敗処理へ戻す。詳細は [`references/analysis-depth.md`](../requirement-analysis/references/analysis-depth.md) を参照。
+**deferred 再判定**: worker 完走後、親がスコア起動条件を事後判定する。deep へ遷移する場合も、上記 `deep` と同じ [deep-brief.md](../requirement-analysis/references/deep-brief.md) の契約（空インベントリ時の扱いを含む）を適用する。詳細は [`references/analysis-depth.md`](../requirement-analysis/references/analysis-depth.md) を参照。
 {{else}}{{#if deep_thinking.enabled}}
-**deferred 再判定**: worker 完走後、orchestrator がスコア起動条件を事後判定する。deep へ遷移する場合は [`references/workflow-triage.md`](../deep-thinking/references/workflow-triage.md) に従う空でない検査次元インベントリを含むブリーフを渡す。空の場合は A/B を起動せず、既存のブリーフ不備失敗処理へ戻す。deep-brief は参照しない。
+**deferred 再判定**: worker 完走後、orchestrator がスコア起動条件を事後判定する。deep へ遷移する場合は、上記 `invoked` と同じ [`references/workflow-triage.md`](../deep-thinking/references/workflow-triage.md) の契約（空インベントリ時の扱いを含む）に従う。deep-brief は参照しない。
 {{/if}}{{/if}}
 
 ### Step ②: タスクレポートの作成
@@ -136,7 +135,7 @@ AI エージェントがタスク実行依頼を受けた際の **6 段階標準
 
 **禁止事項**: テスト失敗の無視・lint 一括抑制・テスト skip（原因仮説の文章化が前提）。
 
-**親代行の禁止**: Subagent dispatch が指定された Step（①〜④）の worker 責務を親が直接代行してはならない。対応する step envelope が遷移ゲートで検査されるため、dispatch なしではゲートを通過できない。正規の親責務（Gate C 検査、ユーザーへの質問、deep-thinking 起動等）はこの制約の対象外。詳細は [`references/worker-dispatch.md`](references/worker-dispatch.md) を参照。
+**親代行の禁止**: Subagent dispatch が指定された Step（①〜④）の worker 責務を親が直接代行してはならない。これは手順上の要件である。遷移ゲートは step envelope の項目・status・成果物の差分を検査し、dispatch の有無は検査しない。正規の親責務（Gate C 検査、ユーザーへの質問、deep-thinking 起動等）は対象外。詳細は [`references/worker-dispatch.md`](references/worker-dispatch.md) を参照。
 
 <!-- contract: orchestrator-step5 -->
 ### Step ⑤: PR レビュー検証

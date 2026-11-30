@@ -5,7 +5,6 @@ from __future__ import annotations
 import contextlib
 import io
 import json
-import os
 import re
 import subprocess
 import sys
@@ -484,17 +483,6 @@ def regenerate_drift_check() -> bool:
     return True
 
 
-def profile_line_level_hardcode() -> bool:
-    result = subprocess.run(
-        [sys.executable, str(HERE / "test_profile_selector_static.py")],
-        capture_output=True, text=True,
-    )
-    if result.returncode != 0:
-        print(result.stdout, result.stderr, file=sys.stderr)
-        return False
-    return True
-
-
 def gen_paths_missing_empty_nonempty() -> bool:
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -551,7 +539,6 @@ def main() -> int:
         "declared_partial_write_report": declared_partial_write_report,
         "real_cli_yaml_roundtrip_web_go": real_cli_yaml_roundtrip_web_go,
         "isolated_engine_generated_outputs": isolated_engine_generated_outputs,
-        "profile_line_level_hardcode": profile_line_level_hardcode,
         "gen_paths_missing_empty_nonempty": gen_paths_missing_empty_nonempty,
         "regenerate_drift_check": regenerate_drift_check,
     }

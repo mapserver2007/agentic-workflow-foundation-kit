@@ -13,7 +13,7 @@ Cursor の [Hooks](https://cursor.com/docs/hooks) 機能で利用するスクリ
 | ファイル | 適用イベント | 役割 | カテゴリ | フェイル戦略 |
 |---|---|---|---|---|
 | [guard-git-write.sh](guard-git-write.sh) | `beforeShellExecution` | Git の不可逆操作を deny、履歴書き換えを ask、**`gh` CLI 全般を deny**（選択 provider の境界を迂回するため wrapper を案内） | Enforcement | deny対象はfail_closed / それ以外はfail_open |
-| [session-bootstrap.sh](session-bootstrap.sh) | `sessionStart` | state に `campaign_id` を必ず設定（handoff 1 件なら bind、handoff なし・snapshot 1 件は厳格な検証成功時だけ bind、その他は創設 `session_id` を mint）し、`handoff-{session_id}.md` をスキャン（0/1/2+ 分岐）して `additional_context` 注入（サイズ上限 {{framework.budget_thresholds.max_injection_bytes}} bytes）・アーカイブ。handoff 1 件では origin session に一致する pre-compact snapshot だけを manifest と突合する。handoff なしでは snapshot 0 件は非注入、1 件は検証成功時だけ fallback 注入、2+ 件は `[CONTEXT_BUDGET_SNAPSHOT_SELECT]` で選択を求める | Observation / Handoff | fail_open |
+| [session-bootstrap.sh](session-bootstrap.sh) | `sessionStart` | state に `campaign_id` を必ず設定（bind / mint 条件は「仕組みの全体像」末尾の bootstrap 分岐）し、`handoff-{session_id}.md`（0/1/2+ 分岐）と pre-compact snapshot をスキャンして `additional_context` 注入（サイズ上限 {{framework.budget_thresholds.max_injection_bytes}} bytes）・アーカイブ | Observation / Handoff | fail_open |
 | [session-budget-tracker.sh](session-budget-tracker.sh) | `beforeSubmitPrompt` | `prompt_count` をインクリメントし、{{framework.budget_thresholds.checkpoint_interval_prompts}} prompts 間隔で checkpoint marker を書く。prompt テキスト先頭 1000 bytes を `turns.jsonl` に追記 | Observation | fail_open |
 | [session-shell-tracker.sh](session-shell-tracker.sh) | `afterShellExecution` | `shell_bytes` に直近シェル出力長を加算 | Observation | fail_open |
 | [session-response-tracker.sh](session-response-tracker.sh) | `afterAgentResponse` / `afterAgentThought` | AI 応答 / thinking テキストの先頭 1000 bytes を `{session_id}.turns.jsonl` に追記するゼロコスト会話ログ | Observation | fail_open |
@@ -71,13 +71,9 @@ Cursor の [Hooks](https://cursor.com/docs/hooks) 機能で利用するスクリ
     （追跡ドキュメント + turns.jsonl 末尾 20 行 + state を統合）
   → user_message でユーザーに compact 発生を通知
 [AI 応答完了]
-  → stop Hook → session-budget-evaluator.sh (判定優先順位に従い閾値判定)
-  → pending-handoff あり → token% で即座に compact 連動 handoff 発火
-  → Yellow/Red 発火時: handoff manifest の骨格（必須見出し）を機械生成
-  → pending-handoff なし + token% 鮮度 OK → token% 優先判定
-  → token% なし → 従来の proxy OR 判定
+  → stop Hook → session-budget-evaluator.sh (判定優先順位に従い閾値判定: pending-handoff → token% → proxy OR)
+  → Yellow/Red 発火時: handoff manifest の骨格（必須見出し）を機械生成し followup_message を返却（checkpoint より優先）
   → checkpoint marker あり（Yellow/Red 未到達時）→ [CONTEXT_CHECKPOINT] で判断構造の外部化を促す
-  → Yellow / Red 到達なら followup_message を返却（checkpoint より優先）
   → AI が裏で追跡ドキュメント / manifest 更新 + ユーザーに Cmd+N を促す
 [ユーザー: Cmd+N で新規チャット]
   → sessionStart Hook → session-bootstrap.sh
@@ -113,9 +109,8 @@ evaluator は以下の優先順位で判定する。上位の判定が適用さ�
 `preCompact` Hook は `followup_message` を返せないため、MemPalace と同じ「pending マーカーパターン」を採用する。
 
 1. `session-compact-observer.sh` が preCompact 発火時に `.cursor/.session/{session_id}.pending-handoff` マーカーを書く
-2. compact 後の最初のターンで `session-budget-evaluator.sh`（stop hook）がマーカーを検出
-3. マーカー内の token% で Yellow/Red を判定し、should_emit を bypass して即座に handoff followup を発火
-4. compact 直後の followup には **追跡ドキュメントの再読** を明示的に指示する（compact で in-context が要約されたため）
+2. compact 後の最初のターンで `session-budget-evaluator.sh`（stop hook）がマーカーを検出し、マーカー内の token% で Yellow/Red を判定して should_emit を bypass し即座に handoff followup を発火する
+3. compact 直後の followup には **追跡ドキュメントの再読** を明示的に指示する（compact で in-context が要約されたため）
 
 ## 設計原則
 
@@ -135,7 +130,7 @@ evaluator は以下の優先順位で判定する。上位の判定が適用さ�
 | フィールド | 更新元 | 内容 |
 |---|---|---|
 | `session_id` | bootstrap | Cursor から渡される session UUID |
-| `campaign_id` | bootstrap | campaign の不変 ID。handoff 1 件、または handoff なし・snapshot 1 件の厳格な検証成功時に bindし、それ以外は創設 session_id と同値で mint |
+| `campaign_id` | bootstrap | campaign の不変 ID。bind 条件は「仕組みの全体像」の bootstrap 分岐、bind しない場合は創設 session_id と同値で mint |
 | `campaign_id_source` | bootstrap | `handoff`、`snapshot` または `session_start`。campaign_slug とは別 |
 | `started_at_unix` / `started_at_iso` | bootstrap | セッション開始時刻 |
 | `prompt_count` | budget-tracker | ユーザープロンプト送信回数 |
@@ -156,7 +151,7 @@ evaluator は以下の優先順位で判定する。上位の判定が適用さ�
 | `.cursor/.session/{session_id}.checkpoint` | budget-tracker | budget-evaluator | tracker が {{framework.budget_thresholds.checkpoint_interval_prompts}} prompts 間隔で作成。evaluator が検出後に削除（one-shot） |
 | `.cursor/.session/{session_id}.pending-handoff` | compact-observer | budget-evaluator | compact-observer が preCompact 発火時に作成（token% を記載）。evaluator が検出後に削除し即座に compact 連動 handoff を発火 |
 | `.cursor/.session/compact-events.jsonl` | compact-observer | （分析用） | compact イベントの校正データログ。proxy 閾値チューニングと Phase 2 設計の根拠データ |
-| `.cursor/.session/pre-compact-{session_id}.md` | compact-observer | session-bootstrap | preCompact 発火時に生成する包括的構造化スナップショット（追跡ドキュメント + turns.jsonl 末尾 + state、最大 {{framework.budget_thresholds.max_snapshot_bytes}} bytes）。bootstrap は handoff の origin session に一致する snapshot だけを突合し、handoff なし・snapshot 1 件のときは compact 情報と tracker の厳格な検証に成功した場合だけ bind / fallback 注入する。検証失敗時は本文を注入せず、2+ 件は本文を自動注入せず選択を求める |
+| `.cursor/.session/pre-compact-{session_id}.md` | compact-observer | session-bootstrap | preCompact 発火時に生成する包括的構造化スナップショット（追跡ドキュメント + turns.jsonl 末尾 + state、最大 {{framework.budget_thresholds.max_snapshot_bytes}} bytes）。突合・fallback 注入・選択の条件は「仕組みの全体像」の bootstrap 分岐 |
 | `.cursor/.session/{session_id}.turns.jsonl` | budget-tracker / response-tracker | compact-observer / session-bootstrap | 全ターンの prompt + AI 応答 + thinking をゼロコストで記録する会話ログ。preCompact で snapshot に含まれる |
 | `.cursor/.session/{session_id}.progress.jsonl` | progress-emitter / session-progress-append.sh | 後続の観測者 | prompt / thought / response / shell / subagent lifecycle / `review_start` の構造化イベントログ。セッション中に追記される |
 
@@ -204,7 +199,7 @@ evaluator は以下の優先順位で判定する。上位の判定が適用さ�
 | Yellow | {{framework.budget_thresholds.compact_yellow_percent}}% | {{framework.budget_thresholds.compact_freshness_sec}} 秒以内 |
 | Red | {{framework.budget_thresholds.compact_red_percent}}% | {{framework.budget_thresholds.compact_freshness_sec}} 秒以内 |
 
-token% は preCompact 発火時に取得される実測値であり、proxy より正確。token% が取得済みかつ鮮度が新しい場合は proxy より優先される。pending-handoff マーカーがある場合は should_emit を bypass して即座に発火する。
+token% は preCompact 発火時の実測値で、取得済みかつ鮮度内なら proxy より優先される（判定優先順位 2）。pending-handoff マーカーがある場合は should_emit を bypass して即座に発火する（同 1）。
 
 #### Thrashing 検出（compact 頻発時の強制 Red）
 
@@ -212,7 +207,7 @@ token% は preCompact 発火時に取得される実測値であり、proxy よ�
 |---|---|
 | 同一セッション内の compact 回数 >= {{framework.budget_thresholds.compact_thrashing_count}} | pending-handoff 検出時に強制 Red に昇格 |
 
-compact が短期間に繰り返される場合、compact 後も急速にコンテキストが再圧迫されており、セッション継続の効果が低い。強制 Red で新規チャットへ誘導する。
+compact 後も急速に再圧迫される状態のため、強制 Red で新規チャットへ誘導する。
 
 ### Checkpoint / Yellow / Red 到達時の挙動
 

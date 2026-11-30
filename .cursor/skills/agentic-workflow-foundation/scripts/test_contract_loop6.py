@@ -162,29 +162,6 @@ def command_only_allowed() -> bool:
     return True
 
 
-def postcondition_marker_reported() -> bool:
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        design = root / "docs" / "TECH.md"
-        design.parent.mkdir(parents=True, exist_ok=True)
-        design.write_text("# x\nGo\n", encoding="utf-8")
-        fp = tc.source_fingerprint(design)
-        contract = base_contract(fp, with_file_action=False)
-        contract["provisioning"]["policy"] = "explicit"
-        contract["runtime_materialization"]["actions"] = []
-        contract["provisioning"]["command_actions"] = [fixture_command_action(".provision-marker")]
-        contract["provisioning"]["preflight_checks"] = []
-        manifest, design = write_sealed_manifest(root, contract, "# x\nGo\n")
-        approved = tc.load_approved(manifest, design)
-        plan = rp.build_plan(approved, root)
-        code, report = rp.apply_plan(plan, approved, root)
-        marker = ".state/provision-state.json"
-        if code != 0 or marker not in report.get("changed_targets", []):
-            print("FAIL: postcondition marker not reported", report, file=sys.stderr)
-            return False
-    return True
-
-
 def marker_version_mismatch() -> bool:
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -240,54 +217,6 @@ def all_required_packages_covered() -> bool:
             return False
         print("FAIL: uncovered required_packages accepted", file=sys.stderr)
         return False
-
-
-def lockfile_state_digest_mismatch() -> bool:
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        design = root / "docs" / "TECH.md"
-        design.parent.mkdir(parents=True, exist_ok=True)
-        design.write_text("# x\n", encoding="utf-8")
-        fp = tc.source_fingerprint(design)
-        contract = base_contract(fp, with_file_action=True)
-        contract["provisioning"]["command_actions"] = []
-        contract["provisioning"]["preflight_checks"] = [{
-            "kind": "state-digests",
-            "marker": ".state/provision-state.json",
-            "paths": ["pnpm-lock.yaml"],
-            "evidence_ref": "x",
-            "guidance": "digest mismatch expected",
-        }]
-        manifest, design = write_sealed_manifest(root, contract, "# x\n")
-        marker = root / ".state" / "provision-state.json"
-        marker.parent.mkdir(parents=True, exist_ok=True)
-        marker.write_text('{"digests":{"pnpm-lock.yaml":"deadbeef"}}\n', encoding="utf-8")
-        (root / "pnpm-lock.yaml").write_text("lockfileVersion: '9.0'\n", encoding="utf-8")
-        errors = rp.run_preflight(tc.load_approved(manifest, design), root)
-        if not errors or not any("state-digests" in error for error in errors):
-            print("FAIL: state digest mismatch not detected", errors, file=sys.stderr)
-            return False
-    return True
-
-
-def malformed_inputs_no_traceback() -> bool:
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        design = root / "TECH.md"
-        design.write_text("# x\n", encoding="utf-8")
-        draft = root / "draft.yaml"
-        draft.write_text("tech_contract: [not-a-mapping]\n", encoding="utf-8")
-        result = subprocess.run(
-            [sys.executable, str(TECH_SCRIPT), "validate",
-             "--design-doc", str(design), "--draft", str(draft), "--check"],
-            capture_output=True,
-            text=True,
-        )
-        combined = result.stdout + result.stderr
-        if result.returncode != 2 or "Traceback" in combined:
-            print("FAIL: malformed input handling", result.returncode, combined, file=sys.stderr)
-            return False
-    return True
 
 
 def _engine_stack(label: str, contract_builder, design_text: str, *, assert_no_package_json: bool) -> bool:
@@ -458,11 +387,8 @@ def main() -> int:
         "duplicate_preflight_rejected": duplicate_preflight_rejected,
         "command_missing_declared_write_fails": command_missing_declared_write_fails,
         "command_only_allowed": command_only_allowed,
-        "postcondition_marker_reported": postcondition_marker_reported,
         "marker_version_mismatch": marker_version_mismatch,
         "all_required_packages_covered": all_required_packages_covered,
-        "lockfile_state_digest_mismatch": lockfile_state_digest_mismatch,
-        "malformed_inputs_no_traceback": malformed_inputs_no_traceback,
         "real_isolated_engine_outputs_web_go": real_isolated_engine_outputs_web_go,
         "profile_each_line_checked": profile_each_line_checked,
         "runner_root_immutable_twice": runner_root_immutable_twice,

@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import copy
-import json
-import os
 import re
 import stat
 import subprocess
@@ -272,6 +270,10 @@ def malformed_state_runtime_no_traceback_all_clis() -> bool:
                 return False
             if code not in (1, 2):
                 print(f"FAIL: unexpected exit {code} from {script.name}", combined, file=sys.stderr)
+                return False
+            # tech_contract validate は不正入力を exit 2 で返す契約（旧 loop6 malformed_inputs_no_traceback から移管）。
+            if Path(script) == TECH_SCRIPT and code != 2:
+                print(f"FAIL: tech_contract validate must exit 2, got {code}", combined, file=sys.stderr)
                 return False
         marker_bad = root / "manifest-marker.yaml"
         marker_bad.write_text(

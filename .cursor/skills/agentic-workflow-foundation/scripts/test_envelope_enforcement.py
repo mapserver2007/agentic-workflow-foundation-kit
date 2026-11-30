@@ -27,6 +27,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent.parent.parent
 
@@ -74,64 +75,64 @@ def _run_gate_artifact_cli(args: list[str]) -> int:
 
 # === gate-artifact.py の --expect-step / --expect-status テスト ===
 
+# label: (fixture, CLI 追加引数, 期待 exit code)。失敗メッセージに label を含める。
+_EXPECT_CASES = {
+    "step_match": ("sample-report--step1.md", ("--expect-step", "step1"), 0),
+    "step_mismatch": ("sample-report--step1.md", ("--expect-step", "step2"), 1),
+    "status_match": ("step2-complete--step2.md", ("--expect-status", "complete"), 0),
+    "status_mismatch": ("step2-complete--step2.md", ("--expect-status", "incomplete"), 1),
+    "both_match": ("step3-complete.md", ("--expect-step", "step3", "--expect-status", "complete"), 0),
+    # status は一致し step のみ不一致
+    "both_step_mismatch": ("step3-complete.md", ("--expect-step", "step4", "--expect-status", "complete"), 1),
+    "no_options_complete": ("step4-complete.md", (), 0),
+    "no_options_blocked_with_reason": ("blocked-with-reason.md", (), 0),
+}
+
+
+def _check_expect_case(label: str) -> None:
+    fixture, opts, expect_rc = _EXPECT_CASES[label]
+    rc = _run_gate_artifact_cli([str(FIXTURES_DIR / fixture), *opts, "--format=json"])
+    assert rc == expect_rc, f"[{label}] {fixture} {' '.join(opts)} should exit {expect_rc} (got {rc})"
+
+
 def test_expect_step_match():
     """--expect-step step1 が step1 envelope に対して PASS。"""
-    fixture = str(FIXTURES_DIR / "sample-report--step1.md")
-    rc = _run_gate_artifact_cli([fixture, "--expect-step", "step1", "--format=json"])
-    assert rc == 0, f"step1 envelope + --expect-step step1 should PASS (got {rc})"
+    _check_expect_case("step_match")
 
 
 def test_expect_step_mismatch():
     """--expect-step step2 が step1 envelope に対して FAIL。"""
-    fixture = str(FIXTURES_DIR / "sample-report--step1.md")
-    rc = _run_gate_artifact_cli([fixture, "--expect-step", "step2", "--format=json"])
-    assert rc == 1, f"step1 envelope + --expect-step step2 should FAIL (got {rc})"
+    _check_expect_case("step_mismatch")
 
 
 def test_expect_status_match():
     """--expect-status complete が complete envelope に対して PASS。"""
-    fixture = str(FIXTURES_DIR / "step2-complete--step2.md")
-    rc = _run_gate_artifact_cli([fixture, "--expect-status", "complete", "--format=json"])
-    assert rc == 0, f"complete envelope + --expect-status complete should PASS (got {rc})"
+    _check_expect_case("status_match")
 
 
 def test_expect_status_mismatch():
     """--expect-status incomplete が complete envelope に対して FAIL。"""
-    fixture = str(FIXTURES_DIR / "step2-complete--step2.md")
-    rc = _run_gate_artifact_cli([fixture, "--expect-status", "incomplete", "--format=json"])
-    assert rc == 1, f"complete envelope + --expect-status incomplete should FAIL (got {rc})"
+    _check_expect_case("status_mismatch")
 
 
 def test_expect_both_match():
     """--expect-step step3 --expect-status complete が step3/complete に対して PASS。"""
-    fixture = str(FIXTURES_DIR / "step3-complete.md")
-    rc = _run_gate_artifact_cli([
-        fixture, "--expect-step", "step3", "--expect-status", "complete", "--format=json",
-    ])
-    assert rc == 0, f"step3/complete + both expect should PASS (got {rc})"
+    _check_expect_case("both_match")
 
 
 def test_expect_both_step_mismatch():
     """--expect-step step4 が step3 envelope に対して FAIL（status は一致）。"""
-    fixture = str(FIXTURES_DIR / "step3-complete.md")
-    rc = _run_gate_artifact_cli([
-        fixture, "--expect-step", "step4", "--expect-status", "complete", "--format=json",
-    ])
-    assert rc == 1, f"step3 + --expect-step step4 should FAIL (got {rc})"
+    _check_expect_case("both_step_mismatch")
 
 
 def test_no_expect_options_backward_compatible():
     """オプションなしの既存動作が維持される（complete → PASS）。"""
-    fixture = str(FIXTURES_DIR / "step4-complete.md")
-    rc = _run_gate_artifact_cli([fixture, "--format=json"])
-    assert rc == 0, f"existing complete fixture should still PASS (got {rc})"
+    _check_expect_case("no_options_complete")
 
 
 def test_no_expect_options_blocked_with_reason():
     """オプションなしで blocked+reason が引き続き PASS。"""
-    fixture = str(FIXTURES_DIR / "blocked-with-reason.md")
-    rc = _run_gate_artifact_cli([fixture, "--format=json"])
-    assert rc == 0, f"blocked+reason should still PASS without expect options (got {rc})"
+    _check_expect_case("no_options_blocked_with_reason")
 
 
 def test_expect_function_api():
@@ -220,123 +221,86 @@ def _run_workflow_gate(step: str, args: list[str] = None, env_override: dict = N
     return subprocess.run(cmd, capture_output=True, text=True, env=env)
 
 
-def test_step2_report_envelope_missing_step1():
-    """step2-report: step1 envelope 欠落で exit 1。"""
-    gate = _find_workflow_gate()
-    if not gate.exists():
+_STEP2_PENDING_ENVELOPE = (
+    "---\nstatus: complete\nstep: step2\nreport_path: {report_path}\n"
+    "implementation_approval:\n"
+    "  status: pending\n"
+    "  approved_plan_digest: abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789\n"
+    "  decider: PO\n"
+    "---\n\n# Step 2\n"
+)
+
+
+def _assert_missing_envelope_exit1(
+    label: str,
+    gate_step: str,
+    n: int,
+    present: dict[str, str],
+    *,
+    step2_envelope: str = "",
+    stdout_has: tuple[str, ...] = (),
+    stdout_lacks: tuple[str, ...] = (),
+):
+    """present の envelope だけを置いた tmp 配下で workflow-gate.sh <gate_step> を実行し、exit 1 と stdout 条件を検査する。"""
+    if not _find_workflow_gate().exists():
         print("  SKIP: workflow-gate.sh not found (pre-generate)", file=sys.stderr)
         return
 
     with tempfile.TemporaryDirectory() as tmp_str:
         tmp = Path(tmp_str)
         staged = _stage_gate(tmp)
-        slug = "TEST-001-envelope-test"
+        slug = f"TEST-00{n}-envelope-test"
         _setup_report(tmp, slug)
-        _setup_envelope_dir(tmp, slug, {"step2": "step2-complete--step2.md"})
+        _setup_envelope_dir(tmp, slug, present)
 
         report_path = tmp / "docs" / "agent-tasks" / "reports" / f"{slug}.md"
-        step2_env = tmp / ".cursor" / ".artifacts" / f"{slug}--step2.md"
-        step2_env.write_text(
-            f"---\nstatus: complete\nstep: step2\nreport_path: {report_path}\n"
-            "implementation_approval:\n"
-            "  status: pending\n"
-            "  approved_plan_digest: abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789\n"
-            "  decider: PO\n"
-            "---\n\n# Step 2\n",
-            encoding="utf-8",
-        )
+        if step2_envelope:
+            (tmp / ".cursor" / ".artifacts" / f"{slug}--step2.md").write_text(
+                step2_envelope.format(report_path=report_path), encoding="utf-8"
+            )
 
         result = subprocess.run(
-            ["bash", str(staged), "step2-report", str(report_path)],
+            ["bash", str(staged), gate_step, str(report_path)],
             capture_output=True, text=True,
         )
-        assert result.returncode == 1, (
-            f"step2-report with missing step1 envelope should exit 1 (got {result.returncode})\n"
-            f"stdout: {result.stdout}\nstderr: {result.stderr}"
-        )
+        out = f"\nstdout: {result.stdout}\nstderr: {result.stderr}"
+        assert result.returncode == 1, f"[{label}] should exit 1 (got {result.returncode}){out}"
+        for token in stdout_has:
+            assert token in result.stdout, f"[{label}] stdout must contain {token!r}{out}"
+        for token in stdout_lacks:
+            assert token not in result.stdout, f"[{label}] stdout must not contain {token!r}{out}"
+
+
+def test_step2_report_envelope_missing_step1():
+    """step2-report: step1 envelope 欠落で exit 1。"""
+    _assert_missing_envelope_exit1(
+        "step2-report missing step1", "step2-report", 1,
+        {"step2": "step2-complete--step2.md"}, step2_envelope=_STEP2_PENDING_ENVELOPE,
+    )
 
 
 def test_step2_report_envelope_missing_step2():
     """step2-report: step2 envelope 欠落で exit 1。"""
-    gate = _find_workflow_gate()
-    if not gate.exists():
-        print("  SKIP: workflow-gate.sh not found (pre-generate)", file=sys.stderr)
-        return
-
-    with tempfile.TemporaryDirectory() as tmp_str:
-        tmp = Path(tmp_str)
-        staged = _stage_gate(tmp)
-        slug = "TEST-002-envelope-test"
-        _setup_report(tmp, slug)
-        _setup_envelope_dir(tmp, slug, {"step1": "sample-report--step1.md"})
-
-        report_path = tmp / "docs" / "agent-tasks" / "reports" / f"{slug}.md"
-
-        result = subprocess.run(
-            ["bash", str(staged), "step2-report", str(report_path)],
-            capture_output=True, text=True,
-        )
-        assert result.returncode == 1, (
-            f"step2-report with missing step2 envelope should exit 1 (got {result.returncode})\n"
-            f"stdout: {result.stdout}\nstderr: {result.stderr}"
-        )
+    _assert_missing_envelope_exit1(
+        "step2-report missing step2", "step2-report", 2, {"step1": "sample-report--step1.md"},
+    )
 
 
 def test_step4_envelope_missing_step3():
     """step4: step3 envelope 欠落で code gate 未実行・exit 1。"""
-    gate = _find_workflow_gate()
-    if not gate.exists():
-        print("  SKIP: workflow-gate.sh not found (pre-generate)", file=sys.stderr)
-        return
-
-    with tempfile.TemporaryDirectory() as tmp_str:
-        tmp = Path(tmp_str)
-        staged = _stage_gate(tmp)
-        slug = "TEST-003-envelope-test"
-        _setup_report(tmp, slug)
-        _setup_envelope_dir(tmp, slug, {"step4": "step4-complete.md"})
-
-        report_path = tmp / "docs" / "agent-tasks" / "reports" / f"{slug}.md"
-
-        result = subprocess.run(
-            ["bash", str(staged), "step4", str(report_path)],
-            capture_output=True, text=True,
-        )
-        assert result.returncode == 1, (
-            f"step4 with missing step3 envelope should exit 1 (got {result.returncode})\n"
-            f"stdout: {result.stdout}\nstderr: {result.stderr}"
-        )
-        assert "envelope 検査失敗" in result.stdout, (
-            f"expected envelope failure message\nstdout: {result.stdout}"
-        )
-        assert "--- verify ---" not in result.stdout, "application code gate must not be reached"
-        assert "foundation-gate self" not in result.stdout, "foundation code gate must not be reached"
+    _assert_missing_envelope_exit1(
+        "step4 missing step3", "step4", 3, {"step4": "step4-complete.md"},
+        stdout_has=("envelope 検査失敗",),
+        # application / foundation いずれの code gate にも到達しない
+        stdout_lacks=("--- verify ---", "foundation-gate self"),
+    )
 
 
 def test_step4_envelope_missing_step4():
     """step4: step4 envelope 欠落で code gate 未実行・exit 1。"""
-    gate = _find_workflow_gate()
-    if not gate.exists():
-        print("  SKIP: workflow-gate.sh not found (pre-generate)", file=sys.stderr)
-        return
-
-    with tempfile.TemporaryDirectory() as tmp_str:
-        tmp = Path(tmp_str)
-        staged = _stage_gate(tmp)
-        slug = "TEST-004-envelope-test"
-        _setup_report(tmp, slug)
-        _setup_envelope_dir(tmp, slug, {"step3": "step3-complete.md"})
-
-        report_path = tmp / "docs" / "agent-tasks" / "reports" / f"{slug}.md"
-
-        result = subprocess.run(
-            ["bash", str(staged), "step4", str(report_path)],
-            capture_output=True, text=True,
-        )
-        assert result.returncode == 1, (
-            f"step4 with missing step4 envelope should exit 1 (got {result.returncode})\n"
-            f"stdout: {result.stdout}\nstderr: {result.stderr}"
-        )
+    _assert_missing_envelope_exit1(
+        "step4 missing step4", "step4", 4, {"step3": "step3-complete.md"},
+    )
 
 
 def test_step4_no_reports_exit_2():

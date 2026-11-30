@@ -2,36 +2,24 @@
 """Step④ loop7: generic coverage / postcondition ordering / version / malformed / SKILL claims。"""
 from __future__ import annotations
 
-import contextlib
 import copy
-import io
 import json
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import check_tech_stack_conformance as conf  # noqa: E402
-import materialize_runtime as mat  # noqa: E402
-import provision_runtime as prov  # noqa: E402
-import resolve_coderabbit as rc  # noqa: E402
-import resolve_domain_docs as rd  # noqa: E402
-import resolve_quality_gate as rq  # noqa: E402
 import runtime_plan as rp  # noqa: E402
 import tech_contract as tc  # noqa: E402
 from test_contract_fixture import (  # noqa: E402
     FIXTURE_RUNNER,
     base_contract,
     fixture_command_action,
-    go_lifecycle_contract,
     installed_marker,
     json_field_validation,
     write_sealed_manifest,
 )
-
-TECH_SCRIPT = HERE / "tech_contract.py"
 
 
 def generic_covers_packages_no_node_inference() -> bool:
@@ -286,35 +274,6 @@ def invalid_path_element_schema_error() -> bool:
         return False
 
 
-def _run_cli(script: Path, args: list[str]) -> tuple[int, str]:
-    result = subprocess.run([sys.executable, str(script), *args], capture_output=True, text=True)
-    return result.returncode, result.stdout + result.stderr
-
-
-def malformed_json_sections_no_traceback_all_clis() -> bool:
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        bad = root / "manifest.yaml"
-        bad.write_text("tech_contract: [bad]\n", encoding="utf-8")
-        design = root / "TECH.md"
-        design.write_text("# x\n", encoding="utf-8")
-        cases = [
-            (TECH_SCRIPT, ["validate", "--design-doc", str(design), "--draft", str(bad), "--check"]),
-            (prov.__file__, ["--preflight", "--manifest", str(bad), "--design-doc", str(design)]),
-            (mat.__file__, ["--check", "--manifest", str(bad), "--design-doc", str(design)]),
-            (conf.__file__, ["--manifest", str(bad)]),
-        ]
-        for script, args in cases:
-            code, combined = _run_cli(Path(script), args)
-            if "Traceback" in combined:
-                print(f"FAIL: traceback in {script.name}", combined, file=sys.stderr)
-                return False
-            if code not in (1, 2):
-                print(f"FAIL: unexpected exit {code} from {script.name}", combined, file=sys.stderr)
-                return False
-    return True
-
-
 def no_tech_specific_active_python() -> bool:
     forbidden = (
         "rebuild_root_tech_contract",
@@ -341,7 +300,6 @@ def main() -> int:
         "required_package_marker_missing_fails": required_package_marker_missing_fails,
         "state_digest_mismatch_fails": state_digest_mismatch_fails,
         "invalid_path_element_schema_error": invalid_path_element_schema_error,
-        "malformed_json_sections_no_traceback_all_clis": malformed_json_sections_no_traceback_all_clis,
         "no_tech_specific_active_python": no_tech_specific_active_python,
     }
     for name, fn in checks.items():

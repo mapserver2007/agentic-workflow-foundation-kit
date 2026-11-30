@@ -110,8 +110,6 @@ Step ⑥の順序は **最終判定<!-- contract: step6-order-final-judgment -->
 {{else}}3. 次の pending レポートへ（複数レポート処理時）
 {{/if}}
 
-この手順により [docs/QUALITY_GATE.md](../../QUALITY_GATE.md) §3「完了報告 → アーカイブ」フェーズ境界の出口条件を満たす。
-
 **exit code の意味**: 0 = 通過 / 1 = FAIL 項目を修正して再実行 / 2 = 致命的エラー（当該レポートを skip してユーザー報告）。詳細は `docs/QUALITY_GATE.md §1` を参照。
 
 ### 実質完了の定義

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -u
 
-# quality-gate — アプリ品質ゲートの公開入口 (ADR-0001)
+# quality-gate — アプリ品質ゲートの公開入口
 #
 # AI・docs・gate scripts は tech stack 固有コマンドを直接実行せず
 # 本 wrapper を経由する。backend command は内部実装であり公開しない。
@@ -152,7 +152,7 @@ case "$SUBCMD" in
     _gate_step "${test_cmd[@]}"
     ;;
   audit|check|scripts|self|adr)
-    echo "ERROR: '$SUBCMD' は bin/quality-gate から削除されました（ADR-0001）。" >&2
+    echo "ERROR: '$SUBCMD' は bin/quality-gate から削除されました。" >&2
     if [[ "$SUBCMD" == "adr" ]]; then
       echo "ADR 検査は workflow-gate.sh adr を使用してください。" >&2
     else
