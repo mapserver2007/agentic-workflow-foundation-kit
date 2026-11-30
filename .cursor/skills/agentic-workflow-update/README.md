@@ -20,7 +20,9 @@
 
 kit 本体と split の削除は、plan に表示し、`retirement=delete` の承認があるときだけ実行します。`keep` はミラーが収束しないため使えません。
 
-適用後は、対象アプリ内の foundation で `run_resolved_engine.py check` を実行し、再生成差分がゼロであることを確認します（`generate` は実行しません）。
+適用後は、対象アプリ内の foundation で `run_resolved_engine.py check` を実行し、再生成差分がゼロであることを確認します（`generate` は実行しません）。ただし、アプリ直下に root `manifest.yaml` が無い `kit_body_only` の plan では実行しません（次項）。
+
+**root `manifest.yaml` が無いアプリ（`kit_body_only`）**: kit 本体のミラー同期は manifest を必要としません（ADR-0001）。`--root-manifest` を指定せず、アプリ直下に `manifest.yaml` が無いときだけ、plan は `scope: kit_body_only` になり、kit 本体の同期とホスト個人スキルの配置だけを行います。`render` / `marker`、`mode: split` の出力、lock、適用後の `check` と quality gate は manifest が前提なので対象外です。manifest があるアプリの挙動は変わりません。
 
 ## 人間が維持する
 

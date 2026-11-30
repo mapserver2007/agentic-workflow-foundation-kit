@@ -36,6 +36,11 @@ from host_install import (  # noqa: E402
 # lock は旧版 host updater が v2 を読めないため v1 のまま据え置く。
 SCHEMA_VERSION = 2
 LOCK_SCHEMA_VERSION = 1
+# plan の適用範囲（ADR-0001）。full は kit 本体 + 生成成果物 + split + lock（root manifest.yaml が必要）。
+# kit_body_only は root manifest.yaml が無いアプリ向けで、kit 本体のミラー同期だけを行う。
+# 読み取り側は scope が無い plan を full として扱う（plan へは書き戻さない）。
+SCOPE_FULL = "full"
+SCOPE_KIT_BODY_ONLY = "kit_body_only"
 LOCK_PATH = Path(".cursor/agentic-workflow-update.lock.yaml")
 DEFAULT_CLONE_ROOT = Path("/tmp/agentic-workflow-foundation-kit")
 DEFAULT_WORK_ROOT = Path("/tmp/work")
@@ -219,8 +224,15 @@ def _app_apply_lock(app_root: Path):
             os.close(fd)
 
 
-def _resolve_overlay_path(app_root: Path, explicit: str | None) -> Path:
+def _resolve_overlay_path(app_root: Path, explicit: str | None) -> Path | None:
+    """overlay のパスを返す。None は kit 本体のみの plan（アプリに manifest.yaml が無い）。
+
+    None になるのは、`--root-manifest` 未指定で、アプリ直下に manifest.yaml が存在しない
+    （壊れた symlink も存在とみなす）ときだけ。明示指定したパスの欠落は従来どおり致命的エラー。
+    """
     raw = Path(explicit).expanduser() if explicit else app_root / "manifest.yaml"
+    if not explicit and not os.path.lexists(raw):
+        return None
     if raw.is_symlink():
         raise FatalUpdateError("KU-OVERLAY-001: root manifest が symlink です")
     path = raw.resolve(strict=False)
@@ -921,7 +933,7 @@ def _build_plan(
     app_root: Path,
     clone_root: Path,
     work_root: Path,
-    overlay_path: Path,
+    overlay_path: Path | None,
     *,
     validate: bool = True,
     kit_revision: str = "",
@@ -929,23 +941,34 @@ def _build_plan(
     retirement: str | None = None,
     kit_body_roots: Iterable[Path] | None = None,
 ) -> dict[str, Any]:
+    """plan を組み立てる。overlay_path が None のときは kit 本体のみの plan（scope=kit_body_only）。
+
+    kit 本体のミラー同期は root manifest.yaml を必要としない。生成成果物・split・lock・適用後の
+    check と quality gate は manifest を前提とするため、kit_body_only では対象外にする（ADR-0001）。
+    """
     app_root = app_root.resolve()
     clone_root = clone_root.resolve()
     work_root = work_root.resolve()
-    overlay_path = overlay_path.resolve()
+    kit_only = overlay_path is None
+    if overlay_path is not None:
+        overlay_path = overlay_path.resolve()
     roots = tuple(_safe_rel(root) for root in (KIT_BODY_ROOTS if kit_body_roots is None else kit_body_roots))
     for root in roots:
         if not _in_roots(root, KIT_BODY_ROOTS) or _in_roots(root, EXCLUDED):
             raise FatalUpdateError(f"KU-KITBODY-001: 同期できる kit 本体の範囲ではありません: {root}")
-    _preflight_overlay(overlay_path)
-    _assert_overlay_matches_app_manifest(app_root, overlay_path)
-    if overlay_path == (clone_root / "manifest.yaml").resolve():
-        raise FatalUpdateError("KU-OVERLAY-001: kit clone の manifest.yaml は overlay に使えません")
+    if overlay_path is not None:
+        _preflight_overlay(overlay_path)
+        _assert_overlay_matches_app_manifest(app_root, overlay_path)
+        if overlay_path == (clone_root / "manifest.yaml").resolve():
+            raise FatalUpdateError("KU-OVERLAY-001: kit clone の manifest.yaml は overlay に使えません")
     if retirement not in (None, "delete", "keep"):
         raise FatalUpdateError("KU-ORPHAN-001: retirement は delete または keep です")
     if not kit_revision:
         raise FatalUpdateError("KU-SCOPE-001: kit revision がありません")
-    if validate:
+    if kit_only:
+        # manifest が無いので生成・検証は行わない。work は使わず、catalog / split / lock は空になる。
+        resolved_manifest: dict[str, Any] = {}
+    elif validate:
         _prepare_work_tree(app_root, overlay_path, work_root)
         _mirror_kit_body(clone_root, work_root, roots)
         resolved_manifest = _run_candidate_validation(clone_root, work_root)
@@ -960,11 +983,13 @@ def _build_plan(
 
     new_catalog = _catalog_from_manifest(resolved_manifest)
     seed_paths = _seed_paths_from_manifest(resolved_manifest)
-    lock = _load_lock(app_root, clone_root)
+    # kit_body_only は lock を読まず、書かない（lock は生成成果物の管理状態で、manifest が前提）。
+    lock = None if kit_only else _load_lock(app_root, clone_root)
     old_catalog = lock["catalog"] if lock is not None else {}
     updater_source = clone_root / ".cursor/skills/agentic-workflow-update"
     host_updater_digest = _tree_digest(updater_source)
-    _write_lock_candidate(work_root, kit_revision, new_catalog)
+    if not kit_only:
+        _write_lock_candidate(work_root, kit_revision, new_catalog)
     output_changes, output_orphans, rename_candidates = _output_change_records(
         app_root, work_root, old_catalog, new_catalog,
         transferred=_split_index_paths(resolved_manifest),
@@ -997,7 +1022,7 @@ def _build_plan(
         mirror_deletes.extend(
             _delete_change(app_root, relative, kind="split") for relative in split_removed
         )
-    lock_change = _lock_change_record(app_root, work_root)
+    lock_change = None if kit_only else _lock_change_record(app_root, work_root)
     changes = list(output_changes)
     changes.extend(extra_deletes)
     changes.extend(kit_body_changes)
@@ -1010,13 +1035,24 @@ def _build_plan(
         for path in EXCLUDED
         if os.path.lexists(app_root / path)
     ]
+    if kit_only:
+        warnings.append(
+            "[kit_body_only] アプリに manifest.yaml が無いため kit 本体のみ同期します。"
+            "生成成果物・split・lock・適用後の check と quality gate は対象外です"
+        )
+        if os.path.lexists(app_root / LOCK_PATH):
+            warnings.append(
+                "[kit_body_only] 過去に manifest で生成した形跡があります（lock が残っています）。"
+                "manifest の置き忘れであれば、manifest.yaml を置いて plan をやり直してください"
+            )
     plan: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
+        "scope": SCOPE_KIT_BODY_ONLY if kit_only else SCOPE_FULL,
         "app_root": str(app_root),
         "clone_root": str(clone_root),
         "work_root": str(work_root),
-        "overlay_manifest_path": str(overlay_path),
-        "overlay_manifest_sha256": _sha256(overlay_path),
+        "overlay_manifest_path": None if overlay_path is None else str(overlay_path),
+        "overlay_manifest_sha256": None if overlay_path is None else _sha256(overlay_path),
         "kit_revision": kit_revision,
         "host_updater_digest": host_updater_digest,
         "ephemeral_root": str(ephemeral_root.resolve()) if ephemeral_root else None,
@@ -1027,7 +1063,7 @@ def _build_plan(
             }
             for relative in new_catalog
         }),
-        "baseline": "lock" if lock is not None else "adopt",
+        "baseline": "kit_body_only" if kit_only else ("lock" if lock is not None else "adopt"),
         "previous_kit_revision": lock["kit_revision"] if lock is not None else None,
         "changes": sorted(changes, key=lambda item: item["path"]),
         "orphan": [str(path) for path in sorted(set(output_orphans))],
@@ -1039,7 +1075,7 @@ def _build_plan(
         "kit_body_removed": [str(path) for path in kit_body_removed],
         "split_roots": split_roots,
         "split_removed": [str(path) for path in split_removed],
-        "post_apply_check": FOUNDATION_ROOT in roots,
+        "post_apply_check": (not kit_only) and FOUNDATION_ROOT in roots,
         "warnings": warnings,
         "protected": _snapshot_protected(app_root, protected),
         "retirement": retirement,
@@ -1079,6 +1115,25 @@ def _write_atomic(target: Path, content: bytes, mode: int) -> None:
             os.unlink(temporary)
 
 
+def _validate_kit_body_only_plan(plan: dict[str, Any], app_root: Path) -> None:
+    """scope=kit_body_only の plan が、kit 本体のミラー同期だけであることを検査する。
+
+    manifest が無い前提で作られた plan なので、適用時点でも manifest が無いことを要求する
+    （計画後に追加されたら、生成成果物を含む plan で作り直す）。change が kit 本体に限られていれば、
+    catalog などの他フィールドが書き換えられても、実害のある書き込みは発生しない。
+    """
+    if os.path.lexists(app_root / "manifest.yaml"):
+        raise UpdateError(
+            "KU-PREIMAGE-001: 計画後にアプリへ manifest.yaml が追加されました。plan から再実行してください"
+        )
+    changes = plan.get("changes")
+    if not isinstance(changes, list):
+        raise FatalUpdateError("KU-PREIMAGE-001: plan changes が配列ではありません")
+    for change in changes:
+        if not isinstance(change, dict) or change.get("kind") != "kit_body":
+            raise FatalUpdateError("KU-SCOPE-001: kit 本体のみの plan に kit 本体以外の変更があります")
+
+
 def _validate_plan(plan: dict[str, Any], app_root: Path, approved: str) -> None:
     if not isinstance(plan, dict):
         raise FatalUpdateError("KU-PREIMAGE-001: plan は mapping である必要があります")
@@ -1089,16 +1144,22 @@ def _validate_plan(plan: dict[str, Any], app_root: Path, approved: str) -> None:
         raise UpdateError("KU-PREIMAGE-001: plan digest が不一致です")
     if Path(plan.get("app_root", "")).resolve() != app_root.resolve():
         raise UpdateError("KU-PREIMAGE-001: 対象アプリ root が不一致です")
-    overlay_path = Path(plan.get("overlay_manifest_path", "")).resolve()
-    if not overlay_path.is_file() or _sha256(overlay_path) != plan.get("overlay_manifest_sha256"):
-        raise UpdateError("KU-PREIMAGE-001: overlay manifest が変更されています")
-    app_manifest = app_root / "manifest.yaml"
-    if (
-        app_manifest.is_symlink()
-        or not app_manifest.is_file()
-        or _sha256(app_manifest) != plan.get("overlay_manifest_sha256")
-    ):
-        raise UpdateError("KU-PREIMAGE-001: アプリの manifest が計画と不一致です")
+    scope = plan.get("scope", SCOPE_FULL)
+    if scope not in (SCOPE_FULL, SCOPE_KIT_BODY_ONLY):
+        raise FatalUpdateError("KU-SCOPE-001: plan の scope が不正です")
+    if scope == SCOPE_KIT_BODY_ONLY:
+        _validate_kit_body_only_plan(plan, app_root)
+    else:
+        overlay_path = Path(plan.get("overlay_manifest_path") or "").resolve()
+        if not overlay_path.is_file() or _sha256(overlay_path) != plan.get("overlay_manifest_sha256"):
+            raise UpdateError("KU-PREIMAGE-001: overlay manifest が変更されています")
+        app_manifest = app_root / "manifest.yaml"
+        if (
+            app_manifest.is_symlink()
+            or not app_manifest.is_file()
+            or _sha256(app_manifest) != plan.get("overlay_manifest_sha256")
+        ):
+            raise UpdateError("KU-PREIMAGE-001: アプリの manifest が計画と不一致です")
     kit_revision = plan.get("kit_revision")
     clone_root = Path(plan.get("clone_root", "")).resolve()
     if not isinstance(kit_revision, str) or not kit_revision:
@@ -1423,11 +1484,13 @@ def _apply_transaction(plan: dict[str, Any]) -> None:
         # check は host 配置より前に走る。失敗時は app を戻し、host は未変更のまま。
         if plan.get("post_apply_check"):
             _run_post_apply_check(app_root)
-        _run_application_validation(
-            app_root,
-            Path(plan["clone_root"]).resolve(),
-            Path(plan["overlay_manifest_path"]).resolve(),
-        )
+        # kit_body_only は manifest が無いため、manifest 読込と profile 判定を要する検証は実行しない。
+        if plan.get("scope", SCOPE_FULL) == SCOPE_FULL:
+            _run_application_validation(
+                app_root,
+                Path(plan["clone_root"]).resolve(),
+                Path(plan["overlay_manifest_path"]).resolve(),
+            )
         try:
             with host_install_lock(_host_skill_base()):
                 host_result = _stage_host_updater(Path(plan["clone_root"]).resolve())
@@ -1499,9 +1562,11 @@ def command_plan(args: argparse.Namespace) -> int:
         else ephemeral_root / "work"
     )
     try:
+        # None は kit 本体のみの plan（アプリに manifest.yaml が無い）。overlay の検証は存在するときだけ。
         overlay_path = _resolve_overlay_path(app_root, args.root_manifest)
-        _preflight_overlay(overlay_path)
-        _assert_overlay_matches_app_manifest(app_root, overlay_path)
+        if overlay_path is not None:
+            _preflight_overlay(overlay_path)
+            _assert_overlay_matches_app_manifest(app_root, overlay_path)
         if not (app_root / ".git").exists():
             raise UpdateError("KU-SCOPE-001: 対象アプリは Git repository ではありません")
         _validate_root_separation(app_root, clone_root, work_root, plan_file)

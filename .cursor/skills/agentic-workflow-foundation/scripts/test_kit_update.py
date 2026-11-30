@@ -298,6 +298,7 @@ def test_consumer_plan_and_apply_sync_kit_body_except_updater() -> None:
         assert f"{ENGINE_SCRIPTS}/genlib.py" in kit_paths
         assert not any(path.startswith(str(UPDATER_SKILL)) for path in paths)
         assert plan["baseline"] == "adopt"
+        assert plan["scope"] == "full"
         assert plan["post_apply_check"] is True
         assert plan["schema_version"] == 2
         assert not plan["blocking_issues"], plan
@@ -532,9 +533,54 @@ def _assert_stops_before_fetch(app: Path, message: str, *extra: str) -> None:
     assert not called, message
 
 
-def test_overlay_preflight_happens_before_fetch() -> None:
-    with _tmp("kit-update-preflight-") as base:
-        _assert_stops_before_fetch(_app_repo(base), "fetch が overlay preflight より先に実行された")
+def test_missing_manifest_reaches_fetch_as_kit_body_only() -> None:
+    """アプリに manifest.yaml が無く --root-manifest 未指定なら、plan は fetch へ進む（ADR-0001）。"""
+    with _tmp("kit-update-no-manifest-") as base:
+        app = _app_repo(base)
+        called = False
+
+        def stop_at_fetch(_clone: Path) -> dict:
+            nonlocal called
+            called = True
+            raise UPDATE.UpdateError("stop at fetch")
+
+        with patch.object(UPDATE, "_fetch_kit", side_effect=stop_at_fetch):
+            assert UPDATE.main(["plan", "--app-root", str(app)]) == 1
+        assert called, "manifest 不在の plan が fetch に到達しなかった"
+        assert UPDATE._resolve_overlay_path(app, None) is None
+
+
+def test_explicit_or_unusable_overlay_still_stops_before_fetch() -> None:
+    """kit 本体のみになるのは「--root-manifest 未指定かつ manifest.yaml が存在しない」ときだけ。"""
+    with _tmp("kit-update-overlay-explicit-") as base:
+        _assert_stops_before_fetch(
+            _app_repo(base),
+            "存在しない --root-manifest の後に fetch が呼ばれた",
+            "--root-manifest",
+            str(base / "nope.yaml"),
+        )
+    with _tmp("kit-update-overlay-explicit-valid-") as base:
+        app = _app_repo(base)
+        _write(base, "overlay.yaml", _root_manifest())
+        _assert_stops_before_fetch(
+            app,
+            "アプリに manifest が無いのに有効な --root-manifest が受理された",
+            "--root-manifest",
+            str(base / "overlay.yaml"),
+        )
+    with _tmp("kit-update-overlay-dangling-") as base:
+        app = _app_repo(base)
+        (app / "manifest.yaml").symlink_to(base / "missing-target.yaml")
+        _assert_stops_before_fetch(app, "壊れた symlink の manifest.yaml の後に fetch が呼ばれた")
+    with _tmp("kit-update-overlay-symlink-") as base:
+        app = _app_repo(base)
+        _write(base, "real.yaml", _root_manifest())
+        (app / "manifest.yaml").symlink_to(base / "real.yaml")
+        _assert_stops_before_fetch(app, "有効な symlink の manifest.yaml の後に fetch が呼ばれた")
+    with _tmp("kit-update-overlay-dir-") as base:
+        app = _app_repo(base)
+        (app / "manifest.yaml").mkdir()
+        _assert_stops_before_fetch(app, "ディレクトリの manifest.yaml の後に fetch が呼ばれた")
 
 
 def test_malformed_overlay_stops_before_fetch() -> None:
@@ -1068,13 +1114,14 @@ def test_skill_contract_mirrors_kit_body_except_updater() -> None:
             "AskQuestion",
             "--update-skill-home",
             "README.md",
+            "kit_body_only",
         ),
         absent=("並置 kit の `origin`", "foundation/engineをvendorしない", "bin/foundation-gate generate"),
     )
     _contains(
         "skill README",
         SKILL_README.read_text(encoding="utf-8"),
-        present=("seed", "保護", "render", "marker"),
+        present=("seed", "保護", "render", "marker", "kit_body_only"),
     )
     readme = README_FILE.read_text(encoding="utf-8")
     update_section = readme.split("## 適用済みアプリへの kit 更新", 1)[1]
@@ -1082,7 +1129,13 @@ def test_skill_contract_mirrors_kit_body_except_updater() -> None:
     _contains(
         "README 更新節",
         update_section,
-        present=("KU-KITBODY-001", "kit 本体", "run_resolved_engine.py check", "--update-skill-home"),
+        present=(
+            "KU-KITBODY-001",
+            "kit 本体",
+            "run_resolved_engine.py check",
+            "--update-skill-home",
+            "kit_body_only",
+        ),
         absent=(
             "並置された",
             "--kit-root",
@@ -1548,8 +1601,169 @@ def test_generate_passes_skip_flag_only_without_explicit_host() -> None:
     explicit.assert_called_once_with("/tmp/host-home-for-test", skip_if_source_absent=False)
 
 
+KIT_ONLY_ROOTS = (FOUNDATION_SKILL, Path(".cursor/skills/agentic-workflow-engine"))
+
+
+def _kit_only_plan(app: Path, clone: Path, work: Path, **kwargs) -> dict:
+    """manifest.yaml の無いアプリに対する kit 本体のみの plan（overlay=None）。"""
+    manifest = app / "manifest.yaml"
+    if manifest.exists():
+        manifest.unlink()
+    return UPDATE._build_plan(
+        app,
+        clone,
+        work,
+        None,
+        kit_revision=_revision(clone),
+        kit_body_roots=kwargs.pop("kit_body_roots", KIT_ONLY_ROOTS),
+        **kwargs,
+    )
+
+
+def test_kit_body_only_plan_syncs_kit_body_without_manifest() -> None:
+    with _sandbox() as (app, clone, work, _):
+        shutil.rmtree(work)  # manifest が無いので work は使わない
+        plan = _kit_only_plan(app, clone, work)
+        assert plan["scope"] == "kit_body_only"
+        assert plan["baseline"] == "kit_body_only"
+        assert plan["overlay_manifest_path"] is None and plan["overlay_manifest_sha256"] is None
+        assert plan["catalog"] == [] and plan["split_roots"] == [] and plan["split_removed"] == []
+        assert plan["orphan"] == [] and plan["rename_candidates"] == []
+        assert plan["post_apply_check"] is False
+        assert plan["changes"] and all(item["kind"] == "kit_body" for item in plan["changes"])
+        assert not plan["blocking_issues"], plan["blocking_issues"]
+        assert not work.exists(), "kit 本体のみの plan が work を作った"
+        UPDATE._validate_plan(plan, app, plan["plan_digest"])
+        UPDATE._apply_plan(plan)
+        for root in KIT_ONLY_ROOTS:
+            assert _read_tree(app / root) == _read_tree(clone / root)
+        # 生成成果物・lock・manifest・Domain・updater は触らない。
+        assert _text(app, "AGENTS.md") == "generated-v1\n"
+        assert _text(app, "docs/spec.md") == "domain-owned\n"
+        assert not (app / UPDATE.LOCK_PATH).exists()
+        assert not (app / "manifest.yaml").exists()
+        assert not (app / UPDATER_SKILL).exists()
+
+
+def test_kit_body_only_warnings_do_not_block_and_flag_leftover_lock() -> None:
+    with _sandbox() as (app, clone, work, _):
+        plan = _kit_only_plan(app, clone, work)
+        assert any("[kit_body_only]" in item for item in plan["warnings"]), plan["warnings"]
+        assert not any("lock が残っています" in item for item in plan["warnings"]), plan["warnings"]
+        assert not any("KU-SCOPE-001" in item for item in plan["warnings"]), plan["warnings"]
+        assert plan["blocking_issues"] == []
+    with _sandbox() as (app, clone, work, _):
+        _write(app, UPDATE.LOCK_PATH, "version: 1\n")
+        plan = _kit_only_plan(app, clone, work)
+        assert any("lock が残っています" in item for item in plan["warnings"]), plan["warnings"]
+        assert plan["blocking_issues"] == []
+        assert (app / UPDATE.LOCK_PATH).read_text(encoding="utf-8") == "version: 1\n"
+
+
+def test_kit_body_only_deletion_needs_delete_approval() -> None:
+    with _sandbox() as (app, clone, work, _):
+        scripts = _prepare_engine_app(app, clone)
+        roots = (ENGINE_SCRIPTS,)
+        blocked = _kit_only_plan(app, clone, work, kit_body_roots=roots)
+        assert blocked["kit_body_removed"] == [f"{ENGINE_SCRIPTS}/extra.py"]
+        assert "KU-ORPHAN-001" in blocked["blocking_issues"]
+        keep = _kit_only_plan(app, clone, work, retirement="keep", kit_body_roots=roots)
+        assert "KU-ORPHAN-001" in keep["blocking_issues"]
+        assert (scripts / "extra.py").is_file()
+        approved = _kit_only_plan(app, clone, work, retirement="delete", kit_body_roots=roots)
+        assert not approved["blocking_issues"], approved["blocking_issues"]
+        UPDATE._validate_plan(approved, app, approved["plan_digest"])
+        UPDATE._apply_plan(approved)
+        assert _read_tree(scripts) == _read_tree(clone / ENGINE_SCRIPTS)
+
+
+def test_kit_body_only_apply_rejects_manifest_added_after_plan() -> None:
+    with _sandbox() as (app, clone, work, _):
+        plan = _kit_only_plan(app, clone, work)
+        UPDATE._validate_plan(plan, app, plan["plan_digest"])
+        _write(app, "manifest.yaml", _root_manifest())
+        with _fails(UPDATE.UpdateError, "計画後に追加された manifest が受理された", "KU-PREIMAGE-001", exit_code=1):
+            UPDATE._validate_plan(plan, app, plan["plan_digest"])
+
+
+def test_kit_body_only_apply_rejects_non_kit_body_change_and_bad_scope() -> None:
+    with _sandbox() as (app, clone, work, _):
+        plan = _kit_only_plan(app, clone, work)
+        injected = json.loads(json.dumps(plan))
+        injected["changes"].append(
+            {**_kit_body_change(Path("AGENTS.md"), "update"), "kind": "generated", "mode": "render"}
+        )
+        _tamper_plan(injected)
+        with _fails(UPDATE.FatalUpdateError, "kit 本体のみの plan に生成成果物が混入した", "KU-SCOPE-001", exit_code=2):
+            UPDATE._validate_plan(injected, app, injected["plan_digest"])
+        forged = json.loads(json.dumps(plan))
+        forged["scope"] = "other"
+        _tamper_plan(forged)
+        with _fails(UPDATE.FatalUpdateError, "不正な scope が受理された", "KU-SCOPE-001", exit_code=2):
+            UPDATE._validate_plan(forged, app, forged["plan_digest"])
+
+
+def test_kit_body_only_transaction_skips_check_and_gate_but_updates_host() -> None:
+    with _sandbox() as (app, clone, work, base):
+        (app / "bin/quality-gate").unlink()  # quality gate が無くても適用できる
+        host = _old_host(base)
+        plan = _kit_only_plan(app, clone, work)
+        with (
+            _host_home(host),
+            patch.object(UPDATE, "_run_post_apply_check", side_effect=AssertionError("check に進んだ")),
+            patch.object(UPDATE, "_run_application_validation", side_effect=AssertionError("gate に進んだ")),
+        ):
+            UPDATE._apply_transaction(plan)
+        assert _read_tree(app / FOUNDATION_SKILL) == _read_tree(clone / FOUNDATION_SKILL)
+        assert _text(host, "agentic-workflow-update/SKILL.md") == _text(clone, UPDATER_SKILL / "SKILL.md")
+        assert not (app / "manifest.yaml").exists()
+        assert not (app / UPDATE.LOCK_PATH).exists()
+
+
+def test_kit_body_only_cli_plan_and_apply_without_manifest() -> None:
+    with _sandbox() as (app, clone, _work, base):
+        (app / "manifest.yaml").unlink()
+        host = base / "host"
+        plan_file = base / "plan.json"
+        cli_work = base / "cli-work"
+        fetched = {"clone_root": str(clone), "sha": _revision(clone)}
+        with (
+            patch.object(UPDATE, "KIT_BODY_ROOTS", (ENGINE_SCRIPTS,)),
+            patch.object(UPDATE, "_fetch_kit", return_value=fetched),
+            _host_home(host),
+        ):
+            plan_args = [
+                "plan",
+                "--app-root", str(app),
+                "--clone-root", str(clone),
+                "--work-root", str(cli_work),
+                "--plan-file", str(plan_file),
+            ]
+            assert UPDATE.main(plan_args) == 0
+            plan = json.loads(plan_file.read_text(encoding="utf-8"))
+            assert plan["scope"] == "kit_body_only"
+            apply_args = [
+                "apply",
+                "--app-root", str(app),
+                "--plan-file", str(plan_file),
+                "--approve-plan", plan["plan_digest"],
+            ]
+            assert UPDATE.main(apply_args) == 0
+        assert _read_tree(app / ENGINE_SCRIPTS) == _read_tree(clone / ENGINE_SCRIPTS)
+        assert (host / "agentic-workflow-update/SKILL.md").is_file()
+        assert not (app / "manifest.yaml").exists()
+        assert not cli_work.exists()
+
+
 def main() -> int:
     tests = (
+        ("kit body only plan", test_kit_body_only_plan_syncs_kit_body_without_manifest),
+        ("kit body only warnings", test_kit_body_only_warnings_do_not_block_and_flag_leftover_lock),
+        ("kit body only retirement", test_kit_body_only_deletion_needs_delete_approval),
+        ("kit body only manifest appears", test_kit_body_only_apply_rejects_manifest_added_after_plan),
+        ("kit body only scope tampering", test_kit_body_only_apply_rejects_non_kit_body_change_and_bad_scope),
+        ("kit body only transaction", test_kit_body_only_transaction_skips_check_and_gate_but_updates_host),
+        ("kit body only cli", test_kit_body_only_cli_plan_and_apply_without_manifest),
         ("public fetch contract", test_public_fetch_contract),
         ("consumer plan and apply", test_consumer_plan_and_apply_sync_kit_body_except_updater),
         ("empty kit body roots", test_empty_kit_body_roots_leave_kit_body_untouched),
@@ -1586,7 +1800,8 @@ def main() -> int:
         ("transaction host lock failure", test_transaction_host_lock_failure_is_update_error),
         ("min context window integers", test_min_context_window_rejects_truncated_numbers),
         ("transaction success", test_transaction_success_commits_app_and_host),
-        ("overlay preflight", test_overlay_preflight_happens_before_fetch),
+        ("missing manifest reaches fetch", test_missing_manifest_reaches_fetch_as_kit_body_only),
+        ("explicit or unusable overlay", test_explicit_or_unusable_overlay_still_stops_before_fetch),
         ("malformed overlay preflight", test_malformed_overlay_stops_before_fetch),
         ("divergent external overlay", test_divergent_external_overlay_stops_before_fetch),
         ("same digest overlay", test_same_digest_overlay_copies_work_tree_only),
