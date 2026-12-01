@@ -292,7 +292,7 @@ def test_consumer_plan_and_apply_sync_kit_body_except_updater() -> None:
         paths = {item["path"] for item in plan["changes"]}
         assert "AGENTS.md" in paths
         assert ".gitignore" in paths
-        assert ".cursor/agentic-workflow-update.lock.yaml" in paths
+        assert "kit-update.lock.yaml" in paths
         kit_paths = {item["path"] for item in plan["changes"] if item["kind"] == "kit_body"}
         assert f"{FOUNDATION_SKILL}/scripts/run_resolved_engine.py" in kit_paths
         assert f"{ENGINE_SCRIPTS}/genlib.py" in kit_paths
@@ -305,7 +305,7 @@ def test_consumer_plan_and_apply_sync_kit_body_except_updater() -> None:
         UPDATE._validate_plan(plan, app, plan["plan_digest"])
         UPDATE._apply_plan(plan)
         assert _text(app, "AGENTS.md") == "generated-v2\n"
-        assert (app / ".cursor/agentic-workflow-update.lock.yaml").is_file()
+        assert (app / "kit-update.lock.yaml").is_file()
         assert _read_tree(app / FOUNDATION_SKILL) == _read_tree(clone / FOUNDATION_SKILL)
         assert _read_tree(app / ".cursor/skills/agentic-workflow-engine") == _read_tree(
             clone / ".cursor/skills/agentic-workflow-engine"
@@ -324,14 +324,14 @@ def test_empty_kit_body_roots_leave_kit_body_untouched() -> None:
         assert not (app / FOUNDATION_SKILL).exists()
 
 
-def test_plan_creates_lock_when_cursor_directory_is_absent() -> None:
+def test_plan_creates_root_lock_when_cursor_directory_is_absent() -> None:
     with _sandbox() as (app, clone, work, _):
         cursor = work / ".cursor"
         if cursor.exists():
             shutil.rmtree(cursor)
         assert not cursor.exists()
         plan = _plan(app, clone, work)
-        lock = ".cursor/agentic-workflow-update.lock.yaml"
+        lock = "kit-update.lock.yaml"
         assert (work / lock).is_file()
         assert lock in {item["path"] for item in plan["changes"]}
         assert not plan["blocking_issues"], plan
@@ -383,7 +383,7 @@ def test_lock_catalog_detects_removed_managed_output() -> None:
         _write(app, "removed-managed.md", "old\n")
         _write(
             app,
-            ".cursor/agentic-workflow-update.lock.yaml",
+            "kit-update.lock.yaml",
             "version: 1\n"
             f'kit_revision: "{_revision(clone)}"\n'
             "catalog:\n"
@@ -404,7 +404,7 @@ def test_lock_catalog_detects_removed_managed_output() -> None:
 def _write_removed_lock(app: Path, clone: Path, relative: str = "removed-managed.md") -> None:
     _write(
         app,
-        ".cursor/agentic-workflow-update.lock.yaml",
+        "kit-update.lock.yaml",
         "version: 1\n"
         f'kit_revision: "{_revision(clone)}"\n'
         "catalog:\n"
@@ -1108,7 +1108,7 @@ def test_skill_contract_mirrors_kit_body_except_updater() -> None:
             "retirement=delete",
             "run_resolved_engine.py check",
             "agentic-workflow-update",
-            ".cursor/agentic-workflow-update.lock.yaml",
+            "kit-update.lock.yaml",
             "--root-manifest",
             "--retire",
             "AskQuestion",
@@ -1470,7 +1470,7 @@ def test_plan_schema_v2_and_lock_stays_v1() -> None:
     with _sandbox() as (app, clone, work, _):
         plan = _plan(app, clone, work)
         assert plan["schema_version"] == 2
-        lock = _text(work, ".cursor/agentic-workflow-update.lock.yaml")
+        lock = _text(work, "kit-update.lock.yaml")
         assert lock.startswith("version: 1\n")
         assert "kit_body" not in lock
         assert not any(
@@ -1784,7 +1784,7 @@ def main() -> int:
         ("post apply check order", test_post_apply_check_runs_before_gate_and_host),
         ("install update skill skip", test_install_update_skill_skips_only_when_source_absent_and_implicit),
         ("generate skip flag", test_generate_passes_skip_flag_only_without_explicit_host),
-        ("lock without cursor dir", test_plan_creates_lock_when_cursor_directory_is_absent),
+        ("lock without cursor dir", test_plan_creates_root_lock_when_cursor_directory_is_absent),
         ("resolved catalog", test_resolved_catalog_applies_overlay_features),
         ("split mode catalog", test_split_mode_is_not_in_catalog_and_blueprint_is_denied),
         ("initial adopt", test_initial_adopt_does_not_infer_orphans),
