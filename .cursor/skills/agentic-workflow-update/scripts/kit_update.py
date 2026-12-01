@@ -41,7 +41,7 @@ LOCK_SCHEMA_VERSION = 1
 # 読み取り側は scope が無い plan を full として扱う（plan へは書き戻さない）。
 SCOPE_FULL = "full"
 SCOPE_KIT_BODY_ONLY = "kit_body_only"
-LOCK_PATH = Path("kit-updater.lock.yaml")
+LOCK_PATH = Path("kit-update.lock.yaml")
 DEFAULT_CLONE_ROOT = Path("/tmp/agentic-workflow-foundation-kit")
 DEFAULT_WORK_ROOT = Path("/tmp/work")
 OWNED_ROOT_MARKER = ".agentic-workflow-update-owned"

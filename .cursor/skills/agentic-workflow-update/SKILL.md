@@ -39,7 +39,7 @@ cloneとの直接比較でミラー同期し、生成成果物を反映する更
   kit cloneとの直接比較でミラー同期する。cloneに無いファイルは削除対象になる。
   `__pycache__` と `*.pyc` は比較に含めない。symlinkと通常ファイルでないものは `KU-KITBODY-001` で拒否する。
 - root `manifest.yaml`、`init.yaml`、技術ブループリント、Domain docs、ADR/GOTCHAS、reports、seed、アプリコードは適用対象外。
-- `kit-updater.lock.yaml`（対象アプリのルート直下）はupdaterの生成状態であり、計画全体の承認後に生成成果物と同時に適用する。lockはv1のまま、kit本体は記録しない。
+- `kit-update.lock.yaml`（対象アプリのルート直下）はupdaterの生成状態であり、計画全体の承認後に生成成果物と同時に適用する。lockはv1のまま、kit本体は記録しない。
 - lockなし初回adoptでは、生成成果物のorphan、rename、削除を推測しない。kit本体と `mode: split` の出力は、lockに依らずミラーで削除候補を決める。
 - orphan、rename、kit本体またはsplitの削除候補がある plan は、`retirement` が指定されたときだけ apply できる。未指定では apply しない。
   kit本体とsplitの削除は `retirement=delete` のときだけ実行する。`keep` ではミラーが収束しないため `KU-ORPHAN-001` で停止する。
@@ -138,7 +138,7 @@ python3 ~/.cursor/skills/agentic-workflow-update/scripts/kit_update.py apply \
 `apply` は計画digest、kit revision、overlay preimage、候補ファイル、対象アプリの
 preimage、保護対象digestを再検証する。不一致時は `KU-PREIMAGE-001` で停止し、
 対象アプリへ書かない。
-適用対象は、kit本体、生成されたrender/marker成果物、splitの出力、`kit-updater.lock.yaml` だけである（`scope: kit_body_only` では kit本体だけ）。
+適用対象は、kit本体、生成されたrender/marker成果物、splitの出力、`kit-update.lock.yaml` だけである（`scope: kit_body_only` では kit本体だけ）。
 kit本体の候補はcloneから直接読む（cloneのrevisionは plan と一致することを検証済み）。
 
 `scope: full` では、ファイル適用、適用後 `check`、application quality gate、host 個人スキルへの updater 配置は一つのトランザクションである。

@@ -9,7 +9,7 @@
 - `render`: ファイル全体を再生成結果で置き換えます。人間の直接編集は次回 apply で消えます。変更は seed manifest、templates、root `manifest.yaml`、承認済み `tech_contract` を更新して再生成します。
 - `marker`: `marker_id` の管理ブロックだけを upsert します。ブロック外の既存内容は残します。
 
-適用カタログ（lock に記録するもの）に入るのは `render` と `marker`、および `kit-updater.lock.yaml`（対象アプリのルート直下）です。
+適用カタログ（lock に記録するもの）に入るのは `render` と `marker`、および `kit-update.lock.yaml`（対象アプリのルート直下）です。
 
 次の2つは lock に記録せず、updater がミラーで適用します。
 
