@@ -26,7 +26,7 @@ worker はタスクレポートのテスト計画に従ってテストを実行�
 ```
 {{else}}
 ```bash
-# application profile の worker 実測（gen の argv が未定義なら gen は SKIP になる）
+# application profile の worker 実測（gen / build / lint / test の4段は一律必須）
 bin/quality-gate gen
 bin/quality-gate build
 bin/quality-gate lint

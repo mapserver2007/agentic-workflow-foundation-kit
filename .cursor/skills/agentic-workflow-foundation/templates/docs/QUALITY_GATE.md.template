@@ -25,14 +25,14 @@ AI エージェントは **exit 0 を観測するまで修正と再実行を繰�
 
 | ゲート | コマンド | 合格条件 |
 | --- | --- | --- |
-| G-GEN | `bin/quality-gate gen` | exit 0 かつ **gen の前後で作業ツリーの内容が変わらない**（冪等性）。gen の argv が未定義なら対象外（SKIP） |
+| G-GEN | `bin/quality-gate gen` | exit 0 かつ **gen の前後で作業ツリーの内容が変わらない**（冪等性）。4段は一律必須のため、対象外（SKIP）は無い |
 | G-BUILD | `bin/quality-gate build` | exit 0 |
 | G-LINT | `bin/quality-gate lint` | exit 0 |
 | G-TEST | `bin/quality-gate test` | exit 0（全テスト PASS） |
 
-**段の規則（実体が未定義のとき）**: `gen` は任意の段で、argv が未定義なら `SKIP: gen の argv が未定義のため省略します` を表示して exit 0 とする（生成物が無い対象が普通にある）。`build` / `lint` / `test` は必須の段で、argv が未定義なら設定不備として exit 2 とする。SKIP した段は実行されていないため、報告には「未実行（gen の argv が未定義）」と記録する（`gate_results` は exit 0 の整数 `0` で記録する）。実行ファイルが見つからなければ exit 2、コマンドが失敗すれば exit 1 とする。
+**段の規則（実体が未定義のとき）**: `gen` / `build` / `lint` / `test` の4段は一律必須で、省略できる段も SKIP する段も無い。argv が未定義の段は設定不備として exit 2 とする。生成物が無い対象でも `gen` は省略せず、何もしない入口（exit 0 で終わる実装）を置く。実行ファイルが見つからなければ exit 2、コマンドが失敗すれば exit 1 とする。`gate_results` は4段すべての exit 0 を整数 `0` で記録する。
 
-**G-GEN の位置づけ（冪等性検査）**: G-GEN は `bin/quality-gate gen` の前後で作業ツリーの内容（一時 index の tree ハッシュ。`.gitignore` 対象は含まない）を比較し、一致すれば合格とする。{{#if agent_workflow.gate_scripts}}`workflow-gate.sh step4`{{else}}コードゲートの実行{{/if}} は profile selector に従う: `foundation` は envelope 検査後 `bin/foundation-gate self`、`application` は「gen の argv が定義済みなら **常に** 前後の比較つきで `bin/quality-gate gen` を実行 → build/lint/test（`bin/quality-gate verify`）」の順で実行する。source のみ変更で output が clean でも gen をスキップしない。gen の argv が未定義なら G-GEN は実行しない。コミット済みかどうかは G-GEN の対象外である。実行のたびに内容が変わる（非決定的な）gen は失敗になる。生成物のパスの一覧は持たない。
+**G-GEN の位置づけ（冪等性検査）**: G-GEN は `bin/quality-gate gen` の前後で作業ツリーの内容（一時 index の tree ハッシュ。`.gitignore` 対象は含まない）を比較し、一致すれば合格とする。{{#if agent_workflow.gate_scripts}}`workflow-gate.sh step4`{{else}}コードゲートの実行{{/if}} は profile selector に従う: `foundation` は envelope 検査後 `bin/foundation-gate self`、`application` は「**常に** 前後の比較つきで `bin/quality-gate gen` を実行 → build/lint/test（`bin/quality-gate verify`）」の順で実行する。source のみ変更で output が clean でも gen をスキップしない。gen の argv が未定義なら設定不備（exit 2）である。コミット済みかどうかは G-GEN の対象外である。実行のたびに内容が変わる（非決定的な）gen は失敗になる。生成物のパスの一覧は持たない。
 
 **標準検証の推奨順序**:
 - 生成物に関わる変更: `bin/quality-gate gen && bin/quality-gate verify`
@@ -78,7 +78,7 @@ JSON モードのストリーム契約:
 
 | 段 | 入口 | 契約 | 必須 / 任意 |
 | --- | --- | --- | --- |
-| gen | `bin/quality-gate gen` | 生成物を生成元から再生成する。再実行しても作業ツリーが変わらない。生成物は手編集しない | 任意（argv が未定義なら SKIP） |
+| gen | `bin/quality-gate gen` | 生成物を生成元から再生成する。再実行しても作業ツリーが変わらない。生成物は手編集しない | 必須（argv が未定義なら exit 2） |
 | build | `bin/quality-gate build` | 成果物を生成する | 必須（argv が未定義なら exit 2） |
 | lint | `bin/quality-gate lint` | 静的検査が通る | 必須（argv が未定義なら exit 2） |
 | test | `bin/quality-gate test` | 自動テストが通る | 必須（argv が未定義なら exit 2） |

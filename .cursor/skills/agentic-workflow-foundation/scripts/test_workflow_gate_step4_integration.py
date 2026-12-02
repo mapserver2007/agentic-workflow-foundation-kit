@@ -460,7 +460,7 @@ def test_g_gen_idempotence_from_outside_cwd() -> None:
         # name, expected exit, gen を変化させるか, gen を定義するか, git の add を失敗させるか
         ("idempotent", 0, False, True, False),
         ("mutating", 1, True, True, False),
-        ("gen-undefined", 0, False, False, False),
+        ("gen-undefined", 2, False, False, False),
         ("git-fail", 2, False, True, True),
     )
     for name, expected, mutate, gen_defined, fail_git in cases:
@@ -499,9 +499,11 @@ def test_g_gen_idempotence_from_outside_cwd() -> None:
                 # 前後比較はリポジトリの index・object・作業ツリーを変更しない
                 assert _repo_state(tmp) == before, "G-GEN の比較がリポジトリの状態を変えました"
             elif name == "gen-undefined":
-                assert "SKIP: gen の argv が未定義" in output, output
-                assert quality_calls == ["verify"], quality_calls
-                assert gate_test_log.read_text(encoding="utf-8").splitlines() == ["invoked"]
+                # 4段は一律必須。gen が未定義なら SKIP せず設定不備（exit 2）で止まり、verify も gate-test も実行しない
+                assert "gen の argv が未定義" in output, output
+                assert "SKIP" not in output, output
+                assert quality_calls == [], quality_calls
+                assert not gate_test_log.exists()
             elif name == "mutating":
                 assert "作業ツリーが変化しました" in output, output
                 assert "generated/artifact.txt" in output, output

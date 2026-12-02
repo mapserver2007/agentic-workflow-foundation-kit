@@ -568,7 +568,8 @@ print(Path(__import__("sys").argv[1]).resolve())
             log "PASS: G-GEN — gen の前後で作業ツリーは変化しない（冪等）"
             ;;
           1)
-            log "SKIP: gen の argv が未定義 — G-GEN 対象なし（verify のみ実行）"
+            log "FATAL: quality-gate の gen の argv が未定義です（gen / build / lint / test の4段は一律必須）: $QG_CONFIG"
+            exit 2
             ;;
           *)
             log "FATAL: quality-gate の設定を読めません (exit $GEN_DEFINED): $QG_CONFIG"

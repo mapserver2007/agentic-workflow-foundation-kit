@@ -11,10 +11,10 @@ from __future__ import annotations
 #   _quality-gate-run.py --root <repo-root> --config <config.yaml> work-tree
 #
 # 段の規則:
-#   gen は任意。argv が未定義なら SKIP（exit 0）。
-#   build / lint / test は必須。argv が未定義なら exit 2（設定不備）。
+#   gen / build / lint / test の4段は一律必須（省略できる段は無い）。
+#   argv が未定義の段は exit 2（設定不備）。SKIP はしない。
 #
-# exit: 0 = PASS（SKIP を含む）/ 1 = コマンドの失敗（修正可能）/ 2 = 致命的エラー
+# exit: 0 = PASS / 1 = コマンドの失敗（修正可能）/ 2 = 致命的エラー
 #       （設定不備・実行ファイルが見つからない・作業ツリーが無い・コマンド自身が exit 2）
 #   defined は、argv が定義済みなら 0、未定義なら 1、設定不備なら 2。
 # 前提: python3 と PyYAML（既存のゲートスクリプトと同じ）。
@@ -26,7 +26,6 @@ from pathlib import Path
 from typing import NoReturn
 
 STAGES = ("gen", "build", "lint", "test")
-OPTIONAL_STAGES = frozenset({"gen"})
 
 
 def _fatal(message: str) -> NoReturn:
@@ -76,10 +75,7 @@ def resolve_work_tree(root: Path, section: dict) -> Path:
 def run_stage(root: Path, section: dict, stage: str) -> int:
     argv = stage_argv(section, stage)
     if argv is None:
-        if stage in OPTIONAL_STAGES:
-            print(f"SKIP: {stage} の argv が未定義のため省略します")
-            return 0
-        _fatal(f"必須段 {stage} の argv が未定義です（quality_gate.{stage}）")
+        _fatal(f"段 {stage} の argv が未定義です（quality_gate.{stage}。4段は一律必須）")
     work_tree = resolve_work_tree(root, section)
     try:
         completed = subprocess.run(argv, cwd=str(work_tree))

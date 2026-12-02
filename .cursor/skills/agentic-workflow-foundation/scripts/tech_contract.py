@@ -47,8 +47,9 @@ TOP_LEVEL_KEYS = frozenset({
 })
 CLASSIFICATION_KEYS = frozenset({"profile", "evidence_ref"})
 QUALITY_GATE_KEYS = frozenset({"gen", "build", "lint", "test"})
-# 省略できる段。gen は生成物が無い対象で省略し、実行時は SKIP になる（ADR-0001）。
-QUALITY_GATE_OPTIONAL = frozenset({"gen"})
+# gen / build / lint / test の4段は一律必須（省略できる段は無い）。
+# 生成物が無い対象でも gen は省略せず、何もしない入口（exit 0）を実装する。
+QUALITY_GATE_STAGES = ("gen", "build", "lint", "test")
 # vessel: argv が指す入口（器）を作る runtime_materialization.actions[].target。任意。
 GATE_ITEM_KEYS = frozenset({"argv", "evidence_ref", "contract", "vessel"})
 FILE_ACTION_KEYS = frozenset({
@@ -763,15 +764,13 @@ def _validate_quality_gate(contract: dict) -> None:
             "契約から削除して再 pin してください"
         )
     _reject_unknown(quality, QUALITY_GATE_KEYS, "quality_gate")
-    for gate in ("gen", "build", "lint", "test"):
+    for gate in QUALITY_GATE_STAGES:
         value = quality.get(gate)
-        if value is None and gate in QUALITY_GATE_OPTIONAL:
-            # gen は任意。生成物が無い対象は gen キーごと省略する（実行時は SKIP になる）。
-            if gate in quality:
-                raise SchemaError(f"quality_gate.{gate} は省略するか、mapping で書く必要があります")
-            continue
         if not isinstance(value, dict):
-            raise SchemaError(f"quality_gate.{gate} が必要です")
+            raise SchemaError(
+                f"quality_gate.{gate} が必要です（gen / build / lint / test の4段は一律必須です。"
+                "生成物が無い対象でも gen を省略せず、何もしない入口を実装してください）"
+            )
         _reject_unknown(value, GATE_ITEM_KEYS, f"quality_gate.{gate}")
         _validate_argv(value.get("argv"), f"quality_gate.{gate}")
         _require_evidence(value.get("evidence_ref"), f"quality_gate.{gate}")
@@ -788,11 +787,11 @@ def _validate_quality_gate(contract: dict) -> None:
 
 
 def gate_vessel_stages(contract: dict) -> dict[str, str | None]:
-    """段名 -> vessel（未宣言は None）。gen が省略されていれば含めない。"""
+    """段名 -> vessel（未宣言は None）。4段（gen / build / lint / test）すべてを対象にする。"""
     quality = contract.get("quality_gate") or {}
     return {
         gate: (quality[gate].get("vessel") if isinstance(quality.get(gate), dict) else None)
-        for gate in ("gen", "build", "lint", "test")
+        for gate in QUALITY_GATE_STAGES
         if isinstance(quality.get(gate), dict)
     }
 
@@ -1199,7 +1198,8 @@ DRAFT_SKELETON_HEADER = (
     "# tech_contract draft の骨組み（tech_contract.py draft-skeleton が生成）。",
     "# 空欄（\"\" と []）をブループリントの根拠に基づいて埋める。空欄のままでは validate が拒否する。",
     "# 版の数値は書かない。雛形なし・runtime 不要なら provisioning.policy は none のままにする。",
-    "# 生成物が無い対象は quality_gate.gen を丸ごと削除する（build / lint / test は必須）。",
+    "# quality_gate は gen / build / lint / test の4段が一律必須（省略できる段は無い）。",
+    "# 生成物が無い対象でも gen は省略せず、何もしない入口（exit 0 で終わる実装）を置く。",
     "# 各段の argv が指す入口は、ブループリントのビルド方式に従う器を runtime_materialization.actions で作り、",
     "# 段の vessel にその target を書く（application プロファイル。器の kind は SKILL.md Phase 1.6）。",
     "# 手順の正本は SKILL.md の Phase 1.6。",

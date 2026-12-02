@@ -14,13 +14,13 @@ set -u
 #   環境変数 QUALITY_GATE_CONFIG でも設定ファイルを指定できる（--config が優先）。
 #
 # Subcommands:
-#   gen      — 下流 G-GEN の生成段。gen の argv が未定義なら SKIP（exit 0）。任意の段。
+#   gen      — 下流 G-GEN の生成段。必須の段。
 #   build    — 下流 G-BUILD。必須の段。
 #   lint     — 下流 G-LINT。必須の段。
 #   test     — 下流 G-TEST。必須の段。
 #   verify   — 下流 build → lint → test（G-GEN を含めない）。
 #
-# 必須の段の argv が未定義なら exit 2（設定不備）。
+# gen / build / lint / test の4段は一律必須。argv が未定義の段は exit 2（設定不備）。SKIP はしない。
 # 実行ファイルが見つからなければ exit 2、コマンドが失敗すれば exit 1。
 #
 # Exit codes:

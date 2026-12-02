@@ -50,9 +50,8 @@ def domain_docs_from_contract(contract: dict) -> dict:
 
 
 # bin/quality-gate が実行時に読む設定（ADR-0001）。段ごとの argv を承認済み contract から写す。
-# gen だけが任意で、contract に無ければ設定にも書かない（実行時は SKIP になる）。
-QUALITY_GATE_RUNTIME_STAGES = ("gen", "build", "lint", "test")
-QUALITY_GATE_RUNTIME_OPTIONAL = frozenset({"gen"})
+# gen / build / lint / test の4段は一律必須。契約に無い段があれば投影せず SchemaError にする。
+QUALITY_GATE_RUNTIME_STAGES = tc.QUALITY_GATE_STAGES
 QUALITY_GATE_RUNTIME_DEFAULT_WORK_TREE = "."
 
 
@@ -62,7 +61,7 @@ def render_quality_gate_runtime_yaml(stages: dict, work_tree: str = QUALITY_GATE
     for stage in QUALITY_GATE_RUNTIME_STAGES:
         argv = stages.get(stage)
         if argv is None:
-            continue
+            raise tc.SchemaError(f"quality_gate.{stage} の argv が必要です（4段は一律必須）")
         lines.append(f"  {stage}:")
         lines.extend(f"    - {json.dumps(arg, ensure_ascii=False)}" for arg in argv)
     return "\n".join(lines)
@@ -75,8 +74,6 @@ def quality_gate_runtime_from_contract(contract: dict) -> dict:
     stages: dict = {}
     for stage in QUALITY_GATE_RUNTIME_STAGES:
         item = quality.get(stage)
-        if item is None and stage in QUALITY_GATE_RUNTIME_OPTIONAL:
-            continue
         argv = (item or {}).get("argv") if isinstance(item, dict) else None
         if not isinstance(argv, list) or not argv or not all(isinstance(a, str) and a for a in argv):
             raise tc.SchemaError(f"tech_contract.quality_gate.{stage}.argv が不正です")

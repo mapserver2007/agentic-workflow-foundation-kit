@@ -483,8 +483,8 @@ def regenerate_drift_check() -> bool:
     return True
 
 
-def gen_optional_and_paths_removed() -> bool:
-    """ADR-0001: gen_artifact_paths は廃止（書くと拒否）、gen は任意（省略できる）。"""
+def gen_required_and_paths_removed() -> bool:
+    """ADR-0001: gen_artifact_paths は廃止（書くと拒否）。gen を含む4段は一律必須（省略は拒否）。"""
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         design = root / "docs" / "TECH.md"
@@ -506,16 +506,21 @@ def gen_optional_and_paths_removed() -> bool:
         tc.validate(with_gen, doc, require_approval=False)
         without_gen = base_contract(fp, with_file_action=False)
         del without_gen["quality_gate"]["gen"]
-        tc.validate(without_gen, doc, require_approval=False)
-        for label, contract in (("gen あり", with_gen), ("gen なし", without_gen)):
-            manifest, _ = write_sealed_manifest(root, contract, "# x\n")
-            result = subprocess.run(
-                [sys.executable, str(rq.__file__), "--manifest", str(manifest)],
-                capture_output=True, text=True,
-            )
-            if result.returncode != 0:
-                print(f"FAIL: {label} の契約を resolve できません", result.stderr, file=sys.stderr)
-                return False
+        try:
+            tc.validate(without_gen, doc, require_approval=False)
+        except tc.SchemaError:
+            pass
+        else:
+            print("FAIL: gen を省略した契約が受理された（4段は一律必須）", file=sys.stderr)
+            return False
+        manifest, _ = write_sealed_manifest(root, with_gen, "# x\n")
+        result = subprocess.run(
+            [sys.executable, str(rq.__file__), "--manifest", str(manifest)],
+            capture_output=True, text=True,
+        )
+        if result.returncode != 0:
+            print("FAIL: gen ありの契約を resolve できません", result.stderr, file=sys.stderr)
+            return False
     return True
 
 
@@ -531,7 +536,7 @@ def main() -> int:
         "declared_partial_write_report": declared_partial_write_report,
         "real_cli_yaml_roundtrip_web_go": real_cli_yaml_roundtrip_web_go,
         "isolated_engine_generated_outputs": isolated_engine_generated_outputs,
-        "gen_optional_and_paths_removed": gen_optional_and_paths_removed,
+        "gen_required_and_paths_removed": gen_required_and_paths_removed,
         "regenerate_drift_check": regenerate_drift_check,
     }
     for name, fn in checks.items():

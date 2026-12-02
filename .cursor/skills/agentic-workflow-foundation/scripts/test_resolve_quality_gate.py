@@ -4,7 +4,7 @@
 ADR-0001 後の契約:
 - root manifest へ投影するのは profile と gate_command だけ。段ごとの argv（*_cmd）と
   生成物のパス（gen_artifact_paths）、quality_gate_contract は root に書かない。
-- gen は任意（契約から省略できる）。build / lint / test は必須。
+- gen / build / lint / test の4段は一律必須（どれを省略しても schema 違反）。
 - gen_artifact_paths は廃止され、契約に書くと schema 違反になる。
 """
 from __future__ import annotations
@@ -110,8 +110,8 @@ def main() -> int:
             print("gen_artifact_paths must be rejected (ADR-0001)", file=sys.stderr)
             return 1
 
-        # build / lint / test は必須。省略すると schema 違反になる
-        for required in ("build", "lint", "test"):
+        # gen / build / lint / test の4段は一律必須。省略すると schema 違反になる
+        for required in ("gen", "build", "lint", "test"):
             bare = tc._bare_contract(loaded)
             del bare["quality_gate"][required]
             try:
@@ -122,14 +122,14 @@ def main() -> int:
                 print(f"quality_gate.{required} は必須です", file=sys.stderr)
                 return 1
 
-        # gen は任意。省略した契約は受理され、resolver も通る
+        # gen を省略した契約は resolver が拒否する（4段は一律必須）
         manifest, design = write_quality_gate_manifest(root)
         bare = tc._bare_contract(tc.load_approved(manifest, design))
         del bare["quality_gate"]["gen"]
         tc.seal_contract(manifest, bare, tc.file_digest(manifest))
         no_gen = _run_resolver(manifest)
-        if no_gen.returncode != 0:
-            print("gen を省略した契約が受理されません", no_gen.stdout, no_gen.stderr, file=sys.stderr)
+        if no_gen.returncode == 0:
+            print("gen を省略した契約が受理されてしまいます（4段は一律必須）", no_gen.stdout, file=sys.stderr)
             return 1
 
         # foundation profile

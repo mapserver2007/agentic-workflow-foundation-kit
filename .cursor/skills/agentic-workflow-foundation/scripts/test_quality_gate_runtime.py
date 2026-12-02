@@ -3,7 +3,7 @@
 
 実エンジンで下流構成（foundation.enabled: false）を生成し、生成された bin/quality-gate と
 bin/_quality-gate-run.py を、設定ファイルを差し替えて実行する。
-段の規則（gen は任意で SKIP、build / lint / test は必須で未定義なら exit 2）、
+段の規則（gen / build / lint / test の4段は一律必須で、未定義なら SKIP せず exit 2）、
 終了コードの対応（0 / 1 / 2）、work_tree、設定の指定方法（--config と環境変数）を検査する。
 """
 from __future__ import annotations
@@ -92,21 +92,17 @@ def check_all_stages_pass(root: Path, tmp: Path) -> bool:
     return True
 
 
-def check_gen_optional_skips(root: Path, tmp: Path) -> bool:
-    cfg = _config(tmp / "nogen.yaml", {s: _mark(s) for s in ("build", "lint", "test")})
-    result = _run(root, ["--config", str(cfg), "gen"])
-    if result.returncode != 0 or "SKIP" not in result.stdout:
-        return _fail("gen の argv が未定義でも SKIP の exit 0 になるべきです", result)
-    return True
-
-
 def check_required_stage_missing_is_fatal(root: Path, tmp: Path) -> bool:
-    for missing in ("build", "lint", "test"):
-        stages = {s: _mark(s) for s in ("build", "lint", "test") if s != missing}
+    """4段（gen を含む）はすべて必須。未定義の段は SKIP せず exit 2 になる。"""
+    all_stages = ("gen", "build", "lint", "test")
+    for missing in all_stages:
+        stages = {s: _mark(s) for s in all_stages if s != missing}
         cfg = _config(tmp / f"missing-{missing}.yaml", stages)
         result = _run(root, ["--config", str(cfg), missing])
         if result.returncode != 2:
             return _fail(f"必須段 {missing} が未定義のとき exit 2 になるべきです", result)
+        if "SKIP" in result.stdout:
+            return _fail(f"段 {missing} が未定義のとき SKIP してはいけません", result)
     return True
 
 
@@ -207,7 +203,6 @@ def check_unknown_subcommand(root: Path, tmp: Path) -> bool:
 def main() -> int:
     checks = (
         check_all_stages_pass,
-        check_gen_optional_skips,
         check_required_stage_missing_is_fatal,
         check_exit_code_mapping,
         check_verify_stops_at_first_failure,

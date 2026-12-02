@@ -366,10 +366,10 @@ python3 "$TC" --design-doc "$DESIGN" apply --preimage "$pre"   # 承認は「tec
 - `draft-skeleton` は、`schema_version`、`source_fingerprint`、節の骨組みだけを決定論で書く。判断が要る欄は空欄で、空欄のままでは `validate` が拒否する（埋め忘れた契約は pin できない）。
 - **`classification.profile`**: ブループリントが規定する対象で選び、`evidence_ref` に根拠の見出し名を書く。`gate_command` は `application` が `bin/quality-gate verify`、`foundation` が `bin/foundation-gate self` になる。
 - **雛形を作らないとき**（既定）: `provisioning.policy: none`、`runtime_materialization.actions: []`、`provisioning.command_actions: []` のままにする。ブループリントの `{{module}}` などのプレースホルダの具体値は、この契約には不要で、入れない。雛形を作るときだけ `policy: explicit` にし、file / command action にその値が要る。
-- **`quality_gate`**: 各段の `argv` は、ブループリントが固定している名称（Makefile のターゲット名、`package.json` の script 名など）だけで書く。固有名が要るパスは含めない。`build` / `lint` / `test` は必須。生成物が無い対象は `gen` を丸ごと削除する（任意の段。実行時は SKIP になる）。`gen_artifact_paths` は廃止した（書くと `validate` が拒否する。G-GEN は gen の前後で作業ツリーが変わらないことを検査する）。`contract` は人間向けの根拠メモで、書かなくてよい。Meta 層には投影しない。
+- **`quality_gate`**: 各段の `argv` は、ブループリントが固定している名称（Makefile のターゲット名、`package.json` の script 名など）だけで書く。固有名が要るパスは含めない。`gen` / `build` / `lint` / `test` の4段は**一律必須**で、省略できる段も、実行時に SKIP される段も無い（`gen` が欠けた契約は `validate` が拒否し、実行時に `gen` の argv が未定義なら exit 2 になる）。生成物が無い対象でも `gen` は省略せず、入口を置いて何もしない実装（exit 0）にする。`gen` の入口の名前は、ブループリントが固定する生成の段のターゲット名で書く。`gen_artifact_paths` は廃止した（書くと `validate` が拒否する。G-GEN は gen の前後で作業ツリーが変わらないことを検査する）。`contract` は人間向けの根拠メモで、書かなくてよい。Meta 層には投影しない。
 - **`quality_gate` の器（`vessel`）**: `application` プロファイルでは、各段の `argv` が指す入口（器）が実在しないと `bin/quality-gate` は実行時に失敗する。そこで foundation が器を実装する。**中身（何を実行するか）は書かない。入口だけ作る。** kit はビルド方式を知らない。方式の選択は契約が持つ。
   1. **方式はブループリントに従う**。ビルド・生成・テストの方式を述べた節（見出し名）を読み、その方式が入口を置く場所（ビルド定義ファイル、パッケージ宣言ファイルなど）を決める。方式を kit 側で決めない。節の見出し名を、その action の `evidence_ref` に書く。
-  2. 入口を作る action を `runtime_materialization.actions` に書き、各段の `vessel` にその `target` を書く（`provisioning.policy: explicit`）。`vessel` は、器に使える kind（`owned-text-block` / `json-key-default` / `create-if-missing`）の action の `target` でなければならない。未宣言の段があると `validate` が `WARN:` で報告する。
+  2. 入口を作る action を `runtime_materialization.actions` に書き、各段の `vessel` にその `target` を書く（`provisioning.policy: explicit`）。`vessel` は、器に使える kind（`owned-text-block` / `json-key-default` / `create-if-missing`）の action の `target` でなければならない。入口は `gen` / `build` / `lint` / `test` の**4段すべて**に置く（`gen` も省略しない）。未宣言の段があると `validate` が `WARN:` で報告する。
   3. **kind の選び方**。入口が、定義を並べるテキストファイルに置かれる方式なら `owned-text-block`。宣言ファイルの JSON キーに置かれる方式なら `json-key-default`。入口を専用ファイルとして丸ごと新規に作るだけでよい方式なら `create-if-missing`（`conflict_policy: merge_owned`。ファイルが既にあれば何もしない）。`owned-text-block` / `json-key-default` は、ファイルが既に存在していても、利用者の既存の記述・値を変更せずに足りない入口だけを足す。
   4. **`owned-text-block`**: 管理ブロックを `comment_prefix`（その方式のコメント記号）と `block_id` で囲んで追記する。段ごとの `entries[]` に、入口の `name`、実装済み判定の `defined_pattern`、スタブの `content` を書く。`defined_pattern` は、利用者が自分で定義した入口を、管理ブロックの外から見つける正規表現で、空の内容に一致してはならない。ブロック外に実装が見つかった `entry` は次回の apply でブロックから除かれ、実装が上書きされることはない。全て実装済みならブロックごと消える。
   5. **スタブは fail-closed**。終了コードが 0 以外で、「未実装」と分かるメッセージを出すだけにする。これにより foundation 自体は失敗せず（foundation 側は入口を実行しない）、実装の品質検証（`bin/quality-gate verify`）のときだけ、未実装の段が失敗する。
@@ -378,6 +378,7 @@ python3 "$TC" --design-doc "$DESIGN" apply --preimage "$pre"   # 承認は「tec
      - 1 行目に `.PHONY: <name>`、2 行目に `<name>:`（ターゲット行）を置く。
      - レシピ行は必ずタブで字下げし、`<name>: ; <command>` のような 1 行形式（`;` 連結）にしない。
      - `echo` で「未実装」を stderr へ出し、続けて `exit 1` を置く。
+     - 契約 YAML の `content` は **block literal（`|`）で書き、レシピ行の字下げは実タブにする**。この YAML の読み込みは二重引用符内の `\n` / `\t` を解釈せず、リテラルの文字列のまま Makefile に書かれる。リスト（`argv` など）も block style で書く（非空の `[...]` flow style は読めない）。
      - `content` の末尾に空行を書く必要はない。エントリ間の空行は描画（`runtime_plan.render_text_block`）が入れる（entry ごとに空行 1 行で区切る）。
      - 実装の入口（ターゲット）が利用者によって管理ブロック外に定義されると、そのスタブ（`.PHONY` 行を含む）はブロックごと除かれる。実装側で `.PHONY` を自分で書く。
 - **版の数値は書かない**（「tech_contract 起案時のバージョンの扱い」）。`validate` は、版の数値らしき表記を stderr に `WARN:` で報告する（拒否はしない）。WARN が出たら、その表記を取り除く。
