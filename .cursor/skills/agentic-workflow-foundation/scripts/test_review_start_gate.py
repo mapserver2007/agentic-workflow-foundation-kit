@@ -474,7 +474,7 @@ exit "${{STUB_QUALITY_GATE_EXIT:-0}}"
     )
     # G-GEN は bin/_quality-gate-run.py と設定を実行時に読む（ADR-0001）。段の実行は上の stub が担う。
     shutil.copy2(SKILL_DIR.parents[2] / "bin" / "_quality-gate-run.py", root / "bin" / "_quality-gate-run.py")
-    config = root / ".cursor" / "quality-gate" / "config.yaml"
+    config = root / "quality-gate.yaml"
     config.parent.mkdir(parents=True, exist_ok=True)
     config.write_text(
         "quality_gate:\n"

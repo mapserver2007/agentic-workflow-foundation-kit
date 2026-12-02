@@ -15,7 +15,7 @@
 #   archive      = ⑥ 完了チェック6項目検査（archive-gate.sh）
 # exit: 0 = PASS / 1 = FAIL（要対応）/ 2 = 致命的エラー
 # 設計: tech stack 由来の値（argv・作業ツリー）はこのスクリプトに焼き込まない。
-#        bin/quality-gate が .cursor/quality-gate/config.yaml から実行時に読む（ADR-0001）。
+#        bin/quality-gate が quality-gate.yaml から実行時に読む（ADR-0001）。
 set -u
 
 STEP="${1:-}"
@@ -524,7 +524,7 @@ print(Path(__import__("sys").argv[1]).resolve())
       application)
         log "--- code gate (application profile: G-GEN + build/lint/test) ---"
         QG_RUNNER="$ROOT_DIR/bin/_quality-gate-run.py"
-        QG_CONFIG="${QUALITY_GATE_CONFIG:-$ROOT_DIR/.cursor/quality-gate/config.yaml}"
+        QG_CONFIG="${QUALITY_GATE_CONFIG:-$ROOT_DIR/quality-gate.yaml}"
         python3 "$QG_RUNNER" --root "$ROOT_DIR" --config "$QG_CONFIG" defined gen
         GEN_DEFINED=$?
         case "$GEN_DEFINED" in

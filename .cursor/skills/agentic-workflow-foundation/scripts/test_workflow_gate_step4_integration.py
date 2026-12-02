@@ -46,7 +46,7 @@ def _git(repo: Path, *args: str) -> str:
 
 def _write_quality_gate_config(tmp: Path, *, gen_defined: bool = True) -> Path:
     """quality-gate の実行時設定を置く。段の実行は stub が担うため、argv は実行されない。"""
-    config = tmp / ".cursor" / "quality-gate" / "config.yaml"
+    config = tmp / "quality-gate.yaml"
     config.parent.mkdir(parents=True, exist_ok=True)
     lines = ["quality_gate:", '  work_tree: "."']
     stages = ("gen", "build", "lint", "test") if gen_defined else ("build", "lint", "test")
@@ -518,7 +518,7 @@ def test_g_gen_fatal_when_quality_gate_config_missing() -> None:
         tmp = Path(td)
         gate, gate_test_log = _stage_gate(tmp, "application")
         _write_stubs(tmp)
-        (tmp / ".cursor" / "quality-gate" / "config.yaml").unlink()
+        (tmp / "quality-gate.yaml").unlink()
         report = _setup_report(tmp, "g-gen-no-config")
         result = _run(gate, (str(report),), None, _outside_cwd(tmp))
         output = result.stdout + result.stderr

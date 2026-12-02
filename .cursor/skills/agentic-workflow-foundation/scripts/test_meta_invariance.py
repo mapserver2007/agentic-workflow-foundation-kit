@@ -12,7 +12,7 @@ Meta 出力集合は、シード manifest の outputs から、技術依存が�
 - `.coderabbit.yaml`: レビュー設定は対象別
 - `.gitignore` と `.cursorignore`: contract の ignore_dirs を取り込む marker ブロック
 - `.cursor/skills/domain-docs/SKILL.md`: Domain docs 生成系。別プランで扱う（議論メモ U19）
-- `.cursor/quality-gate/config.yaml`: 対象別のデータ（実行時に読む設定）
+- `quality-gate.yaml`: 対象別のデータ（実行時に読む設定）
 
 対照実験として、同じ contract を別ディレクトリで 2 回生成して一致することも確認する
 （ハーネス自体が決定論的であることの確認）。
@@ -48,7 +48,7 @@ NON_META_EXACT = frozenset({
     ".gitignore",
     ".cursorignore",
     ".cursor/skills/domain-docs/SKILL.md",
-    ".cursor/quality-gate/config.yaml",
+    "quality-gate.yaml",
 })
 NON_META_PREFIXES = ("docs/tech-stack/", "docs/tech-stack.md")
 

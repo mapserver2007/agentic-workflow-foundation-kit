@@ -81,7 +81,7 @@ def _stage_gate_tree(tmp: Path, profile: str) -> Path:
     if profile == "application":
         # G-GEN は bin/_quality-gate-run.py と設定を実行時に読む（ADR-0001）。段の実行は stub が担う。
         shutil.copy2(ROOT / "bin" / "_quality-gate-run.py", bin_dir / "_quality-gate-run.py")
-        config = tmp / ".cursor" / "quality-gate" / "config.yaml"
+        config = tmp / "quality-gate.yaml"
         config.parent.mkdir(parents=True, exist_ok=True)
         lines = ["quality_gate:", '  work_tree: "."']
         for stage in ("gen", "build", "lint", "test"):

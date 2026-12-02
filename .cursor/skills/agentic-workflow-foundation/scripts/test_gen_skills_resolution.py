@@ -29,7 +29,7 @@ import run_resolved_engine as rre  # noqa: E402
 
 # seed だけでは描画できない出力（resolved manifest が注入する値が要る）。feature とは無関係。
 # quality-gate の設定は、承認済み tech_contract から投影した quality_gate_runtime を注入して描画する（ADR-0001）。
-NOT_RENDERABLE_FROM_SEED = {"docs/CONTEXT_BUDGET.md", ".cursor/quality-gate/config.yaml"}
+NOT_RENDERABLE_FROM_SEED = {"docs/CONTEXT_BUDGET.md", "quality-gate.yaml"}
 
 
 def _seed() -> dict:

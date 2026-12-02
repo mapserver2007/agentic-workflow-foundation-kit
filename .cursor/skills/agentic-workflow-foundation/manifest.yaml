@@ -719,7 +719,6 @@ tech_contract:
 # (2b) outputs — 生成対象ファイルの機械可読カタログ（audit/generate の SoT）
 #   mode: render = テンプレート全展開 / marker = マーカーブロックを既存ファイルへ upsert
 #   required_sections: 生成結果に必ず含まれるべき文字列（設計書準拠の機械検査）
-#       設計書由来の根拠は references/design-conformance.md を参照
 # ------------------------------------------------------------
 outputs:
   - path: AGENTS.md
@@ -999,7 +998,7 @@ outputs:
   # fill だけ書く（scripts/domain_docs_apply.py）。版は kit の生成が正本の frontmatter から転記し、
   # プレースホルダの具体値・名前決定表・ツリー・担当範囲・方針は、Design Doc と規則から自動で決める
   # （承認の対話は無い。確認は事後の git diff）。kit 自身の生成仕様の変更なので ADR は起票しない
-  # （docs/DECISIONS.md の「起票しないケース」。根拠は references/design-conformance.md）。
+  # （docs/DECISIONS.md の「起票しないケース」。SKILL.md の「`docs/DECISIONS.md` は…ADR 化する場所ではない」）。
   - path: docs/architecture.md
     template: docs/architecture.md.template
     mode: seed
@@ -1515,9 +1514,9 @@ outputs:
       - "run_stage"
       - "work-tree"
   # quality-gate の実行時設定（常時生成・必須）。承認済み tech_contract から投影する。
-  # `.cursor/` 直下にはファイルを置かないため、サブディレクトリ `quality-gate/` に置く。
-  - path: .cursor/quality-gate/config.yaml
-    template: quality-gate-config.yaml.template
+  # リポジトリ直下に置く（`.coderabbit.yaml` と同じ、tech_contract の projection）。
+  - path: quality-gate.yaml
+    template: quality-gate.yaml.template
     mode: render
     required_sections:
       - "quality_gate:"
@@ -2062,7 +2061,7 @@ project:
     - "仕様は docs(SoT)で裏取りし、推測で断定しない（BAS Humble）"
   # 承認済み tech_contract.classification から Phase 1.65 が決定論的に投影する。
   # 段ごとの argv は root へ書かず、bin/quality-gate が実行時に読む設定
-  # （.cursor/quality-gate/config.yaml）へ生成時に投影する（ADR-0001）。
+  # （quality-gate.yaml）へ生成時に投影する（ADR-0001）。
   # 技術名の推論や package.json の script 検出は行わない。
   quality_gate:
     # 単一 selector。foundation は kit 自己検証、application は下流 G-* を選ぶ。

@@ -74,7 +74,6 @@ seed schema/default(.cursor/skills/agentic-workflow-foundation/manifest.yaml + t
 | `.cursor/skills/agentic-workflow-foundation/manifest.yaml` | スキル内 seed YAML（framework 要件 / handoff schema-default / outputs カタログ / `marker_id` / project の初期雛形） |
 | `manifest.yaml` | スキル実行で生成されるリポジトリ直下の正式 project manifest（project 設定 / ACCD 採用・非採用 / session.verification） |
 | `references/source-mapping.md` | manifest キー → 出力ファイル のトレーサビリティ |
-| `references/design-conformance.md` | audit 判定の設計根拠 |
 | `templates/*` | 出力ファイルのテンプレート |
 | `templates/bin/*` | wrapper スクリプトのテンプレート。`_github-auth.sh` が `github_app` / `keychain` を dispatch し、GitHub API と AI の Git network operation を同一 provider + HTTPS に統一する。`.cursorignore` で AI アクセス遮断 |
 | `scripts/tech_contract.py` | 契約の lifecycle。`status`（READY=0 / NEEDS_DRAFT=1 / BROKEN=2、`--json` 可）、`draft-skeleton`（骨組みの生成。空欄は validate が拒否）、`validate [--check]`（版の数値らしき表記を WARN で報告）、`apply`（preimage 照合つき pin）。手順は Phase 1.6 |
@@ -381,14 +380,14 @@ python3 "$TC" --design-doc "$DESIGN" apply --preimage "$pre"   # 承認は「tec
 
 ### Phase 1.65: G-* 投影（contract-only）
 
-承認済み `tech_contract.classification` を root `manifest.yaml > project.quality_gate`（`profile` だけ）と `session.verification.gate_command` へ投影する。段ごとの argv は root へ書かず、生成時に `.cursor/quality-gate/config.yaml`（`bin/quality-gate` が実行時に読む設定）へ投影する（ADR-0001）。
+承認済み `tech_contract.classification` を root `manifest.yaml > project.quality_gate`（`profile` だけ）と `session.verification.gate_command` へ投影する。段ごとの argv は root へ書かず、生成時に `quality-gate.yaml`（`bin/quality-gate` が実行時に読む設定）へ投影する（ADR-0001）。
 
 ```bash
 python3 .cursor/skills/agentic-workflow-foundation/scripts/resolve_quality_gate.py
 ```
 
 - 入力は承認済み `tech_contract` のみ。技術名の推論・legacy live materializer は行わない。
-- 各 gate の `argv` は契約からそのまま `quality_gate_runtime`（生成時だけ一時展開する値）へ投影し、`.cursor/quality-gate/config.yaml` を生成する。`work_tree` は既定で `.`（リポジトリルート）。root へ永続書き戻ししない。
+- 各 gate の `argv` は契約からそのまま `quality_gate_runtime`（生成時だけ一時展開する値）へ投影し、`quality-gate.yaml` を生成する。`work_tree` は既定で `.`（リポジトリルート）。root へ永続書き戻ししない。
 - 旧 `gen_artifact_paths`・`*_cmd`・`quality_gate_contract` は廃止した。root に残っていれば resolver / bootstrap が除去する。
 - exit 0 → 投影成功。exit 1 → 契約が未承認 / stale（Phase 1.6 へ。中断ではない）。exit 2 → manifest 破損。
 
@@ -524,7 +523,7 @@ Phase 2 の generate は、Domain 層ドキュメントの器（見出し・節�
 - 使う Design Doc は、`designs/docs/*.md`（見本 `*.sample.md` を除く）から PO が `AskQuestion` で選ぶ。自動検知はしない。
 - 起案は起動したエージェント自身が行い、既存 docs とマージする（コードベースがあれば整合を確認する）。結果ファイル `tmp/domain-docs-result.yaml` だけを書き、docs への書込みは `domain_docs_apply.py`（`state --design-doc` → `apply --check` → `apply`、update は `apply --refresh` の計画を承認して `--approve`）だけが行う。
 - 実行はキャンペーン外か実装開始前に限る。workflow の Step③〜⑥の間は `G-WRITE-SCOPE-DOMAIN-001` が Domain docs の変更を拒否する。
-- 手順と規則の正本は、生成された `.cursor/skills/domain-docs/SKILL.md`（`templates/skills/domain-docs/SKILL.md.template`）と `references/design-conformance.md` の「Domain docs の器は kit、Design Doc 由来の本文は domain-docs とする」である。
+- 手順と規則の正本は、生成された `.cursor/skills/domain-docs/SKILL.md`（`templates/skills/domain-docs/SKILL.md.template`）である。
 
 決定論ゲート（`G-DOCFILL-*`。`domain_docs_apply.py` が書込み前に実行する）:
 
@@ -579,7 +578,7 @@ python3 .cursor/skills/agentic-workflow-foundation/scripts/run_resolved_engine.p
 - **wrapper スクリプト（`bin/`）は生成物であり直接編集しない**。変更は `templates/bin/*.template` を編集して再生成する。`.cursorignore` により AI のコンテキストから除外されるが、`templates/bin/` は SoT として編集可能。GitHub API と AI の Git network operation は `github_access` の選択 provider + HTTPS wrapper を前提とし、第2の provider / transport selector を追加しない。
 - 既存の `.gitignore` / `.cursorignore` の他の行を消さない（マーカーブロックのみ管理）。
 - 不要になった `agentic-session-management` は再作成しない。session 系出力は生成済み root manifest から生成する。
-- **`AGENTS.md` 出力仕様の変更（例: `Context Budget Protocol` 節の追加）は、本来 `templates/AGENTS.md.template` と、必要なら `manifest.yaml` / `references/design-conformance.md` を更新して再生成する対象である**。ただし PO が明示的に「`SKILL.md` 内部のみの修正」を指定した場合は、生成物（`AGENTS.md` / `templates/*` / `manifest.yaml`）を変更せず、要件と手順の文書化だけに留める。その場合 `SKILL.md` の記述と実出力の間に一時的な乖離が残ることを許容し、後続の再生成タスクで解消する。
+- **`AGENTS.md` 出力仕様の変更（例: `Context Budget Protocol` 節の追加）は、本来 `templates/AGENTS.md.template` と、必要なら `manifest.yaml` を更新して再生成する対象である**。ただし PO が明示的に「`SKILL.md` 内部のみの修正」を指定した場合は、生成物（`AGENTS.md` / `templates/*` / `manifest.yaml`）を変更せず、要件と手順の文書化だけに留める。その場合 `SKILL.md` の記述と実出力の間に一時的な乖離が残ることを許容し、後続の再生成タスクで解消する。
 
 ## スコープ外
 

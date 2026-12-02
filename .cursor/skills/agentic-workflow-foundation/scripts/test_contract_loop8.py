@@ -34,7 +34,6 @@ from test_contract_fixture import (  # noqa: E402
 TECH_SCRIPT = HERE / "tech_contract.py"
 SKILL = HERE.parent / "SKILL.md"
 SESSION_HANDOVER = ROOT / ".cursor" / "skills" / "session-handover" / "SKILL.md"
-DESIGN_CONFORMANCE = HERE.parent / "references" / "design-conformance.md"
 SOURCE_MAPPING = HERE.parent / "references" / "source-mapping.md"
 
 
@@ -349,8 +348,6 @@ def docs_contract_only_precise() -> bool:
         (SKILL, r"workflow_pattern[`\s×]+tech_stack"),
         (SKILL, r"_tech_stack_hash"),
         (SKILL, r"registry compose"),
-        (DESIGN_CONFORMANCE, r"package\.json 不在は fail-closed"),
-        (DESIGN_CONFORMANCE, r"category/hash"),
     )
     for path, pattern in legacy_patterns:
         text = path.read_text(encoding="utf-8")
@@ -358,7 +355,6 @@ def docs_contract_only_precise() -> bool:
             print(f"FAIL: legacy claim matched in {path.name}: {pattern}", file=sys.stderr)
             return False
     for path, needles in (
-        (DESIGN_CONFORMANCE, ("validation", "absent-marker", "fullmatch")),
         (SOURCE_MAPPING, ("validation", "absent-marker", "installed-marker")),
     ):
         text = path.read_text(encoding="utf-8")

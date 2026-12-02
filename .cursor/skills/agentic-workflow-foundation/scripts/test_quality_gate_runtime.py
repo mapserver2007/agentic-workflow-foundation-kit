@@ -179,10 +179,10 @@ def check_config_selection(root: Path, tmp: Path) -> bool:
 
 
 def check_generated_default_config(root: Path, tmp: Path) -> bool:
-    """生成された既定の設定（.cursor/quality-gate/config.yaml）を、そのまま読んで段を解決できる。"""
-    default = root / ".cursor" / "quality-gate" / "config.yaml"
+    """生成された既定の設定（quality-gate.yaml）を、そのまま読んで段を解決できる。"""
+    default = root / "quality-gate.yaml"
     if not default.is_file():
-        return _fail("既定の設定が生成されていません: .cursor/quality-gate/config.yaml")
+        return _fail("既定の設定が生成されていません: quality-gate.yaml")
     import yaml
 
     section = yaml.safe_load(default.read_text(encoding="utf-8"))["quality_gate"]

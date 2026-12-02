@@ -1,6 +1,6 @@
 # QUALITY_GATE — 検証ゲートの通過基準
 
-<!-- このファイルは agentic-workflow-foundation スキルの生成物。品質ゲートの実体（段ごとの argv）は .cursor/quality-gate/config.yaml が持ち、承認済み tech_contract.quality_gate から生成する。project.quality_gate は selector（profile）の projection であり、直接変更しない。 -->
+<!-- このファイルは agentic-workflow-foundation スキルの生成物。品質ゲートの実体（段ごとの argv）は quality-gate.yaml が持ち、承認済み tech_contract.quality_gate から生成する。project.quality_gate は selector（profile）の projection であり、直接変更しない。 -->
 
 > {{project.name}} でセッション終了 / PR マージ / フェーズ境界で実行する品質ゲートの定義。**検証ゲートは exit code ベースのスクリプトで実装する** 原則に基づく。
 >
@@ -71,7 +71,7 @@ JSON モードのストリーム契約:
 品質ゲートは「入口・実体・中身」の 3 つで構成する。
 
 - **入口**: `bin/quality-gate <段>`。技術スタックに依存しない汎用のラッパーで、kit が持つ。
-- **実体**: 段ごとの argv。`.cursor/quality-gate/config.yaml` に置き、`bin/quality-gate` が実行時に読む（シェルを経由せず `work_tree` で実行する）。承認済み `tech_contract.quality_gate` から生成する projection で、SoT は `tech_contract` である。
+- **実体**: 段ごとの argv。リポジトリ直下の `quality-gate.yaml` に置き、`bin/quality-gate` が実行時に読む（シェルを経由せず `work_tree` で実行する）。承認済み `tech_contract.quality_gate` から生成する projection で、SoT は `tech_contract` である。
 - **中身**: Makefile や `package.json` の scripts など、対象リポジトリ内の記述。技術スタックごとに異なる。
 
 各段が満たす一般的な契約（技術スタックに依存しない）:
@@ -261,9 +261,9 @@ workflow-gate.sh step6 {{agent_workflow.ticket.example}}
 ```
 
 {{#if foundation.enabled}}
-**設計原則**: ディスパッチャー自体は tech stack に依存しない安定インターフェース。検証入口は `project.quality_gate.profile` の単一 selector、段ごとの実体（argv）は承認済み `tech_contract` から生成する `.cursor/quality-gate/config.yaml` が持ち、実行時に読まれる。tech stack 変更時は、対話 SKILL で contract draft を起案 → `tech_contract.py validate --check` → PO 承認 → `tech_contract.py apply` で root manifest に pin → 承認済み contract を quality gate / CodeRabbit / Domain docs へ投影 → `run_resolved_engine.py generate` / `audit` の順に反映・検証する。
+**設計原則**: ディスパッチャー自体は tech stack に依存しない安定インターフェース。検証入口は `project.quality_gate.profile` の単一 selector、段ごとの実体（argv）は承認済み `tech_contract` から生成する `quality-gate.yaml` が持ち、実行時に読まれる。tech stack 変更時は、対話 SKILL で contract draft を起案 → `tech_contract.py validate --check` → PO 承認 → `tech_contract.py apply` で root manifest に pin → 承認済み contract を quality gate / CodeRabbit / Domain docs へ投影 → `run_resolved_engine.py generate` / `audit` の順に反映・検証する。
 {{else}}
-**設計原則**: ディスパッチャー自体は tech stack に依存しない安定インターフェース。検証入口は `project.quality_gate.profile` の単一 selector、段ごとの実体（argv）は承認済み `tech_contract` から生成する `.cursor/quality-gate/config.yaml` が持ち、実行時に読まれる。`foundation.enabled: false` のため、本リポジトリは基盤保守ゲート（`bin/foundation-gate`）を持たず、contract の検査・pin は kit 側で行う。kit 本体（foundation / engine など）は kit updater（`agentic-workflow-update`）が同期する。tech stack 変更時は root `manifest.yaml` の `tech_contract` を更新し、kit updater（`agentic-workflow-update`）の plan → 計画全体承認 → apply で生成物へ反映する。
+**設計原則**: ディスパッチャー自体は tech stack に依存しない安定インターフェース。検証入口は `project.quality_gate.profile` の単一 selector、段ごとの実体（argv）は承認済み `tech_contract` から生成する `quality-gate.yaml` が持ち、実行時に読まれる。`foundation.enabled: false` のため、本リポジトリは基盤保守ゲート（`bin/foundation-gate`）を持たず、contract の検査・pin は kit 側で行う。kit 本体（foundation / engine など）は kit updater（`agentic-workflow-update`）が同期する。tech stack 変更時は root `manifest.yaml` の `tech_contract` を更新し、kit updater（`agentic-workflow-update`）の plan → 計画全体承認 → apply で生成物へ反映する。
 {{/if}}
 
 **archive ゲート（G-ARCHIVE-CHECK-001{{#if agent_workflow.artifact}} + G-ARCHIVE-ARTIFACT-001{{/if}}）**: タスクレポートの完了チェック 6 項目（実装 / テスト / コードゲート / PR レビュー / {{#if agent_workflow.maintenance_docs.enabled}}maintenance-docs/ 起票判定{{else}}docs 反映{{/if}} / ADR 起票判定）がすべて `[x]` であることを機械検査する。{{#if agent_workflow.artifact}}加えて、レポート slug に紐づく残存 partial artifact（`{{agent_workflow.artifact.dir}}/{slug}--*.md`）がないことを検査する。残存がある場合は FAIL。手動削除は行わない。{{/if}} FAIL 時は未完了項目を列挙し exit 1 を返す。

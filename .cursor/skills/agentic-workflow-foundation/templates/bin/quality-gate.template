@@ -6,7 +6,7 @@ set -u
 # AI・docs・gate scripts は tech stack 固有コマンドを直接実行せず
 # 本 wrapper を経由する。段ごとの実体（argv）は生成時に埋め込まず、
 # 実行時に設定ファイルから読む（ADR-0001）。
-# 設定ファイル: .cursor/quality-gate/config.yaml（承認済み tech_contract から生成する projection）。
+# 設定ファイル: quality-gate.yaml（承認済み tech_contract から生成する projection）。
 # 基盤保守コマンド（audit/check/scripts/self/generate）は bin/foundation-gate を使う。
 #
 # Usage:
@@ -33,7 +33,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 readonly RUNNER="$SCRIPT_DIR/_quality-gate-run.py"
 
-CONFIG="${QUALITY_GATE_CONFIG:-$ROOT_DIR/.cursor/quality-gate/config.yaml}"
+CONFIG="${QUALITY_GATE_CONFIG:-$ROOT_DIR/quality-gate.yaml}"
 if [[ "${1:-}" == "--config" ]]; then
   if [[ -z "${2:-}" ]]; then
     echo "ERROR: --config にはパスが必要です" >&2

@@ -8,7 +8,7 @@ executable な生成物がこのパスを無条件に参照すると、生成直
 この検査は、kit 本体が無い consumer を守るため、同期後も維持する。
 
 ADR-0001 後の bin/quality-gate は、段ごとの argv を生成時に埋め込まず、実行時に
-.cursor/quality-gate/config.yaml から読む。consumer でも設定ファイルだけで動くことを検査する。
+リポジトリ直下の quality-gate.yaml から読む。consumer でも設定ファイルだけで動くことを検査する。
 """
 from __future__ import annotations
 
@@ -52,8 +52,7 @@ def _conditionals_for(text: str, *, foundation_enabled: bool) -> str:
 
 
 def _write_consumer_config(root: Path, stages: dict) -> None:
-    config = root / ".cursor" / "quality-gate" / "config.yaml"
-    config.parent.mkdir(parents=True, exist_ok=True)
+    config = root / "quality-gate.yaml"
     lines = ["quality_gate:", '  work_tree: "."']
     for stage, argv in stages.items():
         lines.append(f"  {stage}:")
@@ -75,7 +74,7 @@ def main() -> int:
             failures.append(f"{path} に feature: foundation がありません")
 
     # quality-gate の実行部と設定は常時生成する（consumer でも必須）
-    for path in ("bin/_quality-gate-run.py", ".cursor/quality-gate/config.yaml"):
+    for path in ("bin/_quality-gate-run.py", "quality-gate.yaml"):
         entry = by_path.get(path)
         if entry is None:
             failures.append(f"outputs に {path} がありません")

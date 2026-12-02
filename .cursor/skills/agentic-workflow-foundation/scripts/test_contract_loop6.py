@@ -282,7 +282,7 @@ def _engine_stack(label: str, contract_builder, design_text: str, *, assert_no_p
         if "cmd=(" in qg.read_text(encoding="utf-8"):
             print(f"FAIL {label}: bin/quality-gate に argv が埋め込まれています", file=sys.stderr)
             return False
-        runtime_config = isolated / ".cursor" / "quality-gate" / "config.yaml"
+        runtime_config = isolated / "quality-gate.yaml"
         if not runtime_config.is_file():
             print(f"FAIL {label}: quality-gate の設定が生成されていません", file=sys.stderr)
             return False
