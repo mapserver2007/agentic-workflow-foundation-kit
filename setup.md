@@ -18,9 +18,11 @@
 | `gh` | GitHub CLI（PR 操作等） | 推奨（agent-code-review 使用時は wrapper が代替） |
 
 ```bash
-make install   # Homebrew 経由で一括インストール（macOS）
-make check     # インストール状況を確認
+./install.sh           # Homebrew 経由で一括インストール（macOS）
+./install.sh --check   # インストール状況を確認
 ```
+
+> `install.sh` は初回専用。foundation の実行が済んだ後は不要（手元の clone から削除してよい）。kit update では使わない。
 
 > `python3` は標準ライブラリのみ使用（PyYAML 不要）。
 >
@@ -166,7 +168,7 @@ Quality Gate の自動実行を CI で行う場合は、GitHub Actions ワーク
 
 ### 必須
 
-- [ ] `python3` / `git` がインストール済み（`make check`）
+- [ ] `python3` / `git` がインストール済み（`./install.sh --check`）
 - [ ] Cursor Settings → Features → Hooks が有効
 - [ ] 基盤ファイルの初回生成が完了（`agentic-workflow-foundation` スキルを実行）
 
