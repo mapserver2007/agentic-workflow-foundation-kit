@@ -102,7 +102,8 @@ _DOMAIN_SECTIONS = {
 
 
 def _gate_item(argv: list[str]) -> dict:
-    return {"argv": argv, "evidence_ref": "design §9", "contract": ["fixture gate"]}
+    # contract（人間向けの根拠メモ）は任意。骨組み（draft-skeleton）の形と揃えるため、既定では書かない。
+    return {"argv": argv, "evidence_ref": "design §9"}
 
 
 def base_contract(fingerprint: str, *, with_file_action: bool = True, profile: str = "application") -> dict:
@@ -120,7 +121,6 @@ def base_contract(fingerprint: str, *, with_file_action: bool = True, profile: s
         "schema_version": 1,
         "classification": {"profile": profile, "evidence_ref": "design §9"},
         "quality_gate": {
-            "gen_artifact_paths": [],
             "gen": _gate_item(["tool", "gen"]),
             "build": _gate_item(["tool", "build"]),
             "lint": _gate_item(["tool", "lint"]),
@@ -175,8 +175,7 @@ def bootstrap_root(root: Path, design_text: str = "# fixture\nGo\n", *, profile:
         "project:\n"
         "  tech_stack_design_filename: TECH.md\n"
         "  quality_gate:\n"
-        f"    profile: {profile}\n"
-        "    gen_artifact_paths: []\n",
+        f"    profile: {profile}\n",
         encoding="utf-8",
     )
     return manifest, design
@@ -198,11 +197,8 @@ def consumer_contract(fingerprint: str, language: str, command: str, *, profile:
     return contract
 
 
-def pnpm_quality_contract(fingerprint: str, *, gen_paths: list[str] | None = None) -> dict:
+def pnpm_quality_contract(fingerprint: str) -> dict:
     contract = base_contract(fingerprint, with_file_action=False, profile="application")
-    contract["quality_gate"]["gen_artifact_paths"] = gen_paths if gen_paths is not None else [
-        "generated/api.ts",
-    ]
     lines = {
         "gen": "OpenAPI bundle を生成し、bundle 成功を検証する",
         "build": "TypeScript typecheck を実行する",
@@ -325,15 +321,14 @@ def write_lifecycle_workspace(root: Path, contract: dict, design_text: str) -> t
 def write_consumer_manifest(root: Path, contract: dict, design_text: str = "# fixture\nGo\n") -> tuple[Path, Path]:
     manifest, design = bootstrap_root(root, design_text)
     text = manifest.read_text(encoding="utf-8")
+    # 旧 root projection（廃止した gen_artifact_paths と *_cmd）が残っていても、contract の投影が上書きする。
     manifest.write_text(
-        text.replace(
-            "    gen_artifact_paths: []\n",
-            "    gen_artifact_paths:\n      - \"generated/fixture\"\n"
-            "    gen_cmd: \"old\"\n"
-            "    build_cmd: \"old\"\n"
-            "    lint_cmd: \"old\"\n"
-            "    test_cmd: \"old\"\n",
-        )
+        text
+        + "    gen_artifact_paths:\n      - \"generated/fixture\"\n"
+        "    gen_cmd: \"old\"\n"
+        "    build_cmd: \"old\"\n"
+        "    lint_cmd: \"old\"\n"
+        "    test_cmd: \"old\"\n"
         + "session:\n  verification:\n    gate_command: \"old\"\n",
         encoding="utf-8",
     )
@@ -358,7 +353,7 @@ def write_quality_gate_manifest(root: Path, design_text: str = "# fixture\n") ->
         "  quality_gate:\n"
         "    profile: \"application\"\n"
         "    gen_artifact_paths:\n"
-        "      - \"generated/api.ts\"\n"
+        "      - \"generated/legacy\"\n"
         "    gen_cmd: \"[要確認]\"\n"
         "    build_cmd: \"[要確認]\"\n"
         "    lint_cmd: \"[要確認]\"\n"

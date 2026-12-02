@@ -434,7 +434,6 @@ def test_kit_sources_carry_no_design_vocabulary() -> None:
         skill_dir / "SKILL.md",
         skill_dir / "scripts" / "domain_docs_apply.py",
         skill_dir / "scripts" / "domain_docs_gate.py",
-        skill_dir / "references" / "design-conformance.md",
         skill_dir / "references" / "source-mapping.md",
     ]
     _assert(len(sources) > 20, f"source scan too small: {len(sources)}")

@@ -23,10 +23,10 @@ def domain_docs_equals_contract(resolved: dict, contract: dict) -> bool:
     return resolved.get("domain_docs") == cp.domain_docs_from_contract(contract)
 
 
-def quality_paths_equal(resolved: dict, contract: dict) -> bool:
+def quality_gate_equals_contract(resolved: dict, contract: dict) -> bool:
+    """project.quality_gate は profile だけになり、旧 root の *_cmd / gen_artifact_paths は残らない。"""
     pq = (resolved.get("project") or {}).get("quality_gate") or {}
-    expected = cp.project_quality_gate(contract)
-    return pq.get("gen_cmd") == expected["gen_cmd"] and pq.get("gen_artifact_paths") == expected["gen_artifact_paths"]
+    return pq == cp.project_quality_gate(contract) == {"profile": contract["classification"]["profile"]}
 
 
 def main() -> int:
@@ -98,9 +98,25 @@ def main() -> int:
         if not domain_docs_equals_contract(resolved, contract):
             print("FAIL: stale domain_docs not overwritten by contract")
             return 1
-        expected_gen_cmd = "pnpm run 'generate api' '--output=generated/api bundle.yaml'"
-        if resolved["project"]["quality_gate"]["gen_cmd"] != expected_gen_cmd:
-            print("FAIL: gen_cmd not shell-quoted from contract argv")
+        if not quality_gate_equals_contract(resolved, contract):
+            print(f"FAIL: project.quality_gate が contract と一致しません: {resolved['project']['quality_gate']!r}")
+            return 1
+        if "quality_gate_contract" in resolved:
+            print("FAIL: 廃止した quality_gate_contract が resolved に残っています")
+            return 1
+        # 実行時設定へ投影した argv が、空白を含む引数も含めて YAML の往復で保たれる
+        import yaml
+
+        runtime = yaml.safe_load(resolved["quality_gate_runtime"]["yaml"])["quality_gate"]
+        for stage in ("gen", "build", "lint", "test"):
+            if runtime[stage] != contract["quality_gate"][stage]["argv"]:
+                print(f"FAIL: 実行時設定の {stage} の argv が contract と一致しません: {runtime[stage]!r}")
+                return 1
+        if runtime["gen"][2:] != ["generate api", "--output=generated/api bundle.yaml"]:
+            print("FAIL: 空白を含む argv の往復に失敗しました")
+            return 1
+        if runtime["work_tree"] != ".":
+            print("FAIL: 既定の work_tree は '.' であるべきです")
             return 1
         if resolved["session"]["verification"]["gate_command"] != "bin/quality-gate verify":
             print("FAIL: gate_command not derived from profile")

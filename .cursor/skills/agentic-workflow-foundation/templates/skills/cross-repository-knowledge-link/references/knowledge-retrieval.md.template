@@ -21,7 +21,7 @@ ls {clone_base_path}/{name}/CLAUDE.md
 3. 特に以下を優先的に確認:
    - 仕様書（spec.md 等）
    - アーキテクチャ（architecture.md 等）
-   - API定義（api.md, proto/ 等）
+   - API定義（api.md、スキーマ定義ファイル 等）
 4. AGENTS.md が `@CLAUDE.md` のような明示参照を含む場合は、参照先の CLAUDE.md も追加で読み込む
 
 ### パターン B: AGENTS.md が不在で CLAUDE.md のみ存在する場合
@@ -56,7 +56,7 @@ Layer 1 Context が一切ないため、以下のコードサーチで直接構�
 
 #### フェーズ 3: インターフェース・仕様のコードサーチ
 
-7. proto 定義や OpenAPI 定義があれば読み込む（API インターフェースが最も仕様を反映している）
+7. API のスキーマ定義（OpenAPI など）があれば読み込む（API インターフェースが最も仕様を反映している）
 8. Grep でユーザーの質問に関連するキーワードを検索
 9. テストファイルをサンプリングしてドメイン知識・期待動作を把握
 
@@ -81,7 +81,7 @@ Layer 1 Context が指示する docs 構造がある場合は**それに従う�
 
 - `spec.md` / `docs/spec/*.md` — 機能仕様
 - `architecture.md` — アーキテクチャ設計
-- `api.md` / `proto/` / `openapi/` — API 定義
+- `api.md` / スキーマ定義ディレクトリ（`openapi/` など） — API 定義
 - `data-models.md` — データモデル / スキーマ
 - `workflows.md` — 処理フロー
 - `coding-standards.md` — コーディング規約

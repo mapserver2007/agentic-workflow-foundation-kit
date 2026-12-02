@@ -187,7 +187,7 @@ def nested_schema_rejection() -> bool:
         except tc.SchemaError:
             pass
         else:
-            print("FAIL: gen path traversal accepted", file=sys.stderr)
+            print("FAIL: 廃止した gen_artifact_paths が受理された", file=sys.stderr)
             return False
         bad3 = base_contract(fp, with_file_action=False)
         bad3["provisioning"]["policy"] = "explicit"
@@ -483,7 +483,8 @@ def regenerate_drift_check() -> bool:
     return True
 
 
-def gen_paths_missing_empty_nonempty() -> bool:
+def gen_required_and_paths_removed() -> bool:
+    """ADR-0001: gen_artifact_paths は廃止（書くと拒否）。gen を含む4段は一律必須（省略は拒否）。"""
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         design = root / "docs" / "TECH.md"
@@ -491,38 +492,34 @@ def gen_paths_missing_empty_nonempty() -> bool:
         design.write_text("# x\n", encoding="utf-8")
         fp = tc.source_fingerprint(design)
         doc = design
-        missing = base_contract(fp, with_file_action=False)
-        del missing["quality_gate"]["gen_artifact_paths"]
+        for paths in ([], ["generated/a.ts", "generated/b.ts"]):
+            legacy = base_contract(fp, with_file_action=False)
+            legacy["quality_gate"]["gen_artifact_paths"] = paths
+            try:
+                tc.validate(legacy, doc, require_approval=False)
+            except tc.SchemaError:
+                pass
+            else:
+                print(f"FAIL: 廃止した gen_artifact_paths={paths!r} が受理された", file=sys.stderr)
+                return False
+        with_gen = base_contract(fp, with_file_action=False)
+        tc.validate(with_gen, doc, require_approval=False)
+        without_gen = base_contract(fp, with_file_action=False)
+        del without_gen["quality_gate"]["gen"]
         try:
-            tc.validate(missing, doc, require_approval=False)
+            tc.validate(without_gen, doc, require_approval=False)
         except tc.SchemaError:
             pass
         else:
-            print("FAIL: missing gen_artifact_paths accepted", file=sys.stderr)
+            print("FAIL: gen を省略した契約が受理された（4段は一律必須）", file=sys.stderr)
             return False
-        empty = base_contract(fp, with_file_action=False)
-        empty["quality_gate"]["gen_artifact_paths"] = []
-        tc.validate(empty, doc, require_approval=False)
-        manifest, _ = write_sealed_manifest(root, empty, "# x\n")
+        manifest, _ = write_sealed_manifest(root, with_gen, "# x\n")
         result = subprocess.run(
             [sys.executable, str(rq.__file__), "--manifest", str(manifest)],
             capture_output=True, text=True,
         )
         if result.returncode != 0:
-            print("FAIL: empty gen paths resolve", result.stderr, file=sys.stderr)
-            return False
-        nonempty = base_contract(fp, with_file_action=False)
-        nonempty["quality_gate"]["gen_artifact_paths"] = ["generated/a.ts", "generated/b.ts"]
-        tc.validate(nonempty, doc, require_approval=False)
-        manifest2 = root / "manifest2.yaml"
-        manifest2.write_text(manifest.read_text(), encoding="utf-8")
-        tc.seal_contract(manifest2, nonempty, tc.file_digest(manifest2))
-        result2 = subprocess.run(
-            [sys.executable, str(rq.__file__), "--manifest", str(manifest2)],
-            capture_output=True, text=True,
-        )
-        if result2.returncode != 0 or "generated/a.ts" not in manifest2.read_text():
-            print("FAIL: nonempty gen paths resolve", result2.stderr, file=sys.stderr)
+            print("FAIL: gen ありの契約を resolve できません", result.stderr, file=sys.stderr)
             return False
     return True
 
@@ -539,7 +536,7 @@ def main() -> int:
         "declared_partial_write_report": declared_partial_write_report,
         "real_cli_yaml_roundtrip_web_go": real_cli_yaml_roundtrip_web_go,
         "isolated_engine_generated_outputs": isolated_engine_generated_outputs,
-        "gen_paths_missing_empty_nonempty": gen_paths_missing_empty_nonempty,
+        "gen_required_and_paths_removed": gen_required_and_paths_removed,
         "regenerate_drift_check": regenerate_drift_check,
     }
     for name, fn in checks.items():

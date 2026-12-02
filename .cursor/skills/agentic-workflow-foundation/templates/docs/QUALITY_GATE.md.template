@@ -1,6 +1,6 @@
 # QUALITY_GATE — 検証ゲートの通過基準
 
-<!-- このファイルは agentic-workflow-foundation スキルの生成物。quality gate backend contract は承認済み tech_contract.quality_gate を更新・承認して再生成する。project.quality_gate は selector / 互換表示用の projection であり、直接変更しない。 -->
+<!-- このファイルは agentic-workflow-foundation スキルの生成物。品質ゲートの実体（段ごとの argv）は quality-gate.yaml が持ち、承認済み tech_contract.quality_gate から生成する。project.quality_gate は selector（profile）の projection であり、直接変更しない。 -->
 
 > {{project.name}} でセッション終了 / PR マージ / フェーズ境界で実行する品質ゲートの定義。**検証ゲートは exit code ベースのスクリプトで実装する** 原則に基づく。
 >
@@ -25,14 +25,14 @@ AI エージェントは **exit 0 を観測するまで修正と再実行を繰�
 
 | ゲート | コマンド | 合格条件 |
 | --- | --- | --- |
-| G-GEN | `bin/quality-gate gen` | exit 0 かつ **生成対象パスに差分なし** — `git status --porcelain -- <gen_artifact_paths>` が空（`manifest.yaml > project.quality_gate.gen_artifact_paths` で対象を限定） |
+| G-GEN | `bin/quality-gate gen` | exit 0 かつ **gen の前後で作業ツリーの内容が変わらない**（冪等性）。4段は一律必須のため、対象外（SKIP）は無い |
 | G-BUILD | `bin/quality-gate build` | exit 0 |
 | G-LINT | `bin/quality-gate lint` | exit 0 |
 | G-TEST | `bin/quality-gate test` | exit 0（全テスト PASS） |
 
-**対象 make ターゲットが無い場合**: `gen` / `build` / `lint` / `test` / `verify` のいずれも、承認済み backend が `make <target>` で、そのターゲットが Makefile に無いときは、エラーにせず `SKIP: make target '<target>' が無いため省略します` を表示して exit 0 とする（プロジェクトによっては gen などが無いことが普通にある）。ターゲットが実在して失敗した場合と、依存の欠落（`needed by`）は省略せず失敗として扱う。SKIP した段は実行されていないため、報告には「未実行（ターゲット無し）」と記録する（`gate_results` は exit 0 の整数 `0` で記録する）。
+**段の規則（実体が未定義のとき）**: `gen` / `build` / `lint` / `test` の4段は一律必須で、省略できる段も SKIP する段も無い。argv が未定義の段は設定不備として exit 2 とする。生成物が無い対象でも `gen` は省略せず、何もしない入口（exit 0 で終わる実装）を置く。実行ファイルが見つからなければ exit 2、コマンド自身が exit 2 を返した場合は exit 2、それ以外の非 0 終了は exit 1 とする。`gate_results` は4段すべての exit 0 を整数 `0` で記録する。
 
-**G-GEN の位置づけ（決定 10: パス限定 porcelain チェック）**: G-GEN は `manifest.yaml > project.quality_gate.gen_artifact_paths` に列挙されたパスのみを対象とする。{{#if agent_workflow.gate_scripts}}`workflow-gate.sh step4`{{else}}コードゲートの実行{{/if}} は profile selector に従う: `foundation` は envelope 検査後 `bin/foundation-gate self`、`application` は「`gen_artifact_paths` 非空なら **常に** `bin/quality-gate gen` 実行 → 対象パスのみ `git status --porcelain` → build/lint/test（`bin/quality-gate verify`）」の順で実行する。source のみ変更で output が clean でも gen をスキップしない。`gen_artifact_paths` が未定義（キー不在）の場合は exit 2（安全側フォールバック。全体差分判定への暗黙フォールバック禁止）。空リストは gen 不要を意味する。
+**G-GEN の位置づけ（冪等性検査）**: G-GEN は `bin/quality-gate gen` の前後で作業ツリーの内容（一時 index の tree ハッシュ。追跡済みのファイルは `.gitignore` に一致しても含め、`.gitignore` に一致する未追跡のファイルは含まない）を比較し、一致すれば合格とする。{{#if agent_workflow.gate_scripts}}`workflow-gate.sh step4`{{else}}コードゲートの実行{{/if}} は profile selector に従う: `foundation` は envelope 検査後 `bin/foundation-gate self`、`application` は「**常に** 前後の比較つきで `bin/quality-gate gen` を実行 → build/lint/test（`bin/quality-gate verify`）」の順で実行する。source のみ変更で output が clean でも gen をスキップしない。gen の argv が未定義なら設定不備（exit 2）である。コミット済みかどうかは G-GEN の対象外である。実行のたびに内容が変わる（非決定的な）gen は失敗になる。生成物のパスの一覧は持たない。
 
 **標準検証の推奨順序**:
 - 生成物に関わる変更: `bin/quality-gate gen && bin/quality-gate verify`
@@ -66,29 +66,25 @@ JSON モードのストリーム契約:
 - {{#if agent_workflow.gate_scripts}}`workflow-gate.sh`{{else}}各ゲート{{/if}} のゲートヘッダ、envelope / コードゲートの出力、引数エラーの `FATAL` は stderr に出力する
 - 引数エラー時は stdout を空にし、`gate-test.py` が生成する完了チェックの JSON 結果だけを stdout に出力する
 
-#### quality gate backend contract
+#### 品質ゲートの契約（入口・実体・中身）
 
-G-* の backend argv とセマンティクスは、承認済み `tech_contract.quality_gate` から直接決定する外部インターフェース contract である。`package.json` の scripts はこの contract の要件ではない。
+品質ゲートは「入口・実体・中身」の 3 つで構成する。
 
-**gen backend (`bin/quality-gate gen` → backend: `{{project.quality_gate.gen_cmd}}`)**
+- **入口**: `bin/quality-gate <段>`。技術スタックに依存しない汎用のラッパーで、kit が持つ。
+- **実体**: 段ごとの argv。リポジトリ直下の `quality-gate.yaml` に置き、`bin/quality-gate` が実行時に読む（シェルを経由せず `work_tree` で実行する）。承認済み `tech_contract.quality_gate` から生成する projection で、SoT は `tech_contract` である。
+- **中身**: Makefile や `package.json` の scripts など、対象リポジトリ内の記述。技術スタックごとに異なる。
 
-{{#each quality_gate_contract.gen}}- {{this}}
-{{/each}}
+各段が満たす一般的な契約（技術スタックに依存しない）:
 
-**build backend (`bin/quality-gate build` → backend: `{{project.quality_gate.build_cmd}}`)**
+| 段 | 入口 | 契約 | 必須 / 任意 |
+| --- | --- | --- | --- |
+| gen | `bin/quality-gate gen` | 生成物を生成元から再生成する。再実行しても作業ツリーが変わらない。生成物は手編集しない | 必須（argv が未定義なら exit 2） |
+| build | `bin/quality-gate build` | 成果物を生成する | 必須（argv が未定義なら exit 2） |
+| lint | `bin/quality-gate lint` | 静的検査が通る | 必須（argv が未定義なら exit 2） |
+| test | `bin/quality-gate test` | 自動テストが通る | 必須（argv が未定義なら exit 2） |
+| verify | `bin/quality-gate verify` | build → lint → test が順に通る（gen を含めない） | — |
 
-{{#each quality_gate_contract.build}}- {{this}}
-{{/each}}
-
-**lint backend (`bin/quality-gate lint` → backend: `{{project.quality_gate.lint_cmd}}`)**
-
-{{#each quality_gate_contract.lint}}- {{this}}
-{{/each}}
-
-**test backend (`bin/quality-gate test` → backend: `{{project.quality_gate.test_cmd}}`)**
-
-{{#each quality_gate_contract.test}}- {{this}}
-{{/each}}
+この文言にはコマンドも技術スタック固有の内容も書かない。技術固有の規則は、ブループリントと対象リポジトリの中身が持つ。
 
 ### 1.2 ドキュメントゲート（docs 変更を伴う PR）
 
@@ -265,9 +261,9 @@ workflow-gate.sh step6 {{agent_workflow.ticket.example}}
 ```
 
 {{#if foundation.enabled}}
-**設計原則**: ディスパッチャー自体は tech stack に依存しない安定インターフェース。検証入口は `project.quality_gate.profile` の単一 selector、内部 backend は承認済み `tech_contract` からテンプレート展開時に決定される。tech stack 変更時は、対話 SKILL で contract draft を起案 → `tech_contract.py validate --check` → PO 承認 → `tech_contract.py apply` で root manifest に pin → 承認済み contract を quality gate / CodeRabbit / Domain docs へ投影 → `run_resolved_engine.py generate` / `audit` の順に反映・検証する。
+**設計原則**: ディスパッチャー自体は tech stack に依存しない安定インターフェース。検証入口は `project.quality_gate.profile` の単一 selector、段ごとの実体（argv）は承認済み `tech_contract` から生成する `quality-gate.yaml` が持ち、実行時に読まれる。tech stack 変更時は、対話 SKILL で contract draft を起案 → `tech_contract.py validate --check` → PO 承認 → `tech_contract.py apply` で root manifest に pin → 承認済み contract を quality gate / CodeRabbit / Domain docs へ投影 → `run_resolved_engine.py generate` / `audit` の順に反映・検証する。
 {{else}}
-**設計原則**: ディスパッチャー自体は tech stack に依存しない安定インターフェース。検証入口は `project.quality_gate.profile` の単一 selector、内部 backend は承認済み `tech_contract` からテンプレート展開時に決定される。`foundation.enabled: false` のため、本リポジトリは基盤保守ゲート（`bin/foundation-gate`）を持たず、contract の検査・pin は kit 側で行う。kit 本体（foundation / engine など）は kit updater（`agentic-workflow-update`）が同期する。tech stack 変更時は root `manifest.yaml` の `tech_contract` を更新し、kit updater（`agentic-workflow-update`）の plan → 計画全体承認 → apply で生成物へ反映する。
+**設計原則**: ディスパッチャー自体は tech stack に依存しない安定インターフェース。検証入口は `project.quality_gate.profile` の単一 selector、段ごとの実体（argv）は承認済み `tech_contract` から生成する `quality-gate.yaml` が持ち、実行時に読まれる。`foundation.enabled: false` のため、本リポジトリは基盤保守ゲート（`bin/foundation-gate`）を持たず、contract の検査・pin は kit 側で行う。kit 本体（foundation / engine など）は kit updater（`agentic-workflow-update`）が同期する。tech stack 変更時は root `manifest.yaml` の `tech_contract` を更新し、kit updater（`agentic-workflow-update`）の plan → 計画全体承認 → apply で生成物へ反映する。
 {{/if}}
 
 **archive ゲート（G-ARCHIVE-CHECK-001{{#if agent_workflow.artifact}} + G-ARCHIVE-ARTIFACT-001{{/if}}）**: タスクレポートの完了チェック 6 項目（実装 / テスト / コードゲート / PR レビュー / {{#if agent_workflow.maintenance_docs.enabled}}maintenance-docs/ 起票判定{{else}}docs 反映{{/if}} / ADR 起票判定）がすべて `[x]` であることを機械検査する。{{#if agent_workflow.artifact}}加えて、レポート slug に紐づく残存 partial artifact（`{{agent_workflow.artifact.dir}}/{slug}--*.md`）がないことを検査する。残存がある場合は FAIL。手動削除は行わない。{{/if}} FAIL 時は未完了項目を列挙し exit 1 を返す。

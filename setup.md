@@ -12,17 +12,22 @@
 
 | ツール | 用途 | 必須/推奨 |
 | --- | --- | --- |
-| `python3` | 生成エンジン・resolver スクリプトの実行 | 必須 |
+| `python3` | 生成エンジン・resolver スクリプトの実行（3.9 以上） | 必須 |
+| PyYAML（Python モジュール） | 生成される `bin/quality-gate` が `quality-gate.yaml` を読む（`application` profile）。step artifact ゲート（`agent_workflow`）でも使う | `application` profile では必須 |
 | `git` | バージョン管理 | 必須 |
 | `jq` | Hook スクリプトの JSON 処理 | 推奨（未インストール時はフェイルオープン） |
 | `gh` | GitHub CLI（PR 操作等） | 推奨（agent-code-review 使用時は wrapper が代替） |
 
 ```bash
-make install   # Homebrew 経由で一括インストール（macOS）
-make check     # インストール状況を確認
+./install.sh           # Homebrew 経由で一括インストール（macOS）
+./install.sh --check   # インストール状況を確認
 ```
 
-> `python3` は標準ライブラリのみ使用（PyYAML 不要）。
+> `install.sh` は初回専用。foundation の実行が済んだ後は不要（手元の clone から削除してよい）。kit update では使わない。
+
+> 生成・監査エンジン（`python3`）は標準ライブラリのみで動き、PyYAML は不要。PyYAML が必要になるのは、生成される `bin/quality-gate` と step artifact ゲートの実行時だけである。
+>
+> PyYAML は Homebrew に formula が無く、`./install.sh` は導入せず確認と案内だけを行う。`python3 -m pip install pyyaml` で導入する（Homebrew の Python は PEP 668 により、仮想環境内での導入が必要）。
 >
 > 言語固有のツールは kit 共通の前提に含めない。承認済み契約が必要とするツールがない場合は、`bin/project-setup` の preflight と apply が案内する。
 
@@ -166,7 +171,7 @@ Quality Gate の自動実行を CI で行う場合は、GitHub Actions ワーク
 
 ### 必須
 
-- [ ] `python3` / `git` がインストール済み（`make check`）
+- [ ] `python3`（3.9 以上）/ `git` がインストール済み。`application` profile では PyYAML も導入済み（`./install.sh --check`）
 - [ ] Cursor Settings → Features → Hooks が有効
 - [ ] 基盤ファイルの初回生成が完了（`agentic-workflow-foundation` スキルを実行）
 

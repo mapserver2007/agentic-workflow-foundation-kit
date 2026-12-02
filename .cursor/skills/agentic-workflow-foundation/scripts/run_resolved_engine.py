@@ -701,16 +701,17 @@ def _find_top_block(lines, key: str):
     return start, last
 
 
-_BOOTSTRAP_DEAD_BLOCKS = ("outputs", "quality_gate_contract")
+_BOOTSTRAP_DEAD_BLOCKS = ("outputs", "quality_gate_contract", "quality_gate_runtime")
 
 
 def _strip_dead_blocks(lines: list[str]) -> list[str]:
     """bootstrap 時に root へ持ち込まないトップレベルブロックとその直前コメントを削除する。
 
     _BOOTSTRAP_DEAD_BLOCKS に列挙されたキーのブロック本体と、直前の連続コメント群を除去する。
-    seed には outputs / quality_gate_contract が SoT / schema-default として存在するが、
+    seed には outputs / quality_gate_runtime が SoT / schema-default として存在するが、
     resolved_manifest() は seed の outputs を基底に使い ROOT_OVERLAY_KEYS にこれらを含めないため、
     root に複製しても生成に使われない死蔵になる。
+    quality_gate_contract は廃止済み（ADR-0001）だが、既存 root に残った旧ブロックを除去するため列挙を残す。
     """
     for key in _BOOTSTRAP_DEAD_BLOCKS:
         start, last = _find_top_block(lines, key)
@@ -732,8 +733,8 @@ def bootstrap_root_manifest(seed_manifest_path: str, root_manifest_path: str) ->
     """root manifest の framework 同期と死蔵ブロック除去を行う。
 
     - framework: seed を単一 SoT として root へ同期（生成は seed 基底）
-    - outputs / quality_gate_contract: ROOT_OVERLAY_KEYS に含まれず生成に使われない
-      ため、root に持ち込まない（seed が単一 SoT）
+    - outputs / quality_gate_runtime（と旧 quality_gate_contract）: ROOT_OVERLAY_KEYS に含まれず
+      生成に使われないため、root に持ち込まない（seed が単一 SoT）
     """
     with open(seed_manifest_path, "r", encoding="utf-8") as f:
         seed_text = f.read()

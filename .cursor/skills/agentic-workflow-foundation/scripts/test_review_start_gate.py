@@ -472,6 +472,18 @@ printf '%s\n' "$*" >> "{quality_log}"
 exit "${{STUB_QUALITY_GATE_EXIT:-0}}"
 """,
     )
+    # G-GEN は bin/_quality-gate-run.py と設定を実行時に読む（ADR-0001）。段の実行は上の stub が担う。
+    shutil.copy2(SKILL_DIR.parents[2] / "bin" / "_quality-gate-run.py", root / "bin" / "_quality-gate-run.py")
+    config = root / "quality-gate.yaml"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text(
+        "quality_gate:\n"
+        '  work_tree: "."\n'
+        + "".join(f'  {stage}:\n    - "true"\n' for stage in ("gen", "build", "lint", "test")),
+        encoding="utf-8",
+    )
+    # stub の呼び出しログは作業ツリーの中に出る。G-GEN の前後比較に混ざらないよう無視する。
+    (root / ".gitignore").write_text("*.calls\n*.log\n", encoding="utf-8")
     report = root / "docs" / "agent-tasks" / "reports" / f"{CAMPAIGN}.md"
     report.parent.mkdir(parents=True)
     report.write_text(

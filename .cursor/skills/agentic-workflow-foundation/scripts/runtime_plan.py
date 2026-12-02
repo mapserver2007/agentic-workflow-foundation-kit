@@ -13,7 +13,16 @@ import tempfile
 from pathlib import Path
 from typing import Callable
 
-FILE_KINDS = frozenset({"create-if-missing", "owned-text-render", "json-key-merge"})
+FILE_KINDS = frozenset({
+    "create-if-missing",
+    "owned-text-render",
+    "json-key-merge",
+    "json-key-default",
+    "owned-text-block",
+})
+# quality_gate.<stage>.vessel が指せる kind（既存ファイルへ追記できるもの + 無ければ作るもの）。
+VESSEL_KINDS = frozenset({"create-if-missing", "json-key-default", "owned-text-block"})
+BLOCK_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\Z")
 COMMAND_EFFECTS = frozenset({"network", "host_write", "project_write", "lockfile_write"})
 PREFLIGHT_KINDS = frozenset({
     "executable-exists",
@@ -118,6 +127,99 @@ def merge_json_owned(current: dict, values: dict, owned_keys: list[str]) -> dict
     return merged
 
 
+def _walk_default_target(doc: dict, parts: list[str], key: str) -> bool:
+    """既存 doc に key が既にあれば True。中間が mapping でなければ上書きせず ValueError。"""
+    cur: object = doc
+    for index, part in enumerate(parts):
+        if not isinstance(cur, dict):
+            raise ValueError(
+                f"json-key-default: {'.'.join(parts[:index])!r} が mapping でないため {key!r} を既定追加できません"
+            )
+        if part not in cur:
+            return False
+        cur = cur[part]
+    return True
+
+
+def default_json_keys(current: dict, values: dict, owned_keys: list[str]) -> dict:
+    """owned_keys のうち現在値に存在しない葉だけを追加する。既存の値は決して変更しない。"""
+    merged = copy.deepcopy(current)
+    for key in owned_keys:
+        if key not in values:
+            raise ValueError(f"missing value for owned key {key!r}")
+        parts = _split_pointer(key)
+        if _walk_default_target(merged, parts, key):
+            continue
+        _set_at(merged, parts, values[key])
+    return merged
+
+
+def block_markers(action: dict) -> tuple[str, str]:
+    prefix = action["comment_prefix"]
+    block_id = action["block_id"]
+    return f"{prefix} >>> {block_id} managed >>>", f"{prefix} <<< {block_id} managed <<<"
+
+
+def render_text_block(action: dict, existing: str | None) -> str | None:
+    """管理ブロックを再計算した全文を返す。None は「ファイルを作らない」。
+
+    - ブロック外に defined_pattern が見つかる entry は「実装済み」としてブロックから除く
+    - 残る entry が無ければブロックごと除去する（ファイルが無ければ作らない）
+    - ブロックが無ければ末尾に追記し、あれば同じ位置で置換する
+    """
+    start, end = block_markers(action)
+    lines = existing.splitlines(keepends=True) if existing else []
+    start_index: int | None = None
+    end_index: int | None = None
+    for index, line in enumerate(lines):
+        stripped = line.rstrip("\r\n")
+        if start_index is None and stripped == start:
+            start_index = index
+        elif start_index is not None and stripped == end:
+            end_index = index
+            break
+    if start_index is not None and end_index is None:
+        raise ValueError(f"{action['target']}: 管理ブロックの終端 {end!r} がありません")
+    if start_index is None:
+        before, after = lines, []
+    else:
+        before, after = lines[:start_index], lines[end_index + 1 :]
+    outside = "".join(before) + "".join(after)
+    # defined_pattern の照合は改行コードに依存させない（CRLF のファイルでも `$` が行末に合う）。
+    # 書き戻す内容（outside）の改行は変換しない。
+    matchable = outside.replace("\r\n", "\n")
+    pending = [
+        entry
+        for entry in action["entries"]
+        if not re.search(entry["defined_pattern"], matchable, re.MULTILINE)
+    ]
+    if not pending:
+        return None if existing is None else outside
+    # entry 間は空行 1 行で区切る（末尾の改行は正規化するため、content 側の末尾空行の有無に依存しない）
+    body = "\n".join(e["content"].rstrip("\n") + "\n" for e in pending)
+    block = f"{start}\n{body}{end}\n"
+    if start_index is not None:
+        return "".join(before) + block + "".join(after)
+    head = outside
+    if head and not head.endswith("\n"):
+        head += "\n"
+    if head and not head.endswith("\n\n"):
+        head += "\n"
+    return head + block
+
+
+def _read_text_target(target: Path, rel: str) -> str | None:
+    if not target.is_file():
+        return None
+    try:
+        # newline="" で改行を変換せずに読む。CRLF を LF に変換すると、管理ブロック外の
+        # 利用者の記述まで書き戻しで書き換わる。Path.read_text(newline=) は 3.13 以降のため open() を使う。
+        with target.open("r", encoding="utf-8", newline="") as handle:
+            return handle.read()
+    except UnicodeDecodeError as exc:
+        raise PreflightFatal(f"{rel}: UTF-8 として読めません（owned-text-block は text のみ）") from exc
+
+
 def resolve_in_project(root: Path, rel: str) -> Path:
     if not isinstance(rel, str) or not rel.strip():
         raise PathSafetyError(f"invalid relative path: {rel!r}")
@@ -143,6 +245,17 @@ def render_file_bytes(action: dict, root: Path) -> bytes:
             current = _read_json_object(target, action["target"])
         merged = merge_json_owned(current, action["values"], action["owned_keys"])
         return (json.dumps(merged, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    if kind == "json-key-default":
+        current = {}
+        if target.is_file():
+            current = _read_json_object(target, action["target"])
+        merged = default_json_keys(current, action["values"], action["owned_keys"])
+        if target.is_file() and merged == current:
+            return target.read_bytes()  # 追加が無ければ利用者の整形を保つ
+        return (json.dumps(merged, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    if kind == "owned-text-block":
+        text = render_text_block(action, _read_text_target(target, action["target"]))
+        return (text or "").encode("utf-8")
     if kind == "create-if-missing":
         if "content" in action:
             return str(action["content"]).encode("utf-8")
@@ -150,6 +263,15 @@ def render_file_bytes(action: dict, root: Path) -> bytes:
             return (json.dumps(action["values"], indent=2, ensure_ascii=False) + "\n").encode("utf-8")
         raise ValueError("create-if-missing requires content or values")
     raise ValueError(f"unsupported file action kind: {kind}")
+
+
+def render_file_image(action: dict, root: Path) -> bytes | None:
+    """適用後のファイル全文。None は「ファイルが作られない（不在のまま）」を表す。"""
+    if action["kind"] == "owned-text-block":
+        target = resolve_in_project(root, action["target"])
+        text = render_text_block(action, _read_text_target(target, action["target"]))
+        return None if text is None else text.encode("utf-8")
+    return render_file_bytes(action, root)
 
 
 def check_ownership_conflict(action: dict, root: Path) -> str | None:
@@ -197,8 +319,10 @@ def apply_file_action(action: dict, root: Path, dry_run: bool = False) -> None:
         raise ValueError(conflict)
     if action["kind"] == "create-if-missing" and target.is_file():
         return
-    content = render_file_bytes(action, root)
-    if dry_run:
+    content = render_file_image(action, root)
+    if content is None or dry_run:
+        return
+    if target.is_file() and target.read_bytes() == content:
         return
     _atomic_write_bytes(target, content)
 
@@ -576,7 +700,7 @@ def build_plan(contract: dict, root: Path) -> dict:
     actions: list[dict] = []
     for action in collect_file_actions(contract):
         target = resolve_in_project(root, action["target"])
-        rendered = render_file_bytes(action, root)
+        rendered = render_file_image(action, root)
         actions.append({
             "phase": "file",
             "kind": action["kind"],
@@ -585,7 +709,7 @@ def build_plan(contract: dict, root: Path) -> dict:
             "conflict_policy": action["conflict_policy"],
             "payload_digest": payload_digest(action),
             "preimage": digest_path(target),
-            "postimage": hashlib.sha256(rendered).hexdigest(),
+            "postimage": "absent" if rendered is None else hashlib.sha256(rendered).hexdigest(),
         })
     for index, action in enumerate(collect_command_actions(contract)):
         actions.append({

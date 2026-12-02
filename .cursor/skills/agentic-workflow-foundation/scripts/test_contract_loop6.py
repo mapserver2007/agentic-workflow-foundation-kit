@@ -237,8 +237,7 @@ def _engine_stack(label: str, contract_builder, design_text: str, *, assert_no_p
             "project:\n"
             "  tech_stack_design_filename: TECH.md\n"
             "  quality_gate:\n"
-            "    profile: application\n"
-            "    gen_artifact_paths: []\n",
+            "    profile: application\n",
             encoding="utf-8",
         )
         preimage = tc.file_digest(manifest)
@@ -279,12 +278,20 @@ def _engine_stack(label: str, contract_builder, design_text: str, *, assert_no_p
         if not qg.is_file():
             print(f"FAIL {label}: bin/quality-gate missing", file=sys.stderr)
             return False
-        qg_text = qg.read_text(encoding="utf-8")
-        expected_argv = approved["quality_gate"]["test"]["argv"]
-        if " ".join(expected_argv) not in qg_text.replace('"', "").replace("'", ""):
-            if not all(part in qg_text for part in expected_argv):
-                print(f"FAIL {label}: quality-gate argv mismatch", expected_argv, file=sys.stderr)
-                return False
+        # argv は bin/quality-gate に埋め込まず、実行時に読む設定ファイルへ投影する（ADR-0001）
+        if "cmd=(" in qg.read_text(encoding="utf-8"):
+            print(f"FAIL {label}: bin/quality-gate に argv が埋め込まれています", file=sys.stderr)
+            return False
+        runtime_config = isolated / "quality-gate.yaml"
+        if not runtime_config.is_file():
+            print(f"FAIL {label}: quality-gate の設定が生成されていません", file=sys.stderr)
+            return False
+        runtime_text = runtime_config.read_text(encoding="utf-8")
+        for stage in ("gen", "build", "lint", "test"):
+            for part in approved["quality_gate"][stage]["argv"]:
+                if f'"{part}"' not in runtime_text:
+                    print(f"FAIL {label}: 設定に {stage} の argv がありません: {part}", file=sys.stderr)
+                    return False
         coderabbit = isolated / ".coderabbit.yaml"
         if not coderabbit.is_file():
             print(f"FAIL {label}: .coderabbit.yaml missing", file=sys.stderr)

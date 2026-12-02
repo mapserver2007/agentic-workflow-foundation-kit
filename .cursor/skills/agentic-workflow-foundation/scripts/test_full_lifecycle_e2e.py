@@ -47,8 +47,7 @@ def run_stack(label: str, contract_builder, design_text: str, expected_file: str
             "project:\n"
             "  tech_stack_design_filename: TECH.md\n"
             "  quality_gate:\n"
-            "    profile: application\n"
-            "    gen_artifact_paths: []\n",
+            "    profile: application\n",
             encoding="utf-8",
         )
         preimage = tc.file_digest(manifest)

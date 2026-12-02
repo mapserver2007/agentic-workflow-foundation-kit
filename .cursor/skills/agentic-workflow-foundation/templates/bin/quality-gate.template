@@ -4,95 +4,54 @@ set -u
 # quality-gate — アプリ品質ゲートの公開入口
 #
 # AI・docs・gate scripts は tech stack 固有コマンドを直接実行せず
-# 本 wrapper を経由する。backend command は内部実装であり公開しない。
+# 本 wrapper を経由する。段ごとの実体（argv）は生成時に埋め込まず、
+# 実行時に設定ファイルから読む（ADR-0001）。
+# 設定ファイル: quality-gate.yaml（承認済み tech_contract から生成する projection）。
 # 基盤保守コマンド（audit/check/scripts/self/generate）は bin/foundation-gate を使う。
 #
 # Usage:
-#   bin/quality-gate <SUBCMD>
+#   bin/quality-gate [--config <path>] <SUBCMD>
+#   環境変数 QUALITY_GATE_CONFIG でも設定ファイルを指定できる（--config が優先）。
 #
 # Subcommands:
-#   gen      — 下流 G-GEN（backend gen_cmd を実行）
-#   build    — 下流 G-BUILD（backend build_cmd を実行）
-#   lint     — 下流 G-LINT（backend lint_cmd を実行）
-#   test     — 下流 G-TEST（backend test_cmd を実行）
+#   gen      — 下流 G-GEN の生成段。必須の段。
+#   build    — 下流 G-BUILD。必須の段。
+#   lint     — 下流 G-LINT。必須の段。
+#   test     — 下流 G-TEST。必須の段。
 #   verify   — 下流 build → lint → test（G-GEN を含めない）。
 #
-# make ターゲットが無い段の扱い（全サブコマンド共通）:
-#   backend が `make <target>` で、そのターゲットが Makefile に無いときは、
-#   エラーにせず SKIP を表示して exit 0 とする（プロジェクトによっては gen などが無いことが普通にある）。
-#   ターゲットが実在して検査が失敗した段、依存の欠落（needed by）は、省略せず失敗として扱う。
-#   verify は省略した段を飛ばして次へ進み、実在して失敗した段で停止する。
+# gen / build / lint / test の4段は一律必須。argv が未定義の段は exit 2（設定不備）。SKIP はしない。
+# 実行ファイルが見つからなければ exit 2、コマンド自身が exit 2 を返した場合は exit 2、それ以外の非 0 終了は exit 1。
 #
 # Exit codes:
 #   0 = PASS
 #   1 = FAIL（修正可能）
-#   2 = 致命的エラー（引数不正 / 設定不備）
+#   2 = 致命的エラー（引数不正 / 設定不備 / 実行ファイル不在）
 
 readonly SCRIPT_NAME="quality-gate"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+readonly RUNNER="$SCRIPT_DIR/_quality-gate-run.py"
+
+CONFIG="${QUALITY_GATE_CONFIG:-$ROOT_DIR/quality-gate.yaml}"
+if [[ "${1:-}" == "--config" ]]; then
+  if [[ -z "${2:-}" ]]; then
+    echo "ERROR: --config にはパスが必要です" >&2
+    exit 2
+  fi
+  CONFIG="$2"
+  shift 2
+fi
 
 SUBCMD="${1:-}"
 if [[ -z "$SUBCMD" ]]; then
-  echo "ERROR: Usage: bin/${SCRIPT_NAME} <gen|build|lint|test|verify>" >&2
+  echo "ERROR: Usage: bin/${SCRIPT_NAME} [--config <path>] <gen|build|lint|test|verify>" >&2
   exit 2
 fi
 
-# --- downstream project commands (backend) ---
-
-_run_backend() {
-  if [[ "$#" -eq 0 ]]; then
-    echo "ERROR: approved argv is not configured. Run tech-contract status." >&2
-    return 2
-  fi
-  (
-    cd "$ROOT_DIR" || exit 2
-    command -v "$1" >/dev/null 2>&1 || exit 127
-    "$@"
-  )
-  local code=$?
-  case "$code" in
-    0) return 0 ;;
-    2) return 2 ;;
-    127) echo "ERROR: backend command not found: $1" >&2; return 2 ;;
-    *) return 1 ;;
-  esac
-}
-
-# make の対象ターゲット自体が Makefile に無いとき 0。
-# 依存の欠落（needed by）や、ターゲットが実在するときの失敗は 1 とし、実実行に委ねる。
-_make_target_missing() {
-  local target="$1"
-  local output
-  if ! command -v make >/dev/null 2>&1; then
-    return 1
-  fi
-  output="$(
-    cd "$ROOT_DIR" || exit 2
-    make -n "$target" 2>&1
-  )" || true
-  case "$output" in
-    *"needed by"*)
-      return 1
-      ;;
-    *"No targets specified and no makefile found"*)
-      return 0
-      ;;
-    *"No rule to make target \`${target}'"*|*"No rule to make target '${target}'"*|*"No rule to make target \"${target}\""*)
-      return 0
-      ;;
-  esac
-  return 1
-}
-
-# 全サブコマンド（gen / build / lint / test / verify）が使う。
-# make ターゲットが無ければ実行せず SKIP（exit 0）とする。
+# 段の実行。argv は設定ファイルから読み、シェルを経由せずに実行する。
 _gate_step() {
-  if [[ "${1:-}" == "make" && "$#" -eq 2 ]] && _make_target_missing "$2"; then
-    echo "SKIP: make target '$2' が無いため省略します"
-    return 0
-  fi
-  _run_backend "$@"
+  python3 "$RUNNER" --root "$ROOT_DIR" --config "$CONFIG" run "$1"
 }
 
 {{#if foundation.enabled}}
@@ -114,7 +73,7 @@ _preflight() {
 {{else}}
 # foundation.enabled: false — 基盤保守ゲートを生成しない構成（kit 本体は kit updater が同期する）。
 # contract status と provisioning preflight は基盤保守側の実行に依存するため
-# この構成では実行せず、承認済み backend argv だけを実行する。
+# この構成では実行せず、設定ファイルの argv だけを実行する。
 _contract_status() {
   return 0
 }
@@ -125,31 +84,15 @@ _preflight() {
 {{/if}}
 
 case "$SUBCMD" in
-  gen)
-    cmd=({{#each tech_contract.quality_gate.gen.argv}} "{{this}}"{{/each}} )
-    _contract_status && _preflight && _gate_step "${cmd[@]}"
-    ;;
-  build)
-    cmd=({{#each tech_contract.quality_gate.build.argv}} "{{this}}"{{/each}} )
-    _contract_status && _preflight && _gate_step "${cmd[@]}"
-    ;;
-  lint)
-    cmd=({{#each tech_contract.quality_gate.lint.argv}} "{{this}}"{{/each}} )
-    _contract_status && _preflight && _gate_step "${cmd[@]}"
-    ;;
-  test)
-    cmd=({{#each tech_contract.quality_gate.test.argv}} "{{this}}"{{/each}} )
-    _contract_status && _preflight && _gate_step "${cmd[@]}"
+  gen|build|lint|test)
+    _contract_status && _preflight && _gate_step "$SUBCMD"
     ;;
   verify)
     echo "=== quality-gate verify ==="
-    build_cmd=({{#each tech_contract.quality_gate.build.argv}} "{{this}}"{{/each}} )
-    lint_cmd=({{#each tech_contract.quality_gate.lint.argv}} "{{this}}"{{/each}} )
-    test_cmd=({{#each tech_contract.quality_gate.test.argv}} "{{this}}"{{/each}} )
     _contract_status && _preflight && \
-    _gate_step "${build_cmd[@]}" && \
-    _gate_step "${lint_cmd[@]}" && \
-    _gate_step "${test_cmd[@]}"
+    _gate_step build && \
+    _gate_step lint && \
+    _gate_step test
     ;;
   audit|check|scripts|self|adr)
     echo "ERROR: '$SUBCMD' は bin/quality-gate から削除されました。" >&2

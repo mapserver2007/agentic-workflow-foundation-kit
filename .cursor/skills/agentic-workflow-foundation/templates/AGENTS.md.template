@@ -120,7 +120,7 @@ bin/foundation-gate self     # kit 自己検証（audit + foundation tests）
 
 ### Quality Gate Contract
 
-G-* は承認済み `tech_contract.quality_gate` の backend argv を外部インターフェース contract とする。`G-GEN` は開発中の生成用、`G-BUILD` はデプロイ直前やローカル実行直前の build 用として責務を分離する。backend の内訳は `docs/QUALITY_GATE.md > quality gate backend contract` を参照し、`package.json` の scripts は必須ではない。
+G-* は「入口（`bin/quality-gate <段>`）・実体（段ごとの argv。`quality-gate.yaml` を実行時に読む）・中身（対象リポジトリ内のビルド定義）」の 3 つで構成し、承認済み `tech_contract.quality_gate` を SoT とする。`G-GEN` は開発中の生成用、`G-BUILD` はデプロイ直前やローカル実行直前の build 用として責務を分離する。各段の契約は `docs/QUALITY_GATE.md > 品質ゲートの契約（入口・実体・中身）` を参照する。
 検証入口は `project.quality_gate.profile` の単一 selector で決定する。`foundation` は `bin/foundation-gate self`、`application` は `bin/quality-gate verify` を実行する。
 
 ## Session Protocol

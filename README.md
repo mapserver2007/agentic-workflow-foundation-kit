@@ -65,7 +65,7 @@ agentic-workflow-foundation-kit/
 ├── README.md                          # 本ファイル（手管理）
 ├── setup.md                           # 外部サービス・Cursor 設定手順
 ├── LICENSE
-├── Makefile                           # CLI 依存の install / check
+├── install.sh                         # 初回のみ使う CLI 依存の install / check
 ├── init.yaml                          # 初期入力 SoT（project / tech stack / context budget / github_access。生成対象外）
 ├── manifest.yaml                      # 正式 project manifest（スキル実行で生成）
 ├── designs/
@@ -496,16 +496,16 @@ root `manifest.yaml` は対象プロジェクトの正式 project manifest で�
 
 ## 前提条件
 
-- Python 3（生成・監査エンジンは標準ライブラリのみ）
+- Python 3.9 以上（生成・監査エンジンは標準ライブラリのみ）
 - 言語固有のツール（toolchain）は kit 共通の前提に含めない。承認済み契約が必要とするツールは、契約の preflight と `bin/project-setup` が案内する
-- PyYAML（`agent_workflow.enabled: true` で step artifact ゲートを使う場合）
+- PyYAML（`application` profile で生成される `bin/quality-gate` が実行時設定 `quality-gate.yaml` を読むために必須。`agent_workflow.enabled: true` の step artifact ゲートでも使う。生成・監査エンジン自体は不要）
 - `git`
 - `jq`（Hook 実行時を推奨。未インストール時は fail-open）
 - `gh`（GitHub 連携スキル使用時を推奨）
 - `.cursor/docs/` 配下の技術ブループリント（ファイル名は `init.yaml > tech_stack_design.filename` で指定）
 - Optional: CodeRabbit / GitHub review 運用を使う場合は、対象プロジェクト側の GitHub / CodeRabbit 設定
 
-macOS では `make install` / `make check` で CLI 依存を一括確認できます。
+macOS では `./install.sh` / `./install.sh --check` で CLI 依存を一括導入・確認できます。
 
 外部サービス・Cursor 設定を含む詳細なセットアップ手順は **[setup.md](setup.md)** を参照。
 

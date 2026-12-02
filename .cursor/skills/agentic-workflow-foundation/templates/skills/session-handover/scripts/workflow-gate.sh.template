@@ -14,8 +14,8 @@
 #   adr          = ADR 起票内容の機械検査（gate-adr.py）
 #   archive      = ⑥ 完了チェック6項目検査（archive-gate.sh）
 # exit: 0 = PASS / 1 = FAIL（要対応）/ 2 = 致命的エラー
-# 設計: tech stack 由来のコマンドは manifest.yaml > project.quality_gate から
-#        テンプレート展開時に焼き込まれる。tech stack 差し替え時は再生成で対応する。
+# 設計: tech stack 由来の値（argv・作業ツリー）はこのスクリプトに焼き込まない。
+#        bin/quality-gate が quality-gate.yaml から実行時に読む（ADR-0001）。
 set -u
 
 STEP="${1:-}"
@@ -70,6 +70,31 @@ run_logged() {
   else
     "$@"
   fi
+}
+
+# G-GEN（冪等性検査）用: 作業ツリーの内容を tree ハッシュにする。
+# 一時 index と一時 object ディレクトリを使うため、リポジトリの index・object・作業ツリーを変更しない。
+# 既存の object は GIT_ALTERNATE_OBJECT_DIRECTORIES で参照する。
+# 追跡済みのファイルは .gitignore に一致しても含める。.gitignore に一致する未追跡のファイルは含まれない。
+# 用法: ggen_tree_hash <work-tree> <scratch-dir> <name>
+ggen_tree_hash() {
+  local work_tree="$1" scratch="$2" name="$3" common_dir repo_root
+  common_dir="$(cd "$work_tree" && cd "$(git rev-parse --git-common-dir)" && pwd)" || return 2
+  mkdir -p "$scratch/objects" || return 2
+  (
+    cd "$work_tree" || exit 2
+    # 空の一時 index へ git add -A するだけだと、.gitignore に一致する追跡済みの生成物が
+    # 未追跡扱いで除外され、gen がその内容を変えても前後の tree が一致してしまう。
+    # そこで、追跡済みのエントリを先に一時 index へ取り込んでから作業ツリーを反映する。
+    repo_root="$(git rev-parse --show-toplevel)" || exit 2
+    git ls-files --stage --full-name -z > "$scratch/tracked-$name" || exit 2
+    export GIT_INDEX_FILE="$scratch/index-$name"
+    export GIT_OBJECT_DIRECTORY="$scratch/objects"
+    export GIT_ALTERNATE_OBJECT_DIRECTORIES="$common_dir/objects"
+    git -C "$repo_root" update-index -z --index-info < "$scratch/tracked-$name" || exit 2
+    git add -A -- . >/dev/null 2>&1 || exit 2
+    git write-tree
+  )
 }
 
 resolve_active_report() {
@@ -505,30 +530,59 @@ print(Path(__import__("sys").argv[1]).resolve())
         ;;
       application)
         log "--- code gate (application profile: G-GEN + build/lint/test) ---"
-        {{#if project.quality_gate.gen_artifact_paths}}
-        GEN_PATHS=({{#each project.quality_gate.gen_artifact_paths}} "{{this}}"{{/each}} )
-
-        log "--- G-GEN: gen_artifact_paths 非空 → gen 必須実行 ---"
-        run_logged "$ROOT_DIR/bin/quality-gate" gen
-        GEN_EXIT=$?
-        if [[ $GEN_EXIT -ne 0 ]]; then
-          log "FAIL: bin/quality-gate gen が exit $GEN_EXIT で失敗"
-          exit "$GEN_EXIT"
-        fi
-        if ! GEN_STATUS=$(git -C "$ROOT_DIR" status --porcelain -- "${GEN_PATHS[@]}"); then
-          log "FATAL: G-GEN — git status --porcelain を実行できません"
-          exit 2
-        fi
-        if [[ -n "$GEN_STATUS" ]]; then
-          log "FAIL: G-GEN — gen 実行後に未コミットの生成物差分あり:"
-          log "$GEN_STATUS"
-          log "生成物をコミットしてから再実行してください。"
-          exit 1
-        fi
-        log "PASS: G-GEN — 生成物は最新（差分なし）"
-        {{else}}
-        log "SKIP: gen_artifact_paths が空 — gen 対象なし（verify のみ実行）"
-        {{/if}}
+        QG_RUNNER="$ROOT_DIR/bin/_quality-gate-run.py"
+        QG_CONFIG="${QUALITY_GATE_CONFIG:-$ROOT_DIR/quality-gate.yaml}"
+        python3 "$QG_RUNNER" --root "$ROOT_DIR" --config "$QG_CONFIG" defined gen
+        GEN_DEFINED=$?
+        case "$GEN_DEFINED" in
+          0)
+            # G-GEN は冪等性検査: gen の前後で作業ツリーの内容が変わらないこと（ADR-0001）。
+            log "--- G-GEN: gen の前後で作業ツリーが変わらないこと（冪等性） ---"
+            if ! GGEN_TREE="$(python3 "$QG_RUNNER" --root "$ROOT_DIR" --config "$QG_CONFIG" work-tree)"; then
+              log "FATAL: G-GEN — quality-gate の作業ツリーを解決できません"
+              exit 2
+            fi
+            if ! GGEN_SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/ggen.XXXXXX")"; then
+              log "FATAL: G-GEN — 一時ディレクトリを作成できません"
+              exit 2
+            fi
+            trap 'rm -rf "$GGEN_SCRATCH"' EXIT
+            if ! GGEN_BEFORE="$(ggen_tree_hash "$GGEN_TREE" "$GGEN_SCRATCH" before)"; then
+              log "FATAL: G-GEN — gen 前の作業ツリーを記録できません（git のリポジトリを確認してください）"
+              exit 2
+            fi
+            run_logged "$ROOT_DIR/bin/quality-gate" gen
+            GEN_EXIT=$?
+            if [[ $GEN_EXIT -ne 0 ]]; then
+              log "FAIL: bin/quality-gate gen が exit $GEN_EXIT で失敗"
+              exit "$GEN_EXIT"
+            fi
+            if ! GGEN_AFTER="$(ggen_tree_hash "$GGEN_TREE" "$GGEN_SCRATCH" after)"; then
+              log "FATAL: G-GEN — gen 後の作業ツリーを記録できません"
+              exit 2
+            fi
+            if [[ "$GGEN_BEFORE" != "$GGEN_AFTER" ]]; then
+              log "FAIL: G-GEN — gen の実行で作業ツリーが変化しました（生成物が最新ではありません）:"
+              GIT_OBJECT_DIRECTORY="$GGEN_SCRATCH/objects" \
+                GIT_ALTERNATE_OBJECT_DIRECTORIES="$(cd "$GGEN_TREE" && cd "$(git rev-parse --git-common-dir)" && pwd)/objects" \
+                git -C "$GGEN_TREE" diff-tree -r --name-status "$GGEN_BEFORE" "$GGEN_AFTER" | while IFS= read -r changed; do
+                  log "  $changed"
+                done
+              log "gen を実行して生成物を最新にし、再実行しても変化しない状態にしてから再実行してください。"
+              log "実行のたびに内容が変わる（非決定的な）gen は、対象側で直す必要があります。"
+              exit 1
+            fi
+            log "PASS: G-GEN — gen の前後で作業ツリーは変化しない（冪等）"
+            ;;
+          1)
+            log "FATAL: quality-gate の gen の argv が未定義です（gen / build / lint / test の4段は一律必須）: $QG_CONFIG"
+            exit 2
+            ;;
+          *)
+            log "FATAL: quality-gate の設定を読めません (exit $GEN_DEFINED): $QG_CONFIG"
+            exit 2
+            ;;
+        esac
 
         log "--- verify ---"
         run_logged "$ROOT_DIR/bin/quality-gate" verify

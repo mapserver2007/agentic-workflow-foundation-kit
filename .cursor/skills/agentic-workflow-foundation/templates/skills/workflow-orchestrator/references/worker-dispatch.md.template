@@ -73,7 +73,7 @@ Subagent dispatch が指定された Step（①〜④）の worker 責務を、�
 {{else}}| ① | `investigation_memo_path`（step envelope の本文を指してよい）+ `gate_result: PASS` |
 {{/if}}| ② | `report_path` の存在 + 親による `step2-report` → `step2` PASS。step2 envelope の `implementation_approval` は `pending` + 候補 digest + `decider: PO` を必須とし、PO承認は機械退出条件に含めない |
 | ③ | `git diff --name-only <base_commit_sha>` と `changed_files`、`git ls-files --others --exclude-standard` と `untracked_files` を working tree に対して照合し、さらに {{#if agent_workflow.gate_scripts}}`workflow-gate.sh step3 [report-file]`{{else}}Step③の個別 envelope / 実差分ゲート{{/if}} が step3 complete、report `implementation-base-commit` と envelope `base_commit_sha` の完全 SHA 一致、Domain 実差分を検査してから④を dispatch |
-| ④ | `gate_results` は `gen` / `build` / `lint` / `test` の4キーだけを持ち、`status: complete` では全値が整数 `0` + 親による `workflow-gate.sh step4` PASS。`PASS` / `SKIP` / `SKIPPED` / 文字列 `"0"` は禁止。application は `gen_artifact_paths` 非空時に変更有無を問わず G-GEN を実測し、空の場合だけ `gen: 0` と未実行理由を記録する。foundation は `bin/foundation-gate self` 成功時に全4キーを `0` へ正規化し、exit 1 のループ超過は blocked、exit 2 は fatal とする |
+| ④ | `gate_results` は `gen` / `build` / `lint` / `test` の4キーだけを持ち、`status: complete` では全値が整数 `0` + 親による `workflow-gate.sh step4` PASS。`PASS` / `SKIP` / `SKIPPED` / 文字列 `"0"` は禁止。application は変更有無を問わず G-GEN（gen の前後で作業ツリーが変わらないことの検査）を実測する（gen の argv が未定義なら設定不備で exit 2）。foundation は `bin/foundation-gate self` 成功時に全4キーを `0` へ正規化し、exit 1 のループ超過は blocked、exit 2 は fatal とする |
 
 `incomplete` / `blocked` / `fatal` は step envelope を再開・報告の入力として保持する。前ステップの envelope は、次ステップがその入力を読み、次ステップ自身の envelope と正式成果物の検証が完了してから削除する。最終的な残存検査・削除は archive gate が行う。
 

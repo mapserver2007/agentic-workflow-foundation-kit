@@ -57,6 +57,7 @@ TESTS_IN_ORDER = [
     "test_consumer_foundation_disabled.py",
     "test_contract_consumers.py",
     "test_provision_runtime.py",
+    "test_gate_vessel.py",
     "test_resolve_quality_gate.py",
     "test_materialize_runtime.py",
     "test_check_tech_stack_conformance.py",
@@ -95,6 +96,8 @@ TESTS_IN_ORDER = [
     "test_guard_git_write.py",
     "test_workflow_gate_ticket_resolution.py",
     "test_template_conditionals.py",
+    "test_quality_gate_runtime.py",
+    "test_meta_invariance.py",
 ]
 TEST_HELPERS = {
     "test_contract_fixture.py",

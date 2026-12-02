@@ -26,11 +26,11 @@ worker はタスクレポートのテスト計画に従ってテストを実行�
 ```
 {{else}}
 ```bash
-# application profile の worker 実測
-{{project.quality_gate.gen_cmd}}
-{{project.quality_gate.build_cmd}}
-{{project.quality_gate.lint_cmd}}
-{{project.quality_gate.test_cmd}}
+# application profile の worker 実測（gen / build / lint / test の4段は一律必須）
+bin/quality-gate gen
+bin/quality-gate build
+bin/quality-gate lint
+bin/quality-gate test
 ```
 {{/if}}
 
@@ -106,7 +106,7 @@ worker は全終端状態で step envelope を `{{agent_workflow.artifact.dir}}/
 
 `gate_results` に `PASS` / `SKIP` / `SKIPPED` 等の文字列や文字列 `"0"` を記録してはならない。profile ごとの実測値は次の規則で4キーへ写像する。
 
-- `application`: `project.quality_gate.gen_artifact_paths` が非空なら変更有無にかかわらず G-GEN を実行し、実測 exit code を `gen` に記録する。空の場合だけ G-GEN 未実行を許容し、`gen: 0` と未実行理由を本文に記録する。build / lint / test は各ゲートの実測 exit code を対応キーへ記録する。
+- `application`: `gen` / `build` / `lint` / `test` の4段は一律必須で、各ゲートの実測 exit code を対応キーへ記録する。`gen` は変更有無にかかわらず G-GEN（gen の前後で作業ツリーが変わらないことの検査）を実行する。`bin/quality-gate` の設定でいずれかの段（`gen` を含む）の argv が未定義なら設定不備として exit 2 になるため、`status: fatal` とし `reason` / `gate_id` / `stderr_summary` を記録する。未実行の段に `0` を記録してはならない。
 - `foundation`: worker の実測入口は `{{session.verification.gate_command}}`（foundation profile では `bin/foundation-gate self`）の1本とし、個別ゲートへ分解しない。`self` が exit 0 のときだけ、正規化済み完了ベクトルとして4キーをすべて `0` にする。exit 1 のまま Advisory ループ上限に達した場合は `status: blocked` + `reason`、exit 2 は `status: fatal` + `reason` / `gate_id` / `stderr_summary` とし、根拠なく個別キーへ非0値を割り当てない。
 
 最小の complete envelope:
