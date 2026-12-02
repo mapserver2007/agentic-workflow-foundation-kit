@@ -183,7 +183,8 @@ def version_lint_reports_without_rejecting() -> bool:
         )
         if result.returncode != 0 or not result.stdout.startswith("PASS:"):
             return _fail(f"版 lint が validate を拒否に変えた: {result.returncode} {result.stderr}")
-        if result.stderr.count("WARN:") != 2:
+        # 版の数値の WARN だけを数える（vessel 未宣言の WARN は別件）
+        if result.stderr.count("WARN: 版の数値") != 2:
             return _fail(f"WARN が2件出ない: {result.stderr!r}")
     return True
 

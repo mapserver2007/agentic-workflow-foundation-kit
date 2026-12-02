@@ -57,6 +57,7 @@ TESTS_IN_ORDER = [
     "test_consumer_foundation_disabled.py",
     "test_contract_consumers.py",
     "test_provision_runtime.py",
+    "test_gate_vessel.py",
     "test_resolve_quality_gate.py",
     "test_materialize_runtime.py",
     "test_check_tech_stack_conformance.py",

@@ -49,11 +49,14 @@ CLASSIFICATION_KEYS = frozenset({"profile", "evidence_ref"})
 QUALITY_GATE_KEYS = frozenset({"gen", "build", "lint", "test"})
 # 省略できる段。gen は生成物が無い対象で省略し、実行時は SKIP になる（ADR-0001）。
 QUALITY_GATE_OPTIONAL = frozenset({"gen"})
-GATE_ITEM_KEYS = frozenset({"argv", "evidence_ref", "contract"})
+# vessel: argv が指す入口（器）を作る runtime_materialization.actions[].target。任意。
+GATE_ITEM_KEYS = frozenset({"argv", "evidence_ref", "contract", "vessel"})
 FILE_ACTION_KEYS = frozenset({
     "kind", "target", "ownership", "conflict_policy", "evidence_ref",
     "content", "values", "owned_keys",
+    "comment_prefix", "block_id", "entries",
 })
+BLOCK_ENTRY_KEYS = frozenset({"name", "defined_pattern", "content"})
 COMMAND_ACTION_KEYS = frozenset({"argv", "cwd", "effects", "evidence_ref", "writes", "postconditions"})
 POSTCONDITION_KEYS = frozenset({
     "kind", "argv", "marker", "pointer", "pattern", "paths", "evidence_ref",
@@ -147,6 +150,9 @@ def _normalize_contract_data(contract: dict) -> dict:
     for action in rp.collect_file_actions(data):
         if isinstance(action.get("content"), str):
             action["content"] = _normalize_multiline_text(action["content"])
+        for entry in action.get("entries") or []:
+            if isinstance(entry, dict) and isinstance(entry.get("content"), str):
+                entry["content"] = _normalize_multiline_text(entry["content"])
     return data
 
 
@@ -261,6 +267,48 @@ def _validate_argv(argv: object, label: str) -> None:
             raise SchemaError(f"{label}.argv に secret 参照らしき値があります: {arg!r}")
 
 
+def _validate_text_block_action(action: dict, label: str) -> None:
+    """owned-text-block: 既存 text ファイルに管理ブロックを追記/置換/除去する kind。"""
+    if action["conflict_policy"] != "merge_owned":
+        raise SchemaError(f"{label}: owned-text-block は既存ファイルへ追記する kind のため conflict_policy: merge_owned が必要です")
+    for key in ("content", "values", "owned_keys"):
+        if key in action:
+            raise SchemaError(f"{label} に {key} は書けません（owned-text-block は entries を使います）")
+    prefix = action.get("comment_prefix")
+    if not isinstance(prefix, str) or not prefix or prefix != prefix.strip() or "\n" in prefix or " " in prefix:
+        raise SchemaError(f"{label}.comment_prefix は空白・改行を含まない非空文字列が必要です")
+    block_id = action.get("block_id")
+    if not isinstance(block_id, str) or not rp.BLOCK_ID_PATTERN.match(block_id):
+        raise SchemaError(f"{label}.block_id は英数字・._- からなる識別子が必要です")
+    start, end = rp.block_markers(action)
+    entries = action.get("entries")
+    if not isinstance(entries, list) or not entries:
+        raise SchemaError(f"{label}.entries は非空配列が必要です")
+    names: set[str] = set()
+    for position, entry in enumerate(entries):
+        elabel = f"{label}.entries[{position}]"
+        if not isinstance(entry, dict):
+            raise SchemaError(f"{elabel} はオブジェクトが必要です")
+        _reject_unknown(entry, BLOCK_ENTRY_KEYS, elabel)
+        name = _require_str(entry.get("name"), f"{elabel}.name")
+        if name in names:
+            raise SchemaError(f"{elabel}.name が重複しています: {name}")
+        names.add(name)
+        pattern = _require_str(entry.get("defined_pattern"), f"{elabel}.defined_pattern")
+        try:
+            compiled = re.compile(pattern, re.MULTILINE)
+        except re.error as exc:
+            raise SchemaError(f"{elabel}.defined_pattern が正規表現として不正です: {exc}") from exc
+        if compiled.search("") or compiled.search("\n"):
+            raise SchemaError(f"{elabel}.defined_pattern が空の内容にも一致します（実装済み判定が常に真になります）")
+        content = entry.get("content")
+        if not isinstance(content, str) or not content.strip():
+            raise SchemaError(f"{elabel}.content は非空文字列が必要です")
+        for marker in (start, end):
+            if marker in content:
+                raise SchemaError(f"{elabel}.content に管理ブロックの境界行を含めることはできません")
+
+
 def _validate_file_action(action: dict, index: int) -> None:
     label = f"runtime_materialization.actions[{index}]"
     if not isinstance(action, dict):
@@ -280,10 +328,13 @@ def _validate_file_action(action: dict, index: int) -> None:
     _require_evidence(action.get("evidence_ref"), label)
     if "argv" in action or "command" in action:
         raise SchemaError(f"{label} に argv/command は禁止です。provisioning.command_actions を使ってください")
+    block_only = {"comment_prefix", "block_id", "entries"}
+    if kind != "owned-text-block" and block_only & set(action):
+        raise SchemaError(f"{label} の {sorted(block_only & set(action))} は owned-text-block 専用です")
     if kind == "owned-text-render":
         if not isinstance(action.get("content"), str):
             raise SchemaError(f"{label}.content は文字列が必要です")
-    elif kind == "json-key-merge":
+    elif kind in {"json-key-merge", "json-key-default"}:
         values = action.get("values")
         owned = action.get("owned_keys")
         if not isinstance(values, dict) or not values:
@@ -296,6 +347,10 @@ def _validate_file_action(action: dict, index: int) -> None:
         extra = set(values) - set(owned)
         if extra:
             raise SchemaError(f"{label}.values に owned_keys 外のキーがあります: {sorted(extra)}")
+        if kind == "json-key-default" and action["conflict_policy"] != "merge_owned":
+            raise SchemaError(f"{label}: json-key-default は既存ファイルへ追記する kind のため conflict_policy: merge_owned が必要です")
+    elif kind == "owned-text-block":
+        _validate_text_block_action(action, label)
     elif kind == "create-if-missing":
         if "content" not in action and "values" not in action:
             raise SchemaError(f"{label} は content または values が必要です")
@@ -720,6 +775,9 @@ def _validate_quality_gate(contract: dict) -> None:
         _reject_unknown(value, GATE_ITEM_KEYS, f"quality_gate.{gate}")
         _validate_argv(value.get("argv"), f"quality_gate.{gate}")
         _require_evidence(value.get("evidence_ref"), f"quality_gate.{gate}")
+        if "vessel" in value:
+            vessel = _require_str(value["vessel"], f"quality_gate.{gate}.vessel")
+            _validate_relative_path(vessel, f"quality_gate.{gate}.vessel")
         if "contract" in value:
             # contract は人間向けの根拠メモ。Meta 層には投影しない（ADR-0001）。書くなら非空文字列の配列。
             contract_lines = value["contract"]
@@ -727,6 +785,46 @@ def _validate_quality_gate(contract: dict) -> None:
                 raise SchemaError(f"quality_gate.{gate}.contract は書くなら非空配列が必要です")
             if not all(isinstance(line, str) and line.strip() for line in contract_lines):
                 raise SchemaError(f"quality_gate.{gate}.contract は非空文字列配列が必要です")
+
+
+def gate_vessel_stages(contract: dict) -> dict[str, str | None]:
+    """段名 -> vessel（未宣言は None）。gen が省略されていれば含めない。"""
+    quality = contract.get("quality_gate") or {}
+    return {
+        gate: (quality[gate].get("vessel") if isinstance(quality.get(gate), dict) else None)
+        for gate in ("gen", "build", "lint", "test")
+        if isinstance(quality.get(gate), dict)
+    }
+
+
+def _validate_gate_vessels(contract: dict) -> None:
+    """vessel は、実在する runtime action（器を作る kind）の target を指さなければならない。"""
+    by_target = {
+        action.get("target"): action
+        for action in rp.collect_file_actions(contract)
+        if isinstance(action, dict)
+    }
+    for gate, vessel in gate_vessel_stages(contract).items():
+        if vessel is None:
+            continue
+        action = by_target.get(vessel)
+        if action is None:
+            raise SchemaError(
+                f"quality_gate.{gate}.vessel={vessel!r} に対応する runtime_materialization.actions の target がありません"
+                "（器を作る action と provisioning.policy: explicit が必要です）"
+            )
+        if action.get("kind") not in rp.VESSEL_KINDS:
+            raise SchemaError(
+                f"quality_gate.{gate}.vessel={vessel!r} の action kind {action.get('kind')!r} は器に使えません"
+                f"（使える kind: {sorted(rp.VESSEL_KINDS)}）"
+            )
+
+
+def lint_missing_vessels(contract: dict) -> list[str]:
+    """vessel 未宣言の段。application プロファイルでは入口が無いと bin/quality-gate が実行時に失敗する。"""
+    if (contract.get("classification") or {}).get("profile") != "application":
+        return []
+    return [gate for gate, vessel in gate_vessel_stages(contract).items() if vessel is None]
 
 
 def _validate_runtime_materialization(contract: dict) -> None:
@@ -819,6 +917,7 @@ def validate(contract: dict, design_doc: Path, require_approval: bool, check: bo
 
     _validate_quality_gate(contract)
     _validate_runtime_materialization(contract)
+    _validate_gate_vessels(contract)
     _validate_review(contract)
     _validate_domain_docs(contract)
     _validate_provisioning(contract)
@@ -1101,6 +1200,8 @@ DRAFT_SKELETON_HEADER = (
     "# 空欄（\"\" と []）をブループリントの根拠に基づいて埋める。空欄のままでは validate が拒否する。",
     "# 版の数値は書かない。雛形なし・runtime 不要なら provisioning.policy は none のままにする。",
     "# 生成物が無い対象は quality_gate.gen を丸ごと削除する（build / lint / test は必須）。",
+    "# 各段の argv が指す入口は、ブループリントのビルド方式に従う器を runtime_materialization.actions で作り、",
+    "# 段の vessel にその target を書く（application プロファイル。器の kind は SKILL.md Phase 1.6）。",
     "# 手順の正本は SKILL.md の Phase 1.6。",
 )
 
@@ -1139,6 +1240,9 @@ def lint_version_numbers(contract: dict) -> list[str]:
     for index, action in enumerate(rp.collect_file_actions(contract) if isinstance(contract, dict) else []):
         for field in ("content", "values"):
             scan(action.get(field), f"runtime_materialization.actions[{index}].{field}")
+        for position, entry in enumerate(action.get("entries") or []):
+            if isinstance(entry, dict):
+                scan(entry.get("content"), f"runtime_materialization.actions[{index}].entries[{position}].content")
     prov = contract.get("provisioning")
     if isinstance(prov, dict) and isinstance(prov.get("command_actions"), list):
         for index, action in enumerate(prov["command_actions"]):
@@ -1160,6 +1264,13 @@ def _warn_version_numbers(contract: dict) -> None:
     for hit in lint_version_numbers(contract):
         print(
             f"WARN: 版の数値らしき表記があります（契約に版を写さない。SKILL.md Phase 1.6）: {hit}",
+            file=sys.stderr,
+        )
+    missing = lint_missing_vessels(contract)
+    if missing:
+        print(
+            "WARN: quality_gate の段に vessel（入口を作る runtime action の target）がありません: "
+            f"{', '.join(missing)}。入口が無いと bin/quality-gate が実行時に失敗します（SKILL.md Phase 1.6）",
             file=sys.stderr,
         )
 

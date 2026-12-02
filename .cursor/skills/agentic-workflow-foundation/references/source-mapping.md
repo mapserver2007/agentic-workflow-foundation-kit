@@ -54,6 +54,7 @@
 | `tech_contract.provisioning.preflight_checks` | `installed-marker`（`covers_packages` + closed `validation`）/ `absent-marker`（`forbidden_packages` exact cover）/ `state-digests` / `json-value-pattern`（形式 pattern への fullmatch。版の数値は持たない）等（`check_tech_stack_conformance.py` が generic 評価） |
 | `tech_contract.runtime_materialization.reality.required_packages` | `installed-marker.covers_packages` union による exact cover（schema 検証 + runtime `validation` 意味検証。Python 推論なし） |
 | `tech_contract.runtime_materialization.reality.forbidden_packages` | `absent-marker.covers_packages` union による exact cover（schema 検証のみ。target 存在時 fail） |
+| `tech_contract.quality_gate.<段>.vessel` | `runtime_materialization.actions[].target`（`owned-text-block` / `json-key-default` / `create-if-missing`）。argv が指す入口（器）を、ブループリントのビルド方式に従って作る。スタブは fail-closed で、`bin/quality-gate verify` でだけ失敗する。kit はビルド方式を持たない |
 | `tech_contract.runtime_materialization.actions` | `package.json` / `tsconfig.json` / `pnpm-workspace.yaml`（`provision_runtime --plan/--apply` の唯一 write path。`materialize_runtime --check` は renderability のみ） |
 | `marker_id` | `.gitignore` / `.cursorignore` の固定除外パターン。Meta 常時行（`.cursor/.session/` 等）と認証情報・秘密鍵の除外はテンプレ固定。 |
 | `project.ignore_dirs` | `.gitignore` managed ブロック。`tech_contract.provisioning.command_actions[].writes` と postcondition `marker` から `contract_projection.project_ignore_dirs` が決定論的に投影する。技術名推論は行わない。 |
