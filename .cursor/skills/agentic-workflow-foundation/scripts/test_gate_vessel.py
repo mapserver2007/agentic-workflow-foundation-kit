@@ -392,8 +392,29 @@ def check_lifecycle() -> int:
     return 0
 
 
+def check_entry_separator() -> int:
+    """entry 間は空行 1 行で区切る。content 末尾の空行の有無・個数に依存せず、再描画は冪等。"""
+    action = make_action()
+    action["entries"][0]["content"] = action["entries"][0]["content"].rstrip("\n") + "\n\n\n"
+    action["entries"][2]["content"] = action["entries"][2]["content"].rstrip("\n")
+    text = rp.render_text_block(action, None)
+    if text is None:
+        return fail("entry 分離: 描画結果が None です")
+    if "\n\n\n" in text:
+        return fail("entry 分離: 空行が 2 行以上入りました")
+    stages = ("gen", "build", "lint", "test")
+    for prev, nxt in zip(stages, stages[1:]):
+        if f"exit 1\n\n.PHONY: {nxt}\n" not in text:
+            return fail(f"entry 分離: {prev} と {nxt} の間に空行 1 行がありません")
+    if text.count(".PHONY: ") != len(stages):
+        return fail("entry 分離: .PHONY 行の数が entry 数と一致しません")
+    if rp.render_text_block(action, text) != text:
+        return fail("entry 分離: 再描画が冪等ではありません")
+    return 0
+
+
 def main() -> int:
-    for check in (check_text_block, check_other_stacks, check_validation, check_lifecycle):
+    for check in (check_text_block, check_other_stacks, check_validation, check_lifecycle, check_entry_separator):
         if check():
             return 1
     print("[test_gate_vessel] PASS")

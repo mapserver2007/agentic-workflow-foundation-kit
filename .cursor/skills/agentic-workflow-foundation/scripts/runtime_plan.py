@@ -192,7 +192,8 @@ def render_text_block(action: dict, existing: str | None) -> str | None:
     ]
     if not pending:
         return None if existing is None else outside
-    body = "".join(e["content"] if e["content"].endswith("\n") else e["content"] + "\n" for e in pending)
+    # entry 間は空行 1 行で区切る（末尾の改行は正規化するため、content 側の末尾空行の有無に依存しない）
+    body = "\n".join(e["content"].rstrip("\n") + "\n" for e in pending)
     block = f"{start}\n{body}{end}\n"
     if start_index is not None:
         return "".join(before) + block + "".join(after)

@@ -374,6 +374,12 @@ python3 "$TC" --design-doc "$DESIGN" apply --preimage "$pre"   # 承認は「tec
   4. **`owned-text-block`**: 管理ブロックを `comment_prefix`（その方式のコメント記号）と `block_id` で囲んで追記する。段ごとの `entries[]` に、入口の `name`、実装済み判定の `defined_pattern`、スタブの `content` を書く。`defined_pattern` は、利用者が自分で定義した入口を、管理ブロックの外から見つける正規表現で、空の内容に一致してはならない。ブロック外に実装が見つかった `entry` は次回の apply でブロックから除かれ、実装が上書きされることはない。全て実装済みならブロックごと消える。
   5. **スタブは fail-closed**。終了コードが 0 以外で、「未実装」と分かるメッセージを出すだけにする。これにより foundation 自体は失敗せず（foundation 側は入口を実行しない）、実装の品質検証（`bin/quality-gate verify`）のときだけ、未実装の段が失敗する。
   6. スタブの `content`・`defined_pattern` に、版の数値と、言語・ツール固有の値を書かない。
+  7. **スタブの書式（make 系の器の場合）**: 入口ごとに次の形にする。
+     - 1 行目に `.PHONY: <name>`、2 行目に `<name>:`（ターゲット行）を置く。
+     - レシピ行は必ずタブで字下げし、`<name>: ; <command>` のような 1 行形式（`;` 連結）にしない。
+     - `echo` で「未実装」を stderr へ出し、続けて `exit 1` を置く。
+     - `content` の末尾に空行を書く必要はない。エントリ間の空行は描画（`runtime_plan.render_text_block`）が入れる（entry ごとに空行 1 行で区切る）。
+     - 実装の入口（ターゲット）が利用者によって管理ブロック外に定義されると、そのスタブ（`.PHONY` 行を含む）はブロックごと除かれる。実装側で `.PHONY` を自分で書く。
 - **版の数値は書かない**（「tech_contract 起案時のバージョンの扱い」）。`validate` は、版の数値らしき表記を stderr に `WARN:` で報告する（拒否はしない）。WARN が出たら、その表記を取り除く。
 - **`domain_docs` の節**: 「`domain_docs` 起案プレイブック」に従う。
 
