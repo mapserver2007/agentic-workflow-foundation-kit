@@ -46,7 +46,9 @@ TOP_LEVEL_KEYS = frozenset({
     "projection_digest",
 })
 CLASSIFICATION_KEYS = frozenset({"profile", "evidence_ref"})
-QUALITY_GATE_KEYS = frozenset({"gen", "build", "lint", "test", "gen_artifact_paths"})
+QUALITY_GATE_KEYS = frozenset({"gen", "build", "lint", "test"})
+# 省略できる段。gen は生成物が無い対象で省略し、実行時は SKIP になる（ADR-0001）。
+QUALITY_GATE_OPTIONAL = frozenset({"gen"})
 GATE_ITEM_KEYS = frozenset({"argv", "evidence_ref", "contract"})
 FILE_ACTION_KEYS = frozenset({
     "kind", "target", "ownership", "conflict_policy", "evidence_ref",
@@ -699,28 +701,32 @@ def _validate_quality_gate(contract: dict) -> None:
     quality = contract.get("quality_gate")
     if not isinstance(quality, dict):
         raise SchemaError("quality_gate は mapping である必要があります")
+    if "gen_artifact_paths" in quality:
+        raise SchemaError(
+            "quality_gate.gen_artifact_paths は廃止されました（ADR-0001）。"
+            "G-GEN は gen の前後で作業ツリーが変わらないことを検査するため、生成物のパスは不要です。"
+            "契約から削除して再 pin してください"
+        )
     _reject_unknown(quality, QUALITY_GATE_KEYS, "quality_gate")
-    if "gen_artifact_paths" not in quality:
-        raise SchemaError("quality_gate.gen_artifact_paths が必須です")
-    paths = quality["gen_artifact_paths"]
-    if not isinstance(paths, list) or not all(isinstance(p, str) for p in paths):
-        raise SchemaError("quality_gate.gen_artifact_paths は文字列配列である必要があります")
-    for rel_path in paths:
-        if not rel_path.strip():
-            raise SchemaError("quality_gate.gen_artifact_paths に空要素があります")
-        _validate_relative_path(rel_path, "quality_gate.gen_artifact_paths")
     for gate in ("gen", "build", "lint", "test"):
         value = quality.get(gate)
+        if value is None and gate in QUALITY_GATE_OPTIONAL:
+            # gen は任意。生成物が無い対象は gen キーごと省略する（実行時は SKIP になる）。
+            if gate in quality:
+                raise SchemaError(f"quality_gate.{gate} は省略するか、mapping で書く必要があります")
+            continue
         if not isinstance(value, dict):
             raise SchemaError(f"quality_gate.{gate} が必要です")
         _reject_unknown(value, GATE_ITEM_KEYS, f"quality_gate.{gate}")
         _validate_argv(value.get("argv"), f"quality_gate.{gate}")
         _require_evidence(value.get("evidence_ref"), f"quality_gate.{gate}")
-        contract_lines = value.get("contract")
-        if not isinstance(contract_lines, list) or not contract_lines:
-            raise SchemaError(f"quality_gate.{gate}.contract は非空配列が必要です")
-        if not all(isinstance(line, str) and line.strip() for line in contract_lines):
-            raise SchemaError(f"quality_gate.{gate}.contract は非空文字列配列が必要です")
+        if "contract" in value:
+            # contract は人間向けの根拠メモ。Meta 層には投影しない（ADR-0001）。書くなら非空文字列の配列。
+            contract_lines = value["contract"]
+            if not isinstance(contract_lines, list) or not contract_lines:
+                raise SchemaError(f"quality_gate.{gate}.contract は書くなら非空配列が必要です")
+            if not all(isinstance(line, str) and line.strip() for line in contract_lines):
+                raise SchemaError(f"quality_gate.{gate}.contract は非空文字列配列が必要です")
 
 
 def _validate_runtime_materialization(contract: dict) -> None:
@@ -1039,14 +1045,13 @@ def build_draft_skeleton(design_doc: Path) -> dict:
     provisioning.policy は雛形なし・runtime 不要の既定として none にする。
     """
     def gate() -> dict:
-        return {"argv": [], "evidence_ref": "", "contract": []}
+        return {"argv": [], "evidence_ref": ""}
 
     return {
         "schema_version": SCHEMA_VERSION,
         "source_fingerprint": source_fingerprint(design_doc),
         "classification": {"profile": "", "evidence_ref": ""},
         "quality_gate": {
-            "gen_artifact_paths": [],
             "gen": gate(),
             "build": gate(),
             "lint": gate(),
@@ -1095,6 +1100,7 @@ DRAFT_SKELETON_HEADER = (
     "# tech_contract draft の骨組み（tech_contract.py draft-skeleton が生成）。",
     "# 空欄（\"\" と []）をブループリントの根拠に基づいて埋める。空欄のままでは validate が拒否する。",
     "# 版の数値は書かない。雛形なし・runtime 不要なら provisioning.policy は none のままにする。",
+    "# 生成物が無い対象は quality_gate.gen を丸ごと削除する（build / lint / test は必須）。",
     "# 手順の正本は SKILL.md の Phase 1.6。",
 )
 

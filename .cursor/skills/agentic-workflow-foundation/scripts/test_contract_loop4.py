@@ -75,7 +75,6 @@ def test_block_replacement(root: Path, design: Path, fp: str) -> bool:
         "    profile: application\n"
         "    evidence_ref: old\n"
         "  quality_gate:\n"
-        "    gen_artifact_paths: []\n"
         "    gen:\n"
         "      argv: [old]\n"
         "      evidence_ref: old\n"

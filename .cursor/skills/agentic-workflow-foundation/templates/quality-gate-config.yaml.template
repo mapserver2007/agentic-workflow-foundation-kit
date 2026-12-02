@@ -1,0 +1,5 @@
+# quality-gate の実行時設定（agentic-workflow-foundation スキルの生成物）。直接編集しない。
+# SoT は manifest.yaml の tech_contract.quality_gate。承認済み契約から生成する projection で、
+# bin/quality-gate が実行時にこのファイルを読む（ADR-0001）。
+# 各段は argv（文字列のリスト）。シェルを経由せず work_tree で実行する。gen だけが任意（未定義なら SKIP）。
+{{quality_gate_runtime.yaml}}

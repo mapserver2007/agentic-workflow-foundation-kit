@@ -95,6 +95,8 @@ TESTS_IN_ORDER = [
     "test_guard_git_write.py",
     "test_workflow_gate_ticket_resolution.py",
     "test_template_conditionals.py",
+    "test_quality_gate_runtime.py",
+    "test_meta_invariance.py",
 ]
 TEST_HELPERS = {
     "test_contract_fixture.py",

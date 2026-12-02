@@ -44,7 +44,19 @@ def _git(repo: Path, *args: str) -> str:
     return result.stdout.strip()
 
 
-def _stage_gate(tmp: Path, profile: str = "foundation") -> Tuple[Path, Path]:
+def _write_quality_gate_config(tmp: Path, *, gen_defined: bool = True) -> Path:
+    """quality-gate の実行時設定を置く。段の実行は stub が担うため、argv は実行されない。"""
+    config = tmp / ".cursor" / "quality-gate" / "config.yaml"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    lines = ["quality_gate:", '  work_tree: "."']
+    stages = ("gen", "build", "lint", "test") if gen_defined else ("build", "lint", "test")
+    for stage in stages:
+        lines.extend([f"  {stage}:", '    - "true"'])
+    config.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return config
+
+
+def _stage_gate(tmp: Path, profile: str = "foundation", *, gen_defined: bool = True) -> Tuple[Path, Path]:
     gate_dir = tmp / ".cursor" / "skills" / "session-handover" / "scripts"
     gate_dir.mkdir(parents=True)
     for name in ("workflow-gate.sh", "gate-artifact.py", "gate-test.py", "gate-domain-write-scope.py"):
@@ -57,6 +69,12 @@ def _stage_gate(tmp: Path, profile: str = "foundation") -> Tuple[Path, Path]:
         encoding="utf-8",
     )
     if profile == "application":
+        # G-GEN は bin/_quality-gate-run.py と設定を実行時に読む（ADR-0001）
+        (tmp / "bin").mkdir(exist_ok=True)
+        shutil.copy2(ROOT / "bin" / "_quality-gate-run.py", tmp / "bin" / "_quality-gate-run.py")
+        _write_quality_gate_config(tmp, gen_defined=gen_defined)
+        # stub の呼び出しログは作業ツリーの中に出る。G-GEN の前後比較に混ざらないよう無視する。
+        (tmp / ".gitignore").write_text("*.log\n", encoding="utf-8")
         _git(tmp, "init")
         (tmp / "src").mkdir()
         (tmp / "src/main.py").write_text("base\n", encoding="utf-8")
@@ -92,7 +110,7 @@ def _stage_gate(tmp: Path, profile: str = "foundation") -> Tuple[Path, Path]:
 
 def _write_stubs(tmp: Path) -> Tuple[Path, Path]:
     bin_dir = tmp / "bin"
-    bin_dir.mkdir()
+    bin_dir.mkdir(exist_ok=True)
     foundation_log = tmp / "foundation-gate.log"
     quality_log = tmp / "quality-gate.log"
     (bin_dir / "foundation-gate").write_text(
@@ -102,12 +120,19 @@ exit "${{STUB_FOUNDATION_EXIT:-0}}"
 """,
         encoding="utf-8",
     )
+    # STUB_GEN_MUTATE が非空なら、gen が実行のたびに生成物の内容を変える（非冪等な gen）
     (bin_dir / "quality-gate").write_text(
         f"""#!/usr/bin/env bash
 echo "$@" >> "{quality_log}"
 case "${{1:-}}" in
   verify) exit "${{STUB_VERIFY_EXIT:-0}}" ;;
-  gen) exit "${{STUB_GEN_EXIT:-0}}" ;;
+  gen)
+    if [[ -n "${{STUB_GEN_MUTATE:-}}" ]]; then
+      stub_root="$(cd "$(dirname "$0")/.." && pwd)"
+      mkdir -p "$stub_root/generated"
+      echo "$RANDOM$RANDOM$RANDOM" > "$stub_root/generated/artifact.txt"
+    fi
+    exit "${{STUB_GEN_EXIT:-0}}" ;;
   *) exit 0 ;;
 esac
 """,
@@ -170,7 +195,6 @@ def _run(
 def _render_application_gen_gate(tmp: Path) -> Path:
     manifest = load_manifest(str(ROOT / "manifest.yaml"))
     manifest["project"]["quality_gate"]["profile"] = "application"
-    manifest["project"]["quality_gate"]["gen_artifact_paths"] = ["generated/artifact.txt"]
     template = (
         FOUNDATION
         / "templates"
@@ -188,7 +212,9 @@ def _render_application_gen_gate(tmp: Path) -> Path:
         check=False,
     )
     assert syntax.returncode == 0, syntax.stderr
-    assert 'git -C "$ROOT_DIR" status --porcelain' in rendered
+    assert "ggen_tree_hash" in rendered
+    assert "gen_artifact_paths" not in rendered
+    assert "GEN_PATHS" not in rendered
     gate = tmp / ".cursor" / "skills" / "session-handover" / "scripts" / "workflow-gate.sh"
     gate.write_text(rendered, encoding="utf-8")
     gate.chmod(0o755)
@@ -418,26 +444,33 @@ def test_space_json_format_is_accepted_and_forwarded() -> None:
         assert "workflow gate" in result.stderr
 
 
-def test_rendered_gen_paths_from_outside_cwd() -> None:
-    cases = (
-        ("clean", 0, False),
-        ("dirty", 1, False),
-        ("git-fail", 2, True),
+def _repo_state(tmp: Path) -> Tuple[str, bytes, str]:
+    """G-GEN の前後比較が、リポジトリの index・object・作業ツリーを変えないことの確認用。"""
+    index = tmp / ".git" / "index"
+    return (
+        _git(tmp, "status", "--porcelain=v1", "--untracked-files=all"),
+        index.read_bytes() if index.is_file() else b"",
+        _git(tmp, "count-objects", "-v"),
     )
-    for name, expected, fail_git in cases:
+
+
+def test_g_gen_idempotence_from_outside_cwd() -> None:
+    """G-GEN は gen の前後で作業ツリーが変わらないことを検査する（ADR-0001）。"""
+    cases = (
+        # name, expected exit, gen を変化させるか, gen を定義するか, git の add を失敗させるか
+        ("idempotent", 0, False, True, False),
+        ("mutating", 1, True, True, False),
+        ("gen-undefined", 0, False, False, False),
+        ("git-fail", 2, False, True, True),
+    )
+    for name, expected, mutate, gen_defined, fail_git in cases:
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)
-            gate, gate_test_log = _stage_gate(tmp, "application")
+            gate, gate_test_log = _stage_gate(tmp, "application", gen_defined=gen_defined)
             _write_stubs(tmp)
             gate = _render_application_gen_gate(tmp)
-            report = _setup_report(tmp, f"gen-paths-{name}")
-            artifact = tmp / "generated" / "artifact.txt"
-            artifact.parent.mkdir()
-            artifact.write_text("generated\n", encoding="utf-8")
-            if name == "clean":
-                _git(tmp, "add", "generated/artifact.txt")
-                _git(tmp, "commit", "-m", "generated artifact")
-            env = None
+            report = _setup_report(tmp, f"g-gen-{name}")
+            env = {"STUB_GEN_MUTATE": "1"} if mutate else {}
             if fail_git:
                 fake_bin = tmp / "fake-bin"
                 fake_bin.mkdir()
@@ -445,30 +478,53 @@ def test_rendered_gen_paths_from_outside_cwd() -> None:
                 assert real_git
                 (fake_bin / "git").write_text(
                     "#!/usr/bin/env bash\n"
-                    'if [[ "$1" == "-C" && "$3" == "status" ]]; then\n'
+                    'if [[ "$1" == "add" ]]; then\n'
                     "  exit 9\n"
                     "fi\n"
                     f"exec {real_git} \"$@\"\n",
                     encoding="utf-8",
                 )
                 (fake_bin / "git").chmod(0o755)
-                env = {"PATH": f"{fake_bin}{os.pathsep}{os.environ.get('PATH', '')}"}
-            result = _run(gate, (str(report),), env, _outside_cwd(tmp))
+                env["PATH"] = f"{fake_bin}{os.pathsep}{os.environ.get('PATH', '')}"
+            before = _repo_state(tmp)
+            result = _run(gate, (str(report),), env or None, _outside_cwd(tmp))
             output = result.stdout + result.stderr
-            assert result.returncode == expected, output
-            if expected == 0:
-                assert "PASS: G-GEN" in output
+            assert result.returncode == expected, f"{name}: {output}"
+            quality_calls = (tmp / "quality-gate.log").read_text(encoding="utf-8").splitlines() \
+                if (tmp / "quality-gate.log").exists() else []
+            if name == "idempotent":
+                assert "PASS: G-GEN" in output, output
+                assert quality_calls == ["gen", "verify"], quality_calls
                 assert gate_test_log.read_text(encoding="utf-8").splitlines() == ["invoked"]
-                assert (tmp / "quality-gate.log").read_text(encoding="utf-8").splitlines() == [
-                    "gen",
-                    "verify",
-                ]
-            else:
+                # 前後比較はリポジトリの index・object・作業ツリーを変更しない
+                assert _repo_state(tmp) == before, "G-GEN の比較がリポジトリの状態を変えました"
+            elif name == "gen-undefined":
+                assert "SKIP: gen の argv が未定義" in output, output
+                assert quality_calls == ["verify"], quality_calls
+                assert gate_test_log.read_text(encoding="utf-8").splitlines() == ["invoked"]
+            elif name == "mutating":
+                assert "作業ツリーが変化しました" in output, output
+                assert "generated/artifact.txt" in output, output
+                assert quality_calls == ["gen"], quality_calls
                 assert not gate_test_log.exists()
-            if expected == 1:
-                assert "未コミットの生成物差分あり" in output
-            if expected == 2:
-                assert "git status --porcelain を実行できません" in output
+            else:
+                assert "gen 前の作業ツリーを記録できません" in output, output
+                assert quality_calls == [], quality_calls
+                assert not gate_test_log.exists()
+
+
+def test_g_gen_fatal_when_quality_gate_config_missing() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        gate, gate_test_log = _stage_gate(tmp, "application")
+        _write_stubs(tmp)
+        (tmp / ".cursor" / "quality-gate" / "config.yaml").unlink()
+        report = _setup_report(tmp, "g-gen-no-config")
+        result = _run(gate, (str(report),), None, _outside_cwd(tmp))
+        output = result.stdout + result.stderr
+        assert result.returncode == 2, output
+        assert "quality-gate の設定を読めません" in output, output
+        assert not gate_test_log.exists()
 
 
 def test_json_argument_failure_keeps_stdout_empty() -> None:
@@ -507,7 +563,8 @@ def main() -> int:
         test_multiple_auto_reports_are_fatal,
         test_json_mode_keeps_gate_result_on_stdout,
         test_space_json_format_is_accepted_and_forwarded,
-        test_rendered_gen_paths_from_outside_cwd,
+        test_g_gen_idempotence_from_outside_cwd,
+        test_g_gen_fatal_when_quality_gate_config_missing,
         test_json_argument_failure_keeps_stdout_empty,
     ]
     passed = failed = 0

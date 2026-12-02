@@ -208,12 +208,17 @@ def main() -> int:
         if project(web_manifest) or project(go_manifest):
             return 1
         web_output, go_output = web_manifest.read_text(encoding="utf-8"), go_manifest.read_text(encoding="utf-8")
-        for needle in ('gen_cmd: "pnpm gen"', 'name: "TypeScript-lint"', 'primary_language: "TypeScript"'):
+        # 旧 root projection（*_cmd / gen_artifact_paths）は消え、段ごとの argv は root へ書かれない（ADR-0001）
+        for label, output in (("Web", web_output), ("Go", go_output)):
+            for stale in ("gen_cmd:", "build_cmd:", "lint_cmd:", "test_cmd:", "gen_artifact_paths:"):
+                if stale in output.split("tech_contract:", 1)[0]:
+                    print(f"FAIL: {label} root に旧 projection が残っています: {stale}")
+                    return 1
+        for needle in ('name: "TypeScript-lint"', 'primary_language: "TypeScript"'):
             if needle not in web_output:
                 print(f"FAIL: Web golden missing {needle}")
                 return 1
         for needle in (
-            'gen_cmd: "go gen"',
             'name: "Go-lint"',
             'primary_language: "Go"',
             'content: "Go rules"',

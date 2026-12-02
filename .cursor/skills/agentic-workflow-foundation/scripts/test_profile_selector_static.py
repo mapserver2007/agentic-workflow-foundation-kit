@@ -31,7 +31,6 @@ LINE_ALLOWLIST = (
     "{{session.verification.gate_command}}",
     "gate_command",
     "# ",
-    "→ backend:",
     "削除されました",
     "ERROR:",
     'echo "FAIL:',

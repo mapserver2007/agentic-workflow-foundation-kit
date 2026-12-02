@@ -63,7 +63,7 @@ seed schema/default(.cursor/skills/agentic-workflow-foundation/manifest.yaml + t
 - **技術ブループリントは per-project パラメータ**。配布時点の seed manifest には具体スタックを焼き込まない。`project.tech_stack_design_filename`（`init.yaml` で必須指定）が `.cursor/docs/{filename}` の正本を指す。正本は、`mode: split` で `docs/tech-stack/` と索引 `docs/tech-stack.md` へ出力される（技術・版の表を `manifest.yaml` へ取り込む処理はない。版の正本はプロジェクトの宣言ファイルである）。SoT 更新時は対話 SKILL が `tmp/tech-stack-contract-draft.yaml` を起案し、`tech_contract.py` が検証・承認済み pin を行う。consumer は未承認契約を fail-closed で拒否する。
 - **Design Doc は本スキルの入力ではない**。kit は Domain 層ドキュメント（spec / spec/README / architecture / api / data-models / workflows）の器（見出し・節順・`[TODO]`）だけを決定論で生成し、Design Doc を読まない。Design Doc はプロジェクトごとに作られ、その都度 Domain docs を更新するため、本文は、seed の `outputs[]` から生成する [`domain-docs`](../domain-docs/SKILL.md) を**単独で起動**して埋める。`designs/docs/*.md`（見本 `*.sample.md` を除く）から使うファイルを PO が `AskQuestion` で選ぶ（自動検知はしない）。起動したエージェントが既存 docs とマージして起案し、結果ファイルだけを返す。`scripts/domain_docs_apply.py` が所有権・根拠見出し・整合を検証して書き込む。root `manifest.yaml > design_doc` は `source_path` と `source_fingerprint` の2キーで、最後に適用した Design Doc の変更検知だけに使う（foundation の生成は書かない）。
 - **生成/監査エンジン（how）は独立スキル [`agentic-workflow-engine`](../agentic-workflow-engine/SKILL.md) に分離**。本スキルは「what（manifest + templates + 固有の取り込み/整合ロジック）」を担う設定スキル。
-- **unified design / root manifest overlay は本スキルの前処理責務**。`run_resolved_engine.py` が immutable design docs、seed manifest、root `manifest.yaml` の per-project 値（`project` / `tech_contract` / `session` / `domain_docs` / `code_review` / `github_pr` / `github_issue` / `coderabbit`）を合成し、承認済み `tech_contract.quality_gate` から `quality_gate_contract` を一時展開した skill-dir を作る。engine には解決済み入力だけを渡し、`outputs` は seed が単一 SoT であり root には保持しない。
+- **unified design / root manifest overlay は本スキルの前処理責務**。`run_resolved_engine.py` が immutable design docs、seed manifest、root `manifest.yaml` の per-project 値（`project` / `tech_contract` / `session` / `domain_docs` / `code_review` / `github_pr` / `github_issue` / `coderabbit`）を合成し、承認済み `tech_contract.quality_gate` から `quality_gate_runtime`（`bin/quality-gate` の実行時設定）を一時展開した skill-dir を作る。engine には解決済み入力だけを渡し、`outputs` は seed が単一 SoT であり root には保持しない。
 - **session 管理（Layer 3）は親に内包**。`session-planning` / `session-handover` / `campaign-cleanup` は本スキルの `outputs[]` から生成し、別の `agentic-session-management` スキルは不要。runtime cleanup は current campaign を保護し、承認なしの apply で他 campaign の allowlist 内 runtime を削除する。
 
 ### 構成ファイル
@@ -78,7 +78,7 @@ seed schema/default(.cursor/skills/agentic-workflow-foundation/manifest.yaml + t
 | `templates/*` | 出力ファイルのテンプレート |
 | `templates/bin/*` | wrapper スクリプトのテンプレート。`_github-auth.sh` が `github_app` / `keychain` を dispatch し、GitHub API と AI の Git network operation を同一 provider + HTTPS に統一する。`.cursorignore` で AI アクセス遮断 |
 | `scripts/tech_contract.py` | 契約の lifecycle。`status`（READY=0 / NEEDS_DRAFT=1 / BROKEN=2、`--json` 可）、`draft-skeleton`（骨組みの生成。空欄は validate が拒否）、`validate [--check]`（版の数値らしき表記を WARN で報告）、`apply`（preimage 照合つき pin）。手順は Phase 1.6 |
-| `scripts/resolve_quality_gate.py` | 承認済み `tech_contract.quality_gate` を `project.quality_gate` へ投影 |
+| `scripts/resolve_quality_gate.py` | 承認済み `tech_contract.classification` を `project.quality_gate`（`profile` のみ）と `session.verification.gate_command` へ投影 |
 | `scripts/materialize_runtime.py` | 承認済み `tech_contract.runtime_materialization.actions` の renderability 検査（`--check` のみ。書込みは `provision_runtime` 単一路） |
 | `scripts/check_tech_stack_conformance.py` | 承認済み `tech_contract.provisioning.preflight_checks` の declarative contract 評価（generic preflight / installed-marker validation） |
 | `scripts/resolve_coderabbit.py` | 承認済み `tech_contract.review.coderabbit` を投影 |
@@ -103,7 +103,7 @@ Phase は番号順に実行する。「不要」と自己判断してスキッ�
 - [ ] Phase 1.5: init.yaml 適用（apply_kit_init.py。開発型固定 / name・slug 導出 / context_budget 適用）
 - [ ] Phase 1.55: budget_thresholds 算出（resolve_budget_thresholds.py）
 - [ ] Phase 1.6: tech_contract 起案・pin（tech_contract.py status が READY でないとき: draft-skeleton → 空欄を記入 → validate --check → apply。想定内の分岐であり中断しない）
-- [ ] Phase 1.65: G-* / quality gate backend contract 投影（resolve_quality_gate.py — `tech_contract.quality_gate` のみ）
+- [ ] Phase 1.65: G-* 投影（resolve_quality_gate.py — `tech_contract` のみ。段ごとの argv は実行時設定へ投影）
 - [ ] Phase 1.66: CodeRabbit 投影（resolve_coderabbit.py — `tech_contract.review.coderabbit` のみ）
 - [ ] Phase 1.67: Domain docs 投影（resolve_domain_docs.py — `tech_contract.domain_docs.resolved` のみ）
 - [ ] Phase 1.68: runtime renderability 検査（materialize_runtime.py --check）→ Provisioning（provision_runtime.py --plan/--apply/--preflight）
@@ -142,14 +142,14 @@ Phase は番号順に実行する。「不要」と自己判断してスキッ�
 
 ### Phase 1.45: root manifest framework 同期（bootstrap）
 
-root `manifest.yaml` の `framework:` ブロックは seed manifest を単一 SoT とする生成物である。生成に実際に使われる framework は seed 側であり（`run_resolved_engine.py > resolved_manifest` が seed.framework を基底にし、root からは `project` / `session` / `framework.accd_axes` のみ overlay する）、root の framework は複製。手編集するとドリフト源になるため、`framework.*` を変更したら bootstrap で root へ同期する。bootstrap は `outputs` / `quality_gate_contract` を root に持ち込まない（seed が単一 SoT。`ROOT_OVERLAY_KEYS` に含まれず生成に使われないため）。
+root `manifest.yaml` の `framework:` ブロックは seed manifest を単一 SoT とする生成物である。生成に実際に使われる framework は seed 側であり（`run_resolved_engine.py > resolved_manifest` が seed.framework を基底にし、root からは `project` / `session` / `framework.accd_axes` のみ overlay する）、root の framework は複製。手編集するとドリフト源になるため、`framework.*` を変更したら bootstrap で root へ同期する。bootstrap は `outputs` / `quality_gate_runtime`（と廃止済みの旧 `quality_gate_contract`）を root に持ち込まない（seed が単一 SoT。`ROOT_OVERLAY_KEYS` に含まれず生成に使われないため）。
 
 ```bash
 python3 .cursor/skills/agentic-workflow-foundation/scripts/run_resolved_engine.py bootstrap
 ```
 
-- root `manifest.yaml` が**不在**なら、seed manifest から `outputs` / `quality_gate_contract` を除去して root へ新規生成する（`project.*` は Phase 1.5、`quality_gate` は Phase 1.65 で確定する placeholder のまま）。
-- root が**存在**するなら、`framework:` ブロックを seed 由来に置換し、`outputs` / `quality_gate_contract` があれば除去する。root のファイルヘッダ・`project.*` / `session` の確定値は保持する。
+- root `manifest.yaml` が**不在**なら、seed manifest から `outputs` / `quality_gate_runtime` / `quality_gate_contract` を除去して root へ新規生成する（`project.*` は Phase 1.5、`quality_gate` は Phase 1.65 で確定する placeholder のまま）。
+- root が**存在**するなら、`framework:` ブロックを seed 由来に置換し、`outputs` / `quality_gate_runtime` / `quality_gate_contract` があれば除去する。root のファイルヘッダ・`project.*` / `session` の確定値は保持する。
 - 冪等。`framework.*` 未変更なら「更新なし=冪等」を出力する。`framework:` ブロックを特定できない場合は exit 2。
 - 実行順序: Phase 1（seed/templates 編集）→ **Phase 1.45（bootstrap で root へ同期）** → Phase 1.5（project 設定）→ **Phase 1.55（budget_thresholds 算出）** → Phase 1.65 以降（quality_gate 確定）→ Phase 2（generate）。
 
@@ -367,7 +367,7 @@ python3 "$TC" --design-doc "$DESIGN" apply --preimage "$pre"   # 承認は「tec
 - `draft-skeleton` は、`schema_version`、`source_fingerprint`、節の骨組みだけを決定論で書く。判断が要る欄は空欄で、空欄のままでは `validate` が拒否する（埋め忘れた契約は pin できない）。
 - **`classification.profile`**: ブループリントが規定する対象で選び、`evidence_ref` に根拠の見出し名を書く。`gate_command` は `application` が `bin/quality-gate verify`、`foundation` が `bin/foundation-gate self` になる。
 - **雛形を作らないとき**（既定）: `provisioning.policy: none`、`runtime_materialization.actions: []`、`provisioning.command_actions: []` のままにする。ブループリントの `{{module}}` などのプレースホルダの具体値は、この契約には不要で、入れない。雛形を作るときだけ `policy: explicit` にし、file / command action にその値が要る。
-- **`quality_gate`**: `argv` と `gen_artifact_paths` は、ブループリントが固定している名称（Makefile のターゲット名、固定のディレクトリ）だけで書く。固有名が要るパスは含めない。
+- **`quality_gate`**: 各段の `argv` は、ブループリントが固定している名称（Makefile のターゲット名、`package.json` の script 名など）だけで書く。固有名が要るパスは含めない。`build` / `lint` / `test` は必須。生成物が無い対象は `gen` を丸ごと削除する（任意の段。実行時は SKIP になる）。`gen_artifact_paths` は廃止した（書くと `validate` が拒否する。G-GEN は gen の前後で作業ツリーが変わらないことを検査する）。`contract` は人間向けの根拠メモで、書かなくてよい。Meta 層には投影しない。
 - **版の数値は書かない**（「tech_contract 起案時のバージョンの扱い」）。`validate` は、版の数値らしき表記を stderr に `WARN:` で報告する（拒否はしない）。WARN が出たら、その表記を取り除く。
 - **`domain_docs` の節**: 「`domain_docs` 起案プレイブック」に従う。
 
@@ -379,17 +379,17 @@ python3 "$TC" --design-doc "$DESIGN" apply --preimage "$pre"   # 承認は「tec
 
 契約が未起案・stale であること自体は質問の理由にならない。`auto_approve: true` は、PO が `init.yaml` に書いた「質問せず進めてよい」という委任である。
 
-### Phase 1.65: G-* / quality gate backend contract 投影（contract-only）
+### Phase 1.65: G-* 投影（contract-only）
 
-承認済み `tech_contract.quality_gate` を root `manifest.yaml > project.quality_gate` と `session.verification.gate_command` へ投影する。
+承認済み `tech_contract.classification` を root `manifest.yaml > project.quality_gate`（`profile` だけ）と `session.verification.gate_command` へ投影する。段ごとの argv は root へ書かず、生成時に `.cursor/quality-gate/config.yaml`（`bin/quality-gate` が実行時に読む設定）へ投影する（ADR-0001）。
 
 ```bash
 python3 .cursor/skills/agentic-workflow-foundation/scripts/resolve_quality_gate.py
 ```
 
 - 入力は承認済み `tech_contract` のみ。技術名の推論・legacy live materializer は行わない。
-- `quality_gate.gen_artifact_paths` / 各 gate の `argv` / `contract` 行は契約からそのまま投影する。
-- `quality_gate_contract` は `run_resolved_engine.py` が resolved manifest へ一時展開し、root へ永続書き戻ししない。
+- 各 gate の `argv` は契約からそのまま `quality_gate_runtime`（生成時だけ一時展開する値）へ投影し、`.cursor/quality-gate/config.yaml` を生成する。`work_tree` は既定で `.`（リポジトリルート）。root へ永続書き戻ししない。
+- 旧 `gen_artifact_paths`・`*_cmd`・`quality_gate_contract` は廃止した。root に残っていれば resolver / bootstrap が除去する。
 - exit 0 → 投影成功。exit 1 → 契約が未承認 / stale（Phase 1.6 へ。中断ではない）。exit 2 → manifest 破損。
 
 ### Phase 1.66: CodeRabbit 投影（contract-only）
@@ -461,7 +461,7 @@ bin/project-setup --preflight
 - **深さ**: file action 適用 + 宣言的 preflight + 明示承認済み command action のみ。任意 subprocess preflight は禁止。
 - **導出方式**: 承認済み `tech_contract` の `runtime_materialization.actions`（json-key-merge / owned-text-render / create-if-missing）。スタック別 capability 合成や legacy fallback は廃止。
 - **所有権**: `owned_keys` は JSON Pointer leaf 単位。merge_owned は非所有 nested key を保持。
-- **gen_artifact_paths**: `tech_contract.quality_gate.gen_artifact_paths` が SoT。projection で `project.quality_gate.gen_artifact_paths` へ決定論投影。
+- **G-GEN**: 生成物のパス一覧は持たない。`bin/quality-gate gen` の前後で作業ツリーの tree ハッシュが変わらないことを `workflow-gate.sh step4` が検査する（`gen_artifact_paths` は廃止）。
 - **pin/round-trip**: draft→pin は genlib loader で data/digest 一致を検証。multiline content は block literal で byte 保持。
 - **承認ポリシー境界**: `init.yaml > provisioning.auto_approve` は Phase 1.68 の対話承認ポリシーであり、sealed `tech_contract.provisioning.preflight_checks`（runtime 検証契約）とは別物とする。
 
@@ -507,7 +507,7 @@ python3 .cursor/skills/agentic-workflow-foundation/scripts/check_tech_stack_conf
 python3 .cursor/skills/agentic-workflow-foundation/scripts/run_resolved_engine.py generate
 ```
 
-- `run_resolved_engine.py` は `.cursor/skills/` 配下に一時 resolved skill-dir を作り、統一設計書メタデータと root `manifest.yaml` の overlay を seed manifest へ deep merge した後、**承認済み `tech_contract` を検証して `project.quality_gate` / `coderabbit` / `domain_docs` / `quality_gate_contract` / `session.verification.gate_command` を contract から再投影**してから engine を呼ぶ。旧 root projection は上書きできない。終了時に一時ディレクトリは削除する。
+- `run_resolved_engine.py` は `.cursor/skills/` 配下に一時 resolved skill-dir を作り、統一設計書メタデータと root `manifest.yaml` の overlay を seed manifest へ deep merge した後、**承認済み `tech_contract` を検証して `project.quality_gate` / `coderabbit` / `domain_docs` / `quality_gate_runtime` / `session.verification.gate_command` を contract から再投影**してから engine を呼ぶ。旧 root projection は上書きできない。終了時に一時ディレクトリは削除する。
 - engine は統一設計書や root `manifest.yaml` を直接読まない。unified design / root manifest overlay は foundation 固有の入力解決であり、engine の How 境界へ混ぜない。
 - manifest + templates から全出力ファイルを生成/上書きする（冪等）。生成ファイルの評価は PO が行う。
 - feature が無効で生成対象から外れた outputs のうち、出力先に既存ファイルが残っているものは WARN で列挙する（削除しない。`generate` のときだけ。`gen.skills` で skill を無効にした後の残骸の確認用）。
@@ -560,7 +560,7 @@ python3 .cursor/skills/agentic-workflow-foundation/scripts/run_resolved_engine.p
 
 - Phase 1.7 の結果（techstack 整合ゲート）
 - Domain docs の本文は未充填（器のみ）であること。充填は domain-docs を単独で起動して行う旨を案内する
-- Phase 1.65 の結果（G-GEN を含む G-* / quality gate backend contract 自動決定）
+- Phase 1.65 の結果（G-* の profile と gate_command の自動決定。段ごとの argv は実行時設定へ投影）
 - 生成/更新した出力ファイル一覧（generate.py の出力）
 - audit.py の結果（PASS / FAIL）
 - Phase 1.5 で確定した `project.*` 値一覧と `framework.accd_axes` の採用/非採用一覧
@@ -575,7 +575,7 @@ python3 .cursor/skills/agentic-workflow-foundation/scripts/run_resolved_engine.p
 - **技術ブループリントは、`.cursor/docs/` の正本を編集して再生成する**。生成物 `docs/tech-stack.md` と `docs/tech-stack/` を入力として扱わず、直接編集しない。
 - **unified design / root manifest overlay は foundation 側の `run_resolved_engine.py` で行う**。engine に foundation 固有の upstream / per-project 解決ロジックを追加しない。
 - **`project.*` は AskQuestion / 自動導出 / 固定値の3分類で確定し、`framework.accd_axes` は自動導出で確定する**。`framework.accd_axes` は開発型 / パイプライン型 / ドキュメント型では軽量実装を自動導出し、ACCD 軸ごとの AskQuestion は行わない。未確定で残った `[要確認]` は audit が WARN 扱い。
-- **`quality_gate` は承認済み `tech_contract.quality_gate` から投影する**。技術の一覧や workflow_pattern から backend command を再導出したり、`package.json` の script を検出したりしない。公開入口は `bin/quality-gate`。
+- **`quality_gate` は承認済み `tech_contract.quality_gate` から投影する**。技術の一覧や workflow_pattern から段ごとの command を再導出したり、`package.json` の script を検出したりしない。公開入口は `bin/quality-gate`。
 - **wrapper スクリプト（`bin/`）は生成物であり直接編集しない**。変更は `templates/bin/*.template` を編集して再生成する。`.cursorignore` により AI のコンテキストから除外されるが、`templates/bin/` は SoT として編集可能。GitHub API と AI の Git network operation は `github_access` の選択 provider + HTTPS wrapper を前提とし、第2の provider / transport selector を追加しない。
 - 既存の `.gitignore` / `.cursorignore` の他の行を消さない（マーカーブロックのみ管理）。
 - 不要になった `agentic-session-management` は再作成しない。session 系出力は生成済み root manifest から生成する。

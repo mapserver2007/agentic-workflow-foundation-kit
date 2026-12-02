@@ -35,6 +35,8 @@ quality_gate_contract:
   build:
   lint:
   test:
+quality_gate_runtime:
+  yaml:
 # (2b) outputs
 outputs:
   - path: AGENTS.md
@@ -81,6 +83,8 @@ def _has_dead_blocks(text: str) -> list[str]:
             found.append("outputs")
         if stripped == "quality_gate_contract:" and not line.startswith(" "):
             found.append("quality_gate_contract")
+        if stripped == "quality_gate_runtime:" and not line.startswith(" "):
+            found.append("quality_gate_runtime")
     return found
 
 

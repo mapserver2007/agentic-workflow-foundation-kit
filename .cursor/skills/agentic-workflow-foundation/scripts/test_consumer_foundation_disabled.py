@@ -6,6 +6,9 @@ consumer（foundation.enabled: false）では、基盤保守ゲート（bin/foun
 .cursor/skills/agentic-workflow-foundation/scripts/ が存在しない。
 executable な生成物がこのパスを無条件に参照すると、生成直後に gate が exit 2 で落ちる。
 この検査は、kit 本体が無い consumer を守るため、同期後も維持する。
+
+ADR-0001 後の bin/quality-gate は、段ごとの argv を生成時に埋め込まず、実行時に
+.cursor/quality-gate/config.yaml から読む。consumer でも設定ファイルだけで動くことを検査する。
 """
 from __future__ import annotations
 
@@ -48,6 +51,16 @@ def _conditionals_for(text: str, *, foundation_enabled: bool) -> str:
     return genlib._process_ifs(text, root)
 
 
+def _write_consumer_config(root: Path, stages: dict) -> None:
+    config = root / ".cursor" / "quality-gate" / "config.yaml"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    lines = ["quality_gate:", '  work_tree: "."']
+    for stage, argv in stages.items():
+        lines.append(f"  {stage}:")
+        lines.extend(f'    - "{arg}"' for arg in argv)
+    config.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 def main() -> int:
     failures: list[str] = []
     manifest = genlib.load_manifest(str(SKILL_DIR / "manifest.yaml"))
@@ -60,6 +73,14 @@ def main() -> int:
             failures.append(f"outputs に {path} がありません")
         elif entry.get("feature") != "foundation":
             failures.append(f"{path} に feature: foundation がありません")
+
+    # quality-gate の実行部と設定は常時生成する（consumer でも必須）
+    for path in ("bin/_quality-gate-run.py", ".cursor/quality-gate/config.yaml"):
+        entry = by_path.get(path)
+        if entry is None:
+            failures.append(f"outputs に {path} がありません")
+        elif entry.get("feature"):
+            failures.append(f"{path} は consumer でも必須のため feature 条件を付けない")
 
     for out in outputs:
         if not out.get("executable"):
@@ -93,26 +114,32 @@ def main() -> int:
     if "bin/project-setup" in disabled:
         failures.append("bin/quality-gate: foundation.enabled=false で未生成の project-setup を呼んでいる")
 
+    # ADR-0001: argv も make 固有の判定も、スクリプトへ埋め込まない
+    for needle in ("cmd=(", "_make_target_missing", "{{tech_contract", "{{#each tech_contract"):
+        if needle in quality_gate:
+            failures.append(f"bin/quality-gate: テンプレートに技術依存の記述が残っている: {needle}")
+
+    runner_template = (TEMPLATES / "bin" / "_quality-gate-run.py.template").read_text(encoding="utf-8")
+
+    def _stage_consumer(root: Path) -> Path:
+        rendered = genlib.render(
+            quality_gate,
+            {"foundation": {"enabled": False}, "project": {"tech_stack_design_filename": "TECH.md"}},
+        )
+        gate = root / "bin" / "quality-gate"
+        gate.parent.mkdir(parents=True, exist_ok=True)
+        gate.write_text(rendered, encoding="utf-8")
+        gate.chmod(0o755)
+        runner = root / "bin" / "_quality-gate-run.py"
+        runner.write_text(runner_template, encoding="utf-8")
+        runner.chmod(0o755)
+        return gate
+
     try:
-        executable_context = {
-            "foundation": {"enabled": False},
-            "project": {"tech_stack_design_filename": "TECH.md"},
-            "tech_contract": {
-                "quality_gate": {
-                    "gen": {"argv": ["true"]},
-                    "build": {"argv": ["true"]},
-                    "lint": {"argv": ["true"]},
-                    "test": {"argv": ["true"]},
-                },
-            },
-        }
-        rendered_gate = genlib.render(quality_gate, executable_context)
         with tempfile.TemporaryDirectory(prefix="consumer-quality-gate-") as temp_dir:
             root = Path(temp_dir)
-            gate = root / "bin/quality-gate"
-            gate.parent.mkdir()
-            gate.write_text(rendered_gate, encoding="utf-8")
-            gate.chmod(0o755)
+            gate = _stage_consumer(root)
+            _write_consumer_config(root, {stage: ["true"] for stage in ("gen", "build", "lint", "test")})
             result = subprocess.run(
                 [str(gate), "verify"],
                 cwd=root,
@@ -139,43 +166,22 @@ def main() -> int:
     except (OSError, genlib.RenderError) as exc:
         failures.append(f"bin/quality-gate: consumer 実生成検証不能: {exc}")
 
-    def _render_quality_gate(argv: list[str]) -> str:
-        return genlib.render(
-            quality_gate,
-            {
-                "foundation": {"enabled": False},
-                "project": {"tech_stack_design_filename": "TECH.md"},
-                "tech_contract": {
-                    "quality_gate": {
-                        "gen": {"argv": argv},
-                        "build": {"argv": argv},
-                        "lint": {"argv": argv},
-                        "test": {"argv": argv},
-                    },
-                },
-            },
-        )
-
     try:
         with tempfile.TemporaryDirectory(prefix="consumer-quality-gate-cwd-") as temp_dir:
             root = Path(temp_dir)
             outside = root / "outside"
             outside.mkdir()
-            log = root / "backend.log"
-            backend = root / "bin" / "backend-stub"
-            backend.parent.mkdir()
-            backend.write_text(
+            log = root / "stage.log"
+            stub = root / "bin" / "stage-stub"
+            stub.parent.mkdir(parents=True, exist_ok=True)
+            stub.write_text(
                 "#!/usr/bin/env bash\n"
                 f"pwd >> {str(log)!r}\n",
                 encoding="utf-8",
             )
-            backend.chmod(0o755)
-            gate = root / "bin" / "quality-gate"
-            gate.write_text(
-                _render_quality_gate(["bin/backend-stub"]),
-                encoding="utf-8",
-            )
-            gate.chmod(0o755)
+            stub.chmod(0o755)
+            gate = _stage_consumer(root)
+            _write_consumer_config(root, {stage: ["bin/stage-stub"] for stage in ("build", "lint", "test")})
             result = subprocess.run(
                 [str(gate), "verify"],
                 cwd=outside,
@@ -189,29 +195,35 @@ def main() -> int:
             ]
             if result.returncode != 0 or observed != [str(root.resolve())] * 3:
                 failures.append(
-                    "bin/quality-gate: 非 root cwd から root 相対 backend を実行できない "
+                    "bin/quality-gate: 非 root cwd から root 相対の argv を work_tree で実行できない "
                     f"(exit {result.returncode}, pwd={observed}): "
                     f"{result.stderr or result.stdout}"
                 )
 
-            missing = root / "bin" / "quality-gate-missing"
-            missing.write_text(
-                _render_quality_gate(["bin/missing-backend"]),
-                encoding="utf-8",
-            )
-            missing.chmod(0o755)
+            _write_consumer_config(root, {stage: ["bin/missing-stage"] for stage in ("build", "lint", "test")})
             missing_result = subprocess.run(
-                [str(missing), "verify"],
+                [str(gate), "verify"],
                 cwd=outside,
                 capture_output=True,
                 text=True,
                 check=False,
             )
-            if missing_result.returncode != 2 or "backend command not found" not in missing_result.stderr:
+            if missing_result.returncode != 2 or "実行ファイルが見つかりません" not in missing_result.stderr:
                 failures.append(
-                    "bin/quality-gate: backend 不在が exit 2 になっていない "
+                    "bin/quality-gate: 実行ファイル不在が exit 2 になっていない "
                     f"(exit {missing_result.returncode}): "
                     f"{missing_result.stderr or missing_result.stdout}"
+                )
+
+            # 必須段の argv が未定義なら設定不備（exit 2）。Makefile の有無には依存しない。
+            _write_consumer_config(root, {"build": ["true"], "lint": ["true"]})
+            undefined = subprocess.run(
+                [str(gate), "test"], cwd=outside, capture_output=True, text=True, check=False
+            )
+            if undefined.returncode != 2 or "SKIP" in undefined.stdout:
+                failures.append(
+                    "bin/quality-gate: 必須段 test の argv が未定義でも exit 2 にならない "
+                    f"(exit {undefined.returncode}): {undefined.stdout}{undefined.stderr}"
                 )
     except (OSError, genlib.RenderError) as exc:
         failures.append(f"bin/quality-gate: cwd 回帰検証不能: {exc}")
@@ -234,163 +246,6 @@ def main() -> int:
             failures.append(
                 f"{path.relative_to(TEMPLATES)}: foundation.enabled=false でも foundation scripts パスを案内している"
             )
-
-    def _render_verify_steps(
-        build: list[str],
-        lint: list[str],
-        test: list[str],
-        gen: list[str] | None = None,
-    ) -> str:
-        return genlib.render(
-            quality_gate,
-            {
-                "foundation": {"enabled": False},
-                "project": {"tech_stack_design_filename": "TECH.md"},
-                "tech_contract": {
-                    "quality_gate": {
-                        "gen": {"argv": gen if gen is not None else ["true"]},
-                        "build": {"argv": build},
-                        "lint": {"argv": lint},
-                        "test": {"argv": test},
-                    },
-                },
-            },
-        )
-
-    try:
-        with tempfile.TemporaryDirectory(prefix="consumer-quality-gate-make-") as temp_dir:
-            root = Path(temp_dir)
-            log = root / "steps.log"
-            makefile = root / "Makefile"
-            gate = root / "bin" / "quality-gate"
-            gate.parent.mkdir()
-
-            makefile.write_text(
-                "lint:\n"
-                f"\tprintf 'lint\\n' >> {log}\n"
-                "test:\n"
-                f"\tprintf 'test\\n' >> {log}\n",
-                encoding="utf-8",
-            )
-            gate.write_text(
-                _render_verify_steps(["make", "build"], ["make", "lint"], ["make", "test"]),
-                encoding="utf-8",
-            )
-            gate.chmod(0o755)
-            skipped = subprocess.run(
-                [str(gate), "verify"], cwd=root, capture_output=True, text=True, check=False
-            )
-            skipped_log = log.read_text(encoding="utf-8") if log.exists() else ""
-            if (
-                skipped.returncode != 0
-                or "SKIP: make target 'build'" not in skipped.stdout
-                or skipped_log != "lint\ntest\n"
-            ):
-                failures.append(
-                    "bin/quality-gate: 無い make ターゲットを省略できていない "
-                    f"(exit {skipped.returncode}, log={skipped_log!r}): "
-                    f"{skipped.stdout}{skipped.stderr}"
-                )
-
-            log.unlink(missing_ok=True)
-            makefile.unlink()
-            no_makefile = subprocess.run(
-                [str(gate), "verify"], cwd=root, capture_output=True, text=True, check=False
-            )
-            if no_makefile.returncode != 0 or no_makefile.stdout.count("SKIP:") != 3:
-                failures.append(
-                    "bin/quality-gate: Makefile 自体が無い場合をターゲット不在として省略できていない "
-                    f"(exit {no_makefile.returncode}): "
-                    f"{no_makefile.stdout}{no_makefile.stderr}"
-                )
-
-            log.unlink(missing_ok=True)
-            makefile.write_text(
-                "build:\n"
-                f"\tprintf 'build\\n' >> {log}\n"
-                "\texit 1\n"
-                "lint:\n"
-                f"\tprintf 'lint\\n' >> {log}\n",
-                encoding="utf-8",
-            )
-            failed = subprocess.run(
-                [str(gate), "verify"], cwd=root, capture_output=True, text=True, check=False
-            )
-            failed_log = log.read_text(encoding="utf-8") if log.exists() else ""
-            if failed.returncode == 0 or failed_log != "build\n" or "SKIP:" in failed.stdout:
-                failures.append(
-                    "bin/quality-gate: 実在ターゲットの失敗で停止できていない "
-                    f"(exit {failed.returncode}, log={failed_log!r}): "
-                    f"{failed.stdout}{failed.stderr}"
-                )
-
-            log.unlink(missing_ok=True)
-            makefile.write_text(
-                "build: missing-dep\n"
-                f"\tprintf 'build\\n' >> {log}\n",
-                encoding="utf-8",
-            )
-            dependency = subprocess.run(
-                [str(gate), "verify"], cwd=root, capture_output=True, text=True, check=False
-            )
-            if dependency.returncode == 0 or "SKIP:" in dependency.stdout:
-                failures.append(
-                    "bin/quality-gate: 依存欠落をターゲット不在として省略した "
-                    f"(exit {dependency.returncode}): {dependency.stdout}{dependency.stderr}"
-                )
-
-            # 単体サブコマンド（gen / build / lint / test）も、対象 make ターゲットが
-            # 無ければエラーにせず SKIP して exit 0 とする。実在して失敗した段は失敗のまま。
-            gate.write_text(
-                _render_verify_steps(
-                    ["make", "build"],
-                    ["make", "lint"],
-                    ["make", "test"],
-                    gen=["make", "gen"],
-                ),
-                encoding="utf-8",
-            )
-            gate.chmod(0o755)
-            log.unlink(missing_ok=True)
-            makefile.write_text(
-                "lint:\n"
-                "\texit 1\n",
-                encoding="utf-8",
-            )
-            for sub in ("gen", "build", "test"):
-                single = subprocess.run(
-                    [str(gate), sub], cwd=root, capture_output=True, text=True, check=False
-                )
-                if single.returncode != 0 or f"SKIP: make target '{sub}'" not in single.stdout:
-                    failures.append(
-                        f"bin/quality-gate {sub}: 無い make ターゲットを SKIP して exit 0 にできていない "
-                        f"(exit {single.returncode}): {single.stdout}{single.stderr}"
-                    )
-            single_failed = subprocess.run(
-                [str(gate), "lint"], cwd=root, capture_output=True, text=True, check=False
-            )
-            if single_failed.returncode == 0 or "SKIP:" in single_failed.stdout:
-                failures.append(
-                    "bin/quality-gate lint: 実在ターゲットの失敗を省略した "
-                    f"(exit {single_failed.returncode}): {single_failed.stdout}{single_failed.stderr}"
-                )
-
-            makefile.unlink()
-            for sub in ("gen", "build", "lint", "test"):
-                single_no_makefile = subprocess.run(
-                    [str(gate), sub], cwd=root, capture_output=True, text=True, check=False
-                )
-                if (
-                    single_no_makefile.returncode != 0
-                    or f"SKIP: make target '{sub}'" not in single_no_makefile.stdout
-                ):
-                    failures.append(
-                        f"bin/quality-gate {sub}: Makefile 自体が無い場合を SKIP して exit 0 にできていない "
-                        f"(exit {single_no_makefile.returncode}): "
-                        f"{single_no_makefile.stdout}{single_no_makefile.stderr}"
-                    )
-    except (OSError, genlib.RenderError) as exc:
-        failures.append(f"bin/quality-gate: make ターゲット省略の検証不能: {exc}")
 
     if failures:
         for item in failures:

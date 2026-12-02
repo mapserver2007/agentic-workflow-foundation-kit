@@ -1,7 +1,7 @@
 """承認済み tech_contract から resolved manifest への決定論投影。"""
 from __future__ import annotations
 
-import shlex
+import json
 from pathlib import Path
 
 import tech_contract as tc  # noqa: E402
@@ -17,35 +17,19 @@ def gate_command_for_profile(profile: str) -> str:
     )
 
 
-def _require_gen_artifact_paths(contract: dict) -> list[str]:
-    quality = contract.get("quality_gate")
-    if not isinstance(quality, dict):
-        raise tc.SchemaError("tech_contract.quality_gate が不正です")
-    if "gen_artifact_paths" not in quality:
-        raise tc.SchemaError("tech_contract.quality_gate.gen_artifact_paths が必須です")
-    paths = quality["gen_artifact_paths"]
-    if not isinstance(paths, list) or not all(isinstance(p, str) for p in paths):
-        raise tc.SchemaError("tech_contract.quality_gate.gen_artifact_paths は文字列配列が必要です")
-    return list(paths)
-
-
 def project_quality_gate(contract: dict) -> dict:
+    """`project.quality_gate` への投影。selector である profile だけを書く。
+
+    段ごとの argv は、`bin/quality-gate` が実行時に読む設定（`quality_gate_runtime_from_contract`）へ
+    投影する。生成物のパス（旧 gen_artifact_paths）は廃止した（ADR-0001）。
+    """
     classification = contract.get("classification") or {}
     profile = classification.get("profile")
     if profile not in {"foundation", "application"}:
         raise tc.SchemaError(
             "classification.profile は foundation または application が必要です"
         )
-    quality = contract.get("quality_gate") or {}
-    result = {"profile": profile}
-    for gate in ("gen", "build", "lint", "test"):
-        item = quality.get(gate) or {}
-        argv = item.get("argv")
-        if not isinstance(argv, list) or not argv:
-            raise tc.SchemaError(f"tech_contract.quality_gate.{gate}.argv が不正です")
-        result[f"{gate}_cmd"] = shlex.join(argv)
-    result["gen_artifact_paths"] = _require_gen_artifact_paths(contract)
-    return result
+    return {"profile": profile}
 
 
 def coderabbit_from_contract(contract: dict) -> dict:
@@ -65,12 +49,39 @@ def domain_docs_from_contract(contract: dict) -> dict:
     return dict(resolved)
 
 
-def quality_gate_contract_from_contract(contract: dict) -> dict:
-    quality = contract.get("quality_gate") or {}
-    return {
-        gate: list((quality.get(gate) or {}).get("contract", []))
-        for gate in ("gen", "build", "lint", "test")
-    }
+# bin/quality-gate が実行時に読む設定（ADR-0001）。段ごとの argv を承認済み contract から写す。
+# gen だけが任意で、contract に無ければ設定にも書かない（実行時は SKIP になる）。
+QUALITY_GATE_RUNTIME_STAGES = ("gen", "build", "lint", "test")
+QUALITY_GATE_RUNTIME_OPTIONAL = frozenset({"gen"})
+QUALITY_GATE_RUNTIME_DEFAULT_WORK_TREE = "."
+
+
+def render_quality_gate_runtime_yaml(stages: dict, work_tree: str = QUALITY_GATE_RUNTIME_DEFAULT_WORK_TREE) -> str:
+    """設定ファイル本体（YAML）を描画する。スカラは JSON 文字列として書き、quote の逃しを避ける。"""
+    lines = ["quality_gate:", f"  work_tree: {json.dumps(work_tree, ensure_ascii=False)}"]
+    for stage in QUALITY_GATE_RUNTIME_STAGES:
+        argv = stages.get(stage)
+        if argv is None:
+            continue
+        lines.append(f"  {stage}:")
+        lines.extend(f"    - {json.dumps(arg, ensure_ascii=False)}" for arg in argv)
+    return "\n".join(lines)
+
+
+def quality_gate_runtime_from_contract(contract: dict) -> dict:
+    quality = contract.get("quality_gate")
+    if not isinstance(quality, dict):
+        raise tc.SchemaError("tech_contract.quality_gate が不正です")
+    stages: dict = {}
+    for stage in QUALITY_GATE_RUNTIME_STAGES:
+        item = quality.get(stage)
+        if item is None and stage in QUALITY_GATE_RUNTIME_OPTIONAL:
+            continue
+        argv = (item or {}).get("argv") if isinstance(item, dict) else None
+        if not isinstance(argv, list) or not argv or not all(isinstance(a, str) and a for a in argv):
+            raise tc.SchemaError(f"tech_contract.quality_gate.{stage}.argv が不正です")
+        stages[stage] = list(argv)
+    return {"yaml": render_quality_gate_runtime_yaml(stages)}
 
 
 def _dot_dir_from_rel(rel: str) -> str | None:
@@ -139,7 +150,7 @@ def apply_contract_projection(manifest: dict, root_manifest_path: str) -> dict:
     merged["project"] = project
     merged["coderabbit"] = coderabbit_from_contract(contract)
     merged["domain_docs"] = domain_docs_from_contract(contract)
-    merged["quality_gate_contract"] = quality_gate_contract_from_contract(contract)
+    merged["quality_gate_runtime"] = quality_gate_runtime_from_contract(contract)
     session = dict(merged.get("session") or {})
     verification = dict(session.get("verification") or {})
     verification["gate_command"] = gate_command_for_profile(project["quality_gate"]["profile"])

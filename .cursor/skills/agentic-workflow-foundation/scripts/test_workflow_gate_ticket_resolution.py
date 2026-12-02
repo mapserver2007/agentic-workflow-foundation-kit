@@ -35,7 +35,6 @@ def _stage_gate(tmp: Path, ticket_format: object, ticket_example: object) -> Pat
     gate_dir.mkdir(parents=True)
     manifest = load_manifest(str(FOUNDATION / "manifest.yaml"))
     manifest["project"]["quality_gate"]["profile"] = "foundation"
-    manifest["project"]["quality_gate"]["gen_artifact_paths"] = []
     manifest["agent_workflow"]["ticket"]["format"] = ticket_format
     manifest["agent_workflow"]["ticket"]["example"] = ticket_example
 

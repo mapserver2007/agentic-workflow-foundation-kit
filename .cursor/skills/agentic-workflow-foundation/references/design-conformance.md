@@ -66,10 +66,10 @@ consumer 経路でも引き続き失敗とする。
 
 ### docs/QUALITY_GATE.md（unified §9 / exit code）
 - `exit code`: 3段階（0/1/2）の定義。
-- `G-GEN`: OpenAPI 由来の生成を `G-BUILD` から分離し、開発中の自動生成 / 生成物差分確認を独立して扱うこと（合格条件は exit 0 かつ生成物差分なし=コミット済み）。
+- `G-GEN`: OpenAPI 由来の生成を `G-BUILD` から分離し、開発中の自動生成 / 生成物差分確認を独立して扱うこと（合格条件は exit 0 かつ gen の前後で作業ツリーが変わらない=冪等。ADR-0001）。
 - `Hook`: §2.1 Deterministic 強制範囲。根拠列・`gh api` 書込/`gh pr comment` 等の ask 行・二段階フェイル戦略（deny=フェイルクローズ / それ以外=フェイルオープン）を含むこと。
 - `リンク衛生`: 原則5 コンテキスト保護。
-- `quality gate backend contract`: 承認済み `tech_contract.quality_gate` から導出された G-* backend argv とセマンティクスを、`package.json` の有無に依存せず復元できること。
+- `品質ゲートの契約（入口・実体・中身）`: 各段（gen / build / lint / test / verify）の一般的な契約を、技術スタックに依存しない文言で復元できること。実体（段ごとの argv）は `.cursor/quality-gate/config.yaml` が持ち、`bin/quality-gate` が実行時に読むこと（ADR-0001）。
 - `検査 ID`: §1.4 スクリプト実装ゲートの安定検査 ID 命名規約（`G-{GATE}-{CATEGORY}-{NNN}`）。BAS Finding Code 79 種体系は採用せず軽量 ID 運用に留めること（`framework.accd_axes[B].not_adopted` の死守）。
 - `セッション開始ゲート`: §1.5 クロスセッション整合性検査（handoff 未消費 / 追跡ドキュメント停滞 / agent_workflow 有効時の reports archive 取り残し・reports 停滞）の定義と検査 ID を含むこと。
 - `フェーズ境界`: §3 追跡ドキュメント（`tracking_artifact`）ライフサイクルの各境界に出口/入口条件と出口検査を割り当てること。専用 `gate-*.py` は持たず既存ゲート + Advisory ループで運用する軽量実装であること。
@@ -216,14 +216,16 @@ Phase 1.68 で `provision_runtime --apply` が materialize する `package.json`
 - **read-only preflight**: preflight は subprocess を起動せず、宣言的 check（`installed-marker` / `absent-marker` / `json-value-pattern` / `state-digests` / lockfile-present 等）のみ。`installed-marker` は `validation` 成功時のみ package coverage として扱い、schema が `covers_packages` exact cover を検証する。
 - **writes → ignore 投影**: `contract_projection.project_ignore_dirs` が `writes` / postcondition `marker` の先頭ドットディレクトリだけを `project.ignore_dirs` へ投影し、`.gitignore` managed ブロックが消費する。ルート直下ファイルと技術名推論は対象外。`.cursorignore` には投影しない。
 
-## 設計判断: quality_gate_contract の非永続化（D-SOT / D-QUALITY）
+## 設計判断: 品質ゲートの実体を実行時設定へ投影し、Meta 層を技術非依存にする（D-ARCH / D-SOT / D-QUALITY / ADR-0001）
 
-`quality_gate_contract`（quality gate backend contract の具体文言）は **root `manifest.yaml` に永続化しない**。
+Meta 層の生成物は、技術ブループリントが Go でも TypeScript でも変わらず、かつ正しいままである（不変性テスト `test_meta_invariance.py` が検査する）。品質ゲートの実体（段ごとの argv）は、Meta 層のスクリプトや文書へ埋め込まず、`.cursor/quality-gate/config.yaml` へ投影して `bin/quality-gate` が実行時に読む。
 
-- **SoT**: 承認済み `tech_contract.quality_gate`。同一契約なら同一出力となる。
-- **描画経路**: Phase 2 generate 直前に `run_resolved_engine.py` が承認済み contract の値を一時 resolved manifest へ overlay 注入し、`docs/QUALITY_GATE.md` 等へ展開する。
-- **Phase 1.65 の責務**: `project.quality_gate.*_cmd`（抽象 backend）と `session.verification.gate_command` のみ root へ書き込む。移行時は既存 root の `quality_gate_contract` ブロックを削除する。
-- **Follow-up**: なし（loop 4 で `gen_artifact_paths` を `tech_contract.quality_gate` へ統一済み）。
+- **SoT**: 承認済み `tech_contract.quality_gate`。同一契約なら同一出力となる。設定ファイルは projection であり、SoT ではない。
+- **描画経路**: Phase 2 generate 直前に `run_resolved_engine.py` が承認済み contract から `quality_gate_runtime`（設定本体の YAML 文字列）を一時 resolved manifest へ overlay 注入し、`.cursor/quality-gate/config.yaml` へ展開する。`quality_gate_runtime` は root に永続化しない。
+- **Phase 1.65 の責務**: `project.quality_gate.profile` と `session.verification.gate_command` のみ root へ書き込む。移行時は既存 root の `*_cmd`・`gen_artifact_paths`・`quality_gate_contract` を除去する。
+- **段の規則**: gen は任意（argv が未定義なら SKIP）、build / lint / test は必須（未定義なら exit 2）。実行ファイルが無ければ exit 2、コマンドが失敗すれば exit 1。make の target の有無を探る判定は廃止した。
+- **G-GEN**: `gen_artifact_paths` を廃止し、gen の前後で作業ツリーの tree ハッシュが変わらないことを検査する（`workflow-gate.sh step4`）。
+- **契約文言**: `docs/QUALITY_GATE.md` には、各段の一般的な契約だけを書く。コマンドも、ブループリントの節番号の参照も書かない。`tech_contract.quality_gate.<段>.contract` は人間向けの根拠メモで、Meta 層へは投影しない。
 
 ## 設計判断: 承認済み tech_contract の consumer 境界（ADR-0002）
 
@@ -269,7 +271,7 @@ fallback を持たない。
 `outputs[]`（生成カタログ）は **seed manifest が単一 SoT** であり、root manifest には保持しない。
 
 - **根拠**: `resolved_manifest()` は seed を基底にし、root からは `ROOT_OVERLAY_KEYS` のみ overlay する。`outputs` は `ROOT_OVERLAY_KEYS` に含まれず、非テストの全スクリプトに root `outputs` の消費者が存在しない。root に複製しても生成に使われない死蔵であり、drift 源になる。
-- **bootstrap の責務**: 新規 root 生成時は seed から `outputs` / `quality_gate_contract` を除去して書き出す。既存 root からも framework 同期後に同ブロックを除去する。
+- **bootstrap の責務**: 新規 root 生成時は seed から `outputs` / `quality_gate_runtime` / 廃止済みの旧 `quality_gate_contract` を除去して書き出す。既存 root からも framework 同期後に同ブロックを除去する。
 
 ## 設計判断: フェーズ境界 / セッション開始ゲートの実装層（D-QUALITY）
 

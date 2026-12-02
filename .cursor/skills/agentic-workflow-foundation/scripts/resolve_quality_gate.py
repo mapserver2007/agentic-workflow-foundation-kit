@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""承認済み tech_contract から G-* と quality gate backend contract を投影する（Phase 1.65）。"""
+"""承認済み tech_contract から G-*（profile と gate_command）を root manifest へ投影する（Phase 1.65）。
+
+段ごとの argv は root manifest へ書かず、`bin/quality-gate` が実行時に読む設定
+（`.cursor/quality-gate/config.yaml`）へ生成時に投影する（ADR-0001）。
+"""
 from __future__ import annotations
 
 import argparse
@@ -20,7 +24,6 @@ if HERE not in sys.path:
 import genlib  # noqa: E402
 import tech_contract as tc  # noqa: E402
 from contract_projection import (  # noqa: E402
-    _require_gen_artifact_paths,
     gate_command_for_profile,
     project_quality_gate,
 )
@@ -39,7 +42,7 @@ def _yaml_quote(value: str) -> str:
     return '"' + s + '"'
 
 
-def _resolve(manifest_path: str, has_gen_paths: bool):
+def _resolve(manifest_path: str):
     try:
         path = Path(manifest_path)
         design_doc = tc.resolve_design_doc(path)
@@ -56,20 +59,15 @@ def _resolve(manifest_path: str, has_gen_paths: bool):
         re.error,
     ) as exc:
         return "FATAL", str(exc)
-    quality = contract.get("quality_gate")
-    if not isinstance(quality, dict):
+    if not isinstance(contract.get("quality_gate"), dict):
         return "FATAL", "tech_contract.quality_gate が不正です"
     try:
-        paths = _require_gen_artifact_paths(contract)
+        gate_values = project_quality_gate(contract)
     except tc.SchemaError as exc:
         return "FATAL", str(exc)
-    if not has_gen_paths and "gen_artifact_paths" not in quality:
-        return "FATAL", "tech_contract.quality_gate.gen_artifact_paths が欠落しています"
-    gate_cmds = project_quality_gate(contract)
     return {
-        "quality_gate": gate_cmds,
-        "gate_command": gate_command_for_profile(gate_cmds["profile"]),
-        "contract": {gate: quality[gate].get("contract", []) for gate in ("gen", "build", "lint", "test")},
+        "quality_gate": gate_values,
+        "gate_command": gate_command_for_profile(gate_values["profile"]),
     }, None
 
 
@@ -148,12 +146,6 @@ def _quality_gate_block(values):
     return [
         "  quality_gate:",
         f"    profile: {_yaml_quote(values['profile'])}",
-        f"    gen_cmd: {_yaml_quote(values['gen_cmd'])}",
-        f"    build_cmd: {_yaml_quote(values['build_cmd'])}",
-        f"    lint_cmd: {_yaml_quote(values['lint_cmd'])}",
-        f"    test_cmd: {_yaml_quote(values['test_cmd'])}",
-        "    gen_artifact_paths:",
-        *[f"      - {_yaml_quote(path)}" for path in values["gen_artifact_paths"]],
     ]
 
 
@@ -175,7 +167,7 @@ def _render_manifest(content: str, resolved: dict) -> str:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
-        description="承認済み tech_contract から G-* と quality gate backend contract を投影する"
+        description="承認済み tech_contract から G-*（profile と gate_command）を root manifest へ投影する"
     )
     parser.add_argument("--manifest", default=DEFAULT_MANIFEST)
     parser.add_argument("--check", action="store_true")
@@ -192,10 +184,7 @@ def main(argv=None) -> int:
 
     with open(args.manifest, "r", encoding="utf-8") as f:
         content = f.read()
-    has_gen_paths = bool(
-        re.search(r"^\s+gen_artifact_paths:", content.split("tech_contract:", 1)[-1], re.MULTILINE)
-    )
-    resolved, reason = _resolve(args.manifest, has_gen_paths)
+    resolved, reason = _resolve(args.manifest)
     if resolved == "FATAL":
         _out("ERROR", reason)
         return 2
@@ -205,12 +194,11 @@ def main(argv=None) -> int:
 
     new_content = _render_manifest(content, resolved)
     changed = new_content != content
-    contract_count = sum(len(v) for v in resolved["contract"].values())
 
     if args.check:
         _out(
             "INFO",
-            f"G-* 解決結果: {resolved['gate_command']} / contract {contract_count} 行（compose のみ・非永続）"
+            f"G-* 解決結果: {resolved['gate_command']}（profile のみ root へ反映）"
             f" / manifest 書き換え{'あり' if changed else 'なし'}（--check）",
         )
         return 0
@@ -219,7 +207,7 @@ def main(argv=None) -> int:
             f.write(new_content)
     _out(
         "PASS",
-        f"G-* を root manifest へ反映（contract {contract_count} 行は compose のみ・非永続）"
+        f"G-* を root manifest へ反映（profile と gate_command のみ。段ごとの argv は実行時設定へ投影）"
         f"（{'更新あり' if changed else '更新なし=冪等'}）",
     )
     return 0

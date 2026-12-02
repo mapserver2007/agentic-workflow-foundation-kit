@@ -377,9 +377,9 @@ coderabbit:
       instructions: "manifest.yaml は Agentic Workflow 基盤の Source of Truth です。変更が下流の生成物に正しく反映されるか確認してください。"
 
 # ------------------------------------------------------------
-# (2e) quality_gate_contract — seed の schema-default（root 非永続）
+# (2e) quality_gate_runtime — seed の schema-default（root 非永続。下の quality_gate_runtime ブロック）
 #   承認済み tech_contract が決定論的な consumer 入力となる。
-#   tech_contract は root manifest へ pin するが、本ブロック自体は生成時だけ一時 overlay 注入する。
+#   tech_contract は root manifest へ pin するが、投影結果は生成時だけ一時 overlay 注入する。
 #   seed にはテンプレート展開用の空構造を schema-default として保持する。
 # ------------------------------------------------------------
 # (2d-2) domain_docs — Phase 1.67 で承認済み tech_contract から投影されるフィールド。
@@ -397,11 +397,10 @@ domain_docs:
   api_sections:
   workflow_sections:
 
-quality_gate_contract:
-  gen:
-  build:
-  lint:
-  test:
+# bin/quality-gate が実行時に読む設定の本体（YAML 文字列）。承認済み tech_contract から投影する（ADR-0001）。
+# seed にはテンプレート展開用の空構造を schema-default として保持し、root には複製しない。
+quality_gate_runtime:
+  yaml:
 
 # ------------------------------------------------------------
 # (2f) code_review — agent-code-review スキル（オプション生成）
@@ -899,7 +898,7 @@ outputs:
       - "G-GEN"
       - "Hook"
       - "リンク衛生"
-      - "quality gate backend contract"
+      - "品質ゲートの契約（入口・実体・中身）"
       - "検査 ID"
       - "セッション開始ゲート"
       - "計画ライフサイクルゲート"
@@ -1506,6 +1505,26 @@ outputs:
       - "build"
       - "lint"
       - "test"
+  # quality-gate の実行部（常時生成・必須）。argv を設定ファイルから読み、シェルを経由せずに実行する。
+  - path: bin/_quality-gate-run.py
+    template: bin/_quality-gate-run.py.template
+    mode: render
+    executable: true
+    required_sections:
+      - "quality-gate"
+      - "run_stage"
+      - "work-tree"
+  # quality-gate の実行時設定（常時生成・必須）。承認済み tech_contract から投影する。
+  # `.cursor/` 直下にはファイルを置かないため、サブディレクトリ `quality-gate/` に置く。
+  - path: .cursor/quality-gate/config.yaml
+    template: quality-gate-config.yaml.template
+    mode: render
+    required_sections:
+      - "quality_gate:"
+      - "work_tree:"
+      - "build:"
+      - "lint:"
+      - "test:"
   # project-setup wrapper（feature: foundation で条件生成）。
   # provision_runtime.py に依存するため foundation.enabled: false では生成しない。
   - path: bin/project-setup
@@ -2041,20 +2060,13 @@ project:
     - "冪等性と Source of Truth 一元化（manifest → 出力）を最優先する"
     - "出力ファイルの直接編集ではなく manifest/templates 経由の再生成で変更する"
     - "仕様は docs(SoT)で裏取りし、推測で断定しない（BAS Humble）"
-  # 承認済み tech_contract.quality_gate から Phase 1.65 が決定論的に投影する。
-  # G-* の canonical backend argv と backend contract は同じ契約から展開する。
+  # 承認済み tech_contract.classification から Phase 1.65 が決定論的に投影する。
+  # 段ごとの argv は root へ書かず、bin/quality-gate が実行時に読む設定
+  # （.cursor/quality-gate/config.yaml）へ生成時に投影する（ADR-0001）。
   # 技術名の推論や package.json の script 検出は行わない。
   quality_gate:
     # 単一 selector。foundation は kit 自己検証、application は下流 G-* を選ぶ。
     profile: "application"
-    gen_cmd: "[要確認] Phase 1.65 で導出"
-    build_cmd: "[要確認] Phase 1.65 で導出"
-    lint_cmd: "[要確認] Phase 1.65 で導出"
-    test_cmd: "[要確認] Phase 1.65 で導出"
-    # G-GEN porcelain チェック対象パス（決定 10）。
-    # gen_cmd 実行後 git status --porcelain -- <paths> で差分を検査する。
-    # 未定義（キー不在）= exit 2（安全側フォールバック禁止）。空リスト = gen 不要（スキップ）。
-    gen_artifact_paths:
     gate_command: "bin/quality-gate verify"
     # 任意。PO が「不要」なら [要確認] のままスキップ可
     extra:
