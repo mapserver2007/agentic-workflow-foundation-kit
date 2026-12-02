@@ -74,17 +74,24 @@ run_logged() {
 
 # G-GEN（冪等性検査）用: 作業ツリーの内容を tree ハッシュにする。
 # 一時 index と一時 object ディレクトリを使うため、リポジトリの index・object・作業ツリーを変更しない。
-# 既存の object は GIT_ALTERNATE_OBJECT_DIRECTORIES で参照する。.gitignore 対象は含まれない。
+# 既存の object は GIT_ALTERNATE_OBJECT_DIRECTORIES で参照する。
+# 追跡済みのファイルは .gitignore に一致しても含める。.gitignore に一致する未追跡のファイルは含まれない。
 # 用法: ggen_tree_hash <work-tree> <scratch-dir> <name>
 ggen_tree_hash() {
-  local work_tree="$1" scratch="$2" name="$3" common_dir
+  local work_tree="$1" scratch="$2" name="$3" common_dir repo_root
   common_dir="$(cd "$work_tree" && cd "$(git rev-parse --git-common-dir)" && pwd)" || return 2
   mkdir -p "$scratch/objects" || return 2
   (
     cd "$work_tree" || exit 2
+    # 空の一時 index へ git add -A するだけだと、.gitignore に一致する追跡済みの生成物が
+    # 未追跡扱いで除外され、gen がその内容を変えても前後の tree が一致してしまう。
+    # そこで、追跡済みのエントリを先に一時 index へ取り込んでから作業ツリーを反映する。
+    repo_root="$(git rev-parse --show-toplevel)" || exit 2
+    git ls-files --stage --full-name -z > "$scratch/tracked-$name" || exit 2
     export GIT_INDEX_FILE="$scratch/index-$name"
     export GIT_OBJECT_DIRECTORY="$scratch/objects"
     export GIT_ALTERNATE_OBJECT_DIRECTORIES="$common_dir/objects"
+    git -C "$repo_root" update-index -z --index-info < "$scratch/tracked-$name" || exit 2
     git add -A -- . >/dev/null 2>&1 || exit 2
     git write-tree
   )

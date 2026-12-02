@@ -496,9 +496,9 @@ root `manifest.yaml` は対象プロジェクトの正式 project manifest で�
 
 ## 前提条件
 
-- Python 3（生成・監査エンジンは標準ライブラリのみ）
+- Python 3.9 以上（生成・監査エンジンは標準ライブラリのみ）
 - 言語固有のツール（toolchain）は kit 共通の前提に含めない。承認済み契約が必要とするツールは、契約の preflight と `bin/project-setup` が案内する
-- PyYAML（`agent_workflow.enabled: true` で step artifact ゲートを使う場合）
+- PyYAML（`application` profile で生成される `bin/quality-gate` が実行時設定 `quality-gate.yaml` を読むために必須。`agent_workflow.enabled: true` の step artifact ゲートでも使う。生成・監査エンジン自体は不要）
 - `git`
 - `jq`（Hook 実行時を推奨。未インストール時は fail-open）
 - `gh`（GitHub 連携スキル使用時を推奨）

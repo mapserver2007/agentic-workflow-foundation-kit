@@ -515,6 +515,35 @@ def test_g_gen_idempotence_from_outside_cwd() -> None:
                 assert not gate_test_log.exists()
 
 
+def test_g_gen_detects_change_of_tracked_ignored_artifact() -> None:
+    """追跡済みの生成物が .gitignore に一致していても、gen による変化を検出する。
+
+    空の一時 index に git add -A するだけだと、ignore に一致する追跡済みファイルは
+    未追跡扱いで除外され、gen が内容を変えても前後の tree が一致して誤って PASS する。
+    """
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        _, gate_test_log = _stage_gate(tmp, "application")
+        _write_stubs(tmp)
+        gate = _render_application_gen_gate(tmp)
+        # gen の生成物（generated/artifact.txt）を、.gitignore に一致させたうえで追跡済みにする
+        artifact = tmp / "generated" / "artifact.txt"
+        artifact.parent.mkdir()
+        artifact.write_text("committed\n", encoding="utf-8")
+        with (tmp / ".gitignore").open("a", encoding="utf-8") as handle:
+            handle.write("generated/\n")
+        _git(tmp, "add", ".gitignore")
+        _git(tmp, "add", "-f", "generated/artifact.txt")
+        _git(tmp, "commit", "-m", "tracked but ignored artifact")
+        report = _setup_report(tmp, "g-gen-tracked-ignored")
+        result = _run(gate, (str(report),), {"STUB_GEN_MUTATE": "1"}, _outside_cwd(tmp))
+        output = result.stdout + result.stderr
+        assert result.returncode == 1, output
+        assert "作業ツリーが変化しました" in output, output
+        assert "generated/artifact.txt" in output, output
+        assert not gate_test_log.exists()
+
+
 def test_g_gen_fatal_when_quality_gate_config_missing() -> None:
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
@@ -566,6 +595,7 @@ def main() -> int:
         test_json_mode_keeps_gate_result_on_stdout,
         test_space_json_format_is_accepted_and_forwarded,
         test_g_gen_idempotence_from_outside_cwd,
+        test_g_gen_detects_change_of_tracked_ignored_artifact,
         test_g_gen_fatal_when_quality_gate_config_missing,
         test_json_argument_failure_keeps_stdout_empty,
     ]

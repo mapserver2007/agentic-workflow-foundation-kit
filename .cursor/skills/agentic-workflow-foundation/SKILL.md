@@ -88,7 +88,7 @@ seed schema/default(.cursor/skills/agentic-workflow-foundation/manifest.yaml + t
 | `scripts/run_resolved_engine.py` | immutable design docs + seed manifest + root `manifest.yaml` の per-project 値から一時 resolved skill-dir を作り、engine を呼び出す stateless resolver。`bootstrap` サブコマンドで root `manifest.yaml` の `framework:` ブロックを seed から単一 SoT として生成/同期する |
 
 > 生成エンジン（`generate.py` / `audit.py` / `genlib.py`）は本スキルには含まれず、[`agentic-workflow-engine`](../agentic-workflow-engine/SKILL.md) が提供する。engine は統一設計書や root `manifest.yaml` を直接読まず、渡された一時 skill-dir の `manifest.yaml + templates/` だけを決定論変換する。
-> 依存: Python 3.9 以上（標準ライブラリのみ、PyYAML 不要）。Hook 実行時は `jq` を推奨（未インストール時はフェイルオープン）。
+> 依存: Python 3.9 以上（本スキルと engine のスクリプトは標準ライブラリのみ、PyYAML 不要。ただし生成される `bin/quality-gate`（`application` profile）と step artifact ゲートは実行時に PyYAML を使う）。Hook 実行時は `jq` を推奨（未インストール時はフェイルオープン）。
 >
 > Python runtime contract: Python 3.9 以上。生成する Python スクリプトで PEP 604 (`X | Y`) や built-in generics (`list[str]` 等) を使う場合は、全 `*.py.template` 先頭に `from __future__ import annotations` を置く。
 
@@ -370,7 +370,7 @@ python3 "$TC" --design-doc "$DESIGN" apply --preimage "$pre"   # 承認は「tec
 - **`quality_gate` の器（`vessel`）**: `application` プロファイルでは、各段の `argv` が指す入口（器）が実在しないと `bin/quality-gate` は実行時に失敗する。そこで foundation が器を実装する。**中身（何を実行するか）は書かない。入口だけ作る。** kit はビルド方式を知らない。方式の選択は契約が持つ。
   1. **方式はブループリントに従う**。ビルド・生成・テストの方式を述べた節（見出し名）を読み、その方式が入口を置く場所（ビルド定義ファイル、パッケージ宣言ファイルなど）を決める。方式を kit 側で決めない。節の見出し名を、その action の `evidence_ref` に書く。
   2. 入口を作る action を `runtime_materialization.actions` に書き、各段の `vessel` にその `target` を書く（`provisioning.policy: explicit`）。`vessel` は、器に使える kind（`owned-text-block` / `json-key-default` / `create-if-missing`）の action の `target` でなければならない。入口は `gen` / `build` / `lint` / `test` の**4段すべて**に置く（`gen` も省略しない）。未宣言の段があると `validate` が `WARN:` で報告する。
-  3. **kind の選び方**。入口が、定義を並べるテキストファイルに置かれる方式なら `owned-text-block`。宣言ファイルの JSON キーに置かれる方式なら `json-key-default`。入口を専用ファイルとして丸ごと新規に作るだけでよい方式なら `create-if-missing`（`conflict_policy: merge_owned`。ファイルが既にあれば何もしない）。`owned-text-block` / `json-key-default` は、ファイルが既に存在していても、利用者の既存の記述・値を変更せずに足りない入口だけを足す。
+  3. **kind の選び方**。入口が、定義を並べるテキストファイルに置かれる方式なら `owned-text-block`。宣言ファイルの JSON キーに置かれる方式なら `json-key-default`。入口を専用ファイルとして丸ごと新規に作るだけでよい方式なら `create-if-missing`（`conflict_policy: merge_owned`。ファイルが既にあれば何もしない）。`owned-text-block` / `json-key-default` は、ファイルが既に存在していても、利用者の既存の記述・値を変更せずに足りない入口だけを足す。いずれの kind も、新規に作るファイルへ実行ビットは付けない（既存ファイルの mode は保つ）。そのため、器のスクリプトを `argv[0]` に直接指定（例: `./scripts/build.sh`）せず、argv の先頭にはツールかインタプリタを置く。実行ビットが無いと、`bin/quality-gate` は実行時に exit 2（コマンドを起動できません）になる。
   4. **`owned-text-block`**: 管理ブロックを `comment_prefix`（その方式のコメント記号）と `block_id` で囲んで追記する。段ごとの `entries[]` に、入口の `name`、実装済み判定の `defined_pattern`、スタブの `content` を書く。`defined_pattern` は、利用者が自分で定義した入口を、管理ブロックの外から見つける正規表現で、空の内容に一致してはならない。ブロック外に実装が見つかった `entry` は次回の apply でブロックから除かれ、実装が上書きされることはない。全て実装済みならブロックごと消える。
   5. **スタブは fail-closed**。終了コードが 0 以外で、「未実装」と分かるメッセージを出すだけにする。これにより foundation 自体は失敗せず（foundation 側は入口を実行しない）、実装の品質検証（`bin/quality-gate verify`）のときだけ、未実装の段が失敗する。
   6. スタブの `content`・`defined_pattern` に、版の数値と、言語・ツール固有の値を書かない。

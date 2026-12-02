@@ -9,6 +9,7 @@ ADR-0001 後の契約:
 """
 from __future__ import annotations
 
+import copy
 import os
 import subprocess
 import sys
@@ -97,8 +98,10 @@ def main() -> int:
         design = root / "docs" / "TECH.md"
         loaded = tc.load_approved(manifest, design)
 
+        # _bare_contract は浅いコピーのため、各ケースの変更が loaded や後続ケースへ波及しないよう
+        # 変更前に deepcopy する（波及すると先に「廃止」で弾かれ、必須段の検査に到達しない）。
         # gen_artifact_paths は廃止された: 契約に書くと schema 違反になる
-        bare = tc._bare_contract(loaded)
+        bare = copy.deepcopy(tc._bare_contract(loaded))
         bare["quality_gate"]["gen_artifact_paths"] = []
         try:
             tc.validate(bare, design, require_approval=False)
@@ -112,12 +115,15 @@ def main() -> int:
 
         # gen / build / lint / test の4段は一律必須。省略すると schema 違反になる
         for required in ("gen", "build", "lint", "test"):
-            bare = tc._bare_contract(loaded)
+            bare = copy.deepcopy(tc._bare_contract(loaded))
             del bare["quality_gate"][required]
             try:
                 tc.validate(bare, design, require_approval=False)
-            except tc.SchemaError:
-                pass
+            except tc.SchemaError as exc:
+                # 別の違反で通ってしまわないよう、省略した段を名指しした拒否であることを確認する
+                if f"quality_gate.{required}" not in str(exc):
+                    print(f"quality_gate.{required} の拒否理由が不明瞭です: {exc}", file=sys.stderr)
+                    return 1
             else:
                 print(f"quality_gate.{required} は必須です", file=sys.stderr)
                 return 1

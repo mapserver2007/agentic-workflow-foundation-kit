@@ -21,7 +21,7 @@ set -u
 #   verify   — 下流 build → lint → test（G-GEN を含めない）。
 #
 # gen / build / lint / test の4段は一律必須。argv が未定義の段は exit 2（設定不備）。SKIP はしない。
-# 実行ファイルが見つからなければ exit 2、コマンドが失敗すれば exit 1。
+# 実行ファイルが見つからなければ exit 2、コマンド自身が exit 2 を返した場合は exit 2、それ以外の非 0 終了は exit 1。
 #
 # Exit codes:
 #   0 = PASS

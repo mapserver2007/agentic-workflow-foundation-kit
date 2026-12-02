@@ -185,10 +185,13 @@ def render_text_block(action: dict, existing: str | None) -> str | None:
     else:
         before, after = lines[:start_index], lines[end_index + 1 :]
     outside = "".join(before) + "".join(after)
+    # defined_pattern の照合は改行コードに依存させない（CRLF のファイルでも `$` が行末に合う）。
+    # 書き戻す内容（outside）の改行は変換しない。
+    matchable = outside.replace("\r\n", "\n")
     pending = [
         entry
         for entry in action["entries"]
-        if not re.search(entry["defined_pattern"], outside, re.MULTILINE)
+        if not re.search(entry["defined_pattern"], matchable, re.MULTILINE)
     ]
     if not pending:
         return None if existing is None else outside
@@ -209,7 +212,10 @@ def _read_text_target(target: Path, rel: str) -> str | None:
     if not target.is_file():
         return None
     try:
-        return target.read_text(encoding="utf-8")
+        # newline="" で改行を変換せずに読む。CRLF を LF に変換すると、管理ブロック外の
+        # 利用者の記述まで書き戻しで書き換わる。Path.read_text(newline=) は 3.13 以降のため open() を使う。
+        with target.open("r", encoding="utf-8", newline="") as handle:
+            return handle.read()
     except UnicodeDecodeError as exc:
         raise PreflightFatal(f"{rel}: UTF-8 として読めません（owned-text-block は text のみ）") from exc
 

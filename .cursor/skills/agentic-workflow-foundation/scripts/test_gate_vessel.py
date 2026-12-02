@@ -413,8 +413,46 @@ def check_entry_separator() -> int:
     return 0
 
 
+def check_crlf_preserved() -> int:
+    """既存ファイルが CRLF でも、管理範囲外（利用者の記述）の改行を LF に変換しない。"""
+    action = make_action()
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        makefile = root / "Makefile"
+
+        # 全 entry が実装済み: 管理ブロックが不要なら、ファイルは 1 バイトも変えない
+        all_defined = "".join(f"{stage}:\r\n\t@echo {stage}\r\n" for stage in STAGES).encode("utf-8")
+        makefile.write_bytes(all_defined)
+        rp.apply_file_action(action, root)
+        if makefile.read_bytes() != all_defined:
+            return fail("CRLF: 全て実装済みなのに既存ファイルの改行が変換されました")
+
+        # defined_pattern が `$` で終わっても、CRLF の実装済み入口を検出できる
+        anchored = copy.deepcopy(action)
+        for entry in anchored["entries"]:
+            entry["defined_pattern"] = f"^{entry['name']}:$"
+        rp.apply_file_action(anchored, root)
+        if makefile.read_bytes() != all_defined:
+            return fail("CRLF: `$` で終わる defined_pattern が実装済みの入口を検出できません")
+
+        # 一部未実装: 利用者の記述（先頭部分）は CRLF のまま保たれる
+        user_part = b"install:\r\n\t@echo installed\r\n\r\nbuild:\r\n\t@echo real-build\r\n"
+        makefile.write_bytes(user_part)
+        rp.apply_file_action(action, root)
+        if not makefile.read_bytes().startswith(user_part):
+            return fail("CRLF: 利用者の記述の改行が変換されました")
+    return 0
+
+
 def main() -> int:
-    for check in (check_text_block, check_other_stacks, check_validation, check_lifecycle, check_entry_separator):
+    for check in (
+        check_text_block,
+        check_other_stacks,
+        check_validation,
+        check_lifecycle,
+        check_entry_separator,
+        check_crlf_preserved,
+    ):
         if check():
             return 1
     print("[test_gate_vessel] PASS")
