@@ -50,7 +50,7 @@ docs-first で仕様、アーキテクチャ、API、データモデル、ワー
 
 ### 実現可能性チェック（Gate C）
 
-コード調査後に以下を検査する。**standard 経路と deep 経路の両方で親が直接実施する**（standard 経路では調査 Subagent 完走後、deep 経路では deep-thinking 完了後に親が実施）。
+コード調査後に以下を検査する。**standard 経路と deep 経路の両方で、レビューワーカーが調べ、親が根拠を確認して判定する**（standard 経路では調査 Subagent 完走後、deep 経路では deep-thinking 完了後にレビューワーカーを dispatch する）。親は文書やコードを全文読まず、レビューワーカーが返す判定・根拠の `ファイル:行範囲`・読んだファイル一覧を確認して `feasibility_gate` を書く。 <!-- contract: gate-c-review-worker -->
 
 - 変更箇所
 - 依存関係
@@ -61,14 +61,41 @@ docs-first で仕様、アーキテクチャ、API、データモデル、ワー
 - 並行性・性能制約
 - docs と実装の乖離
 
+#### レビューワーカーの契約
+
+「コード整合性は実装コンテキスト依存」という理由を、レビューワーカーの読む範囲で満たす。
+
+- **モデル**: `config.yaml > models.standard_investigation` を再利用する（新しいキーは持たない）。
+- **読む範囲**: 変更対象のファイルの全文、直接の呼び出し元と呼び出し先、関連するテスト、契約（設定・スキーマ・公開シグネチャ）。
+- **返却**（親の窓に入る量。詳細は Memo のファイルに書く）:
+  - 全体の判定（`PASS` / `INCOMPLETE`）と、`INCOMPLETE` の場合の問題点
+  - 上の 8 項目を 1 項目 1 行で、`項目名: 判定 — ファイル:行範囲`。判定は `PASS` / `INCOMPLETE` / `該当なし` のいずれか。`該当なし` の場合は、該当しないと判断した理由の `ファイル:行範囲` を書く
+  - 読んだファイルの一覧。「変更対象 / 呼び出し元 / 呼び出し先 / 関連テスト / 契約」の区分ごとに並べ、該当が無い区分は「なし」と理由を書く（親が、読む範囲を満たしているかを突き合わせるため）
+- **親の確認**: 判定の空欄、根拠の欠落、読んだファイル一覧が上記の読む範囲に足りない場合は、親は `feasibility_gate` を書かずにレビューワーカーへ差し戻す。全体の判定が `PASS` なら、親が step1 envelope の front matter に `feasibility_gate: PASS` を書く。`INCOMPLETE` の場合は、親が Issue Ledger に記録してユーザーに質問する。差し戻しは同じ worker への追加指示（`Task` の `resume`）で行い、最大 2 回とする（超過時は親の **ABORT** としてユーザーに報告する。新規 dispatch や自動再 dispatch はしない）。
+- **Memo への記録**: Memo の「Gate C 実現可能性」節に、8 項目の判定と根拠を次の形で書く。standard 経路ではレビューワーカーがこの節だけを書く。deep 経路では、Memo が envelope 本文にある間は、親がレビューワーカーの返却を行範囲を変えずに転記する。 <!-- contract: gate-c-memo-section -->
+
+```markdown
+## Gate C 実現可能性
+- 変更箇所: PASS — `path/to/file.ext:10-24`
+- 依存関係: PASS — `path/to/caller.ext:5-40`
+- 外部サービス: 該当なし — `path/to/client.ext:1-30`（外部呼び出しなし）
+- …（8 項目すべて）
+```
+
+- **引用の書式**: 項目名は行頭（`- ` / `* ` / 表の行頭の `| ` の直後）に書き、直後を `:` または `|` で区切る。根拠はバッククォートで囲んだ `` `ファイル:行` `` または `` `ファイル:開始行-終了行` `` とし、1 組のバッククォートに 1 つだけ書く（囲まない記述は引用として数えない）。1 項目の記述は次の項目名の行まで続けてよい。レビューワーカーの返却の 8 項目の行も同じ書式で書く（deep 経路で親が転記しても機械検査を通るようにするため）。
+- **機械検査**: `gate-artifact.py` が、この節に 8 項目すべてが存在すること、各項目に `ファイル:行範囲` が 1 つ以上あること、引用先のファイルが存在して行範囲がその行数に収まることを検査する。引用先の相対パスは repo root を cwd として解決する。検査が確かめるのは引用の実在までで、引用が主張を裏づけているか、調べが十分かは確かめない。
+- **実装中の差し戻し**: Step ③ または Step ④ の worker が、8 項目のいずれかについて Memo に無かった事実（未調査の呼び出し元、並行性の問題、docs と実装の乖離など）を見つけた場合は、実装を止め、`status: blocked`、`reason: "gate_c_gap: {項目名}"`（`{項目名}` は 8 項目のいずれか）で返す。 <!-- contract: gate-c-rollback -->
+  - 親は Step ① の再調査（調査 worker と Gate C レビューワーカー）へ戻す。結果が R1 / R2 なら既存の再承認クラス（「再承認クラス」節）に従い、そうでなければ R3 として digest と承認を維持する。
+  - 親は tracker の「検証ゲート」節に `Gate C 差し戻し: {項目名} ×{件数}` の 1 行だけを記録する（session ID・トランスクリプト・ログは入れない）。
+
 ### パス別ゲート適用マトリクス
 
 | 経路 | Gate A | Gate B | Gate C | 備考 |
 | --- | --- | --- | --- | --- |
-| standard | 実施 | 実施 | 調査 Subagent 後に親が実施 | 標準フロー |
-| deep（即時） | 実施 | 実施 | deep-thinking 後に親が実施 | Dual → GateC → Memo |
-| deferred → standard | 実施 | 実施 | 調査 Subagent 後に親が実施 | 事後再判定で standard 確定 |
-| deferred → deep | 実施 | 実施 | deep-thinking 後に親が実施 | 事後再判定で deep 確定 |
+| standard | 実施 | 実施 | 調査 Subagent 後にレビューワーカーが調べ、親が根拠を確認 | 標準フロー |
+| deep（即時） | 実施 | 実施 | deep-thinking 後にレビューワーカーが調べ、親が根拠を確認 | Dual → GateC → Memo |
+| deferred → standard | 実施 | 実施 | 調査 Subagent 後にレビューワーカーが調べ、親が根拠を確認 | 事後再判定で standard 確定 |
+| deferred → deep | 実施 | 実施 | deep-thinking 後にレビューワーカーが調べ、親が根拠を確認 | 事後再判定で deep 確定 |
 
 ---
 
@@ -198,12 +225,14 @@ Issue Ledger 更新時、Memo body に `## requirement_delta` として差分箇
 
 ## 証跡寿命と②→③承認境界
 
-Step① envelope / 中間 artifact は `step2-report` PASS 後にも削除しない。R1 の再ゲートに必要なため、`implementation_approval.status: approved` かつ Step③ dispatch 直前の digest 一致確認後まで保持する。Step② envelope は Step③ envelope と正式成果物の検証完了まで保持する。
+Step①系 artifact は `step2-report` PASS 後にも削除しない。R1 の再ゲートに必要なため、`implementation_approval.status: approved` かつ Step③ dispatch 直前の digest 一致確認後まで保持する。Step② envelope は Step③ envelope と正式成果物の検証完了まで保持する。 <!-- contract: step1-artifact-retention-contract -->
+
+**Step①系 artifact の定義**: step1 envelope、normalize（`{slug}--step1-normalize.md`）、depth-triage（`{slug}--step1-depth-triage.md`）、Memo（`{slug}--step1-memo.md`、存在する場合）の 4 つ。以下の削除ルールの記述は、すべてこの定義に従う。 <!-- contract: step1-artifact-definition -->
 
 1. Memo→レポート変換表に**必須転記対象**を明記:
    - 既存レポート節に canonical requirements / AC を反映し、`requirements_digest` を付与
    - resolved / waived Issue の簡潔な判断根拠
-2. Step①系 artifact 削除の前提条件: 上記の転記済み、PO承認済み、およびStep③ dispatch直前の digest 一致
+2. Step①系 artifact（step1 envelope / normalize / depth-triage / Memo `{slug}--step1-memo.md`）削除の前提条件: 上記の転記済み、PO承認済み、およびStep③ dispatch直前の digest 一致 <!-- contract: step1-artifact-deletion-precondition -->
 3. R1 発生時: Step①再ゲート + requirements digest再生成 + Step②再作成 + PO境界承認を再取得（要件確認の再取得は禁止）
 
 handoff schema は変更しない。既存契約どおり tracker を SoT とし、handoff は tracker / envelope / report へのポインタだけを保持する。
@@ -231,7 +260,7 @@ Step ① `status: complete` は次を **AND** で満たす場合のみ。
 1. 既存: `gate_result` / `requirement_gate` / `spec_consistency_gate` / `feasibility_gate` = `PASS`
 2. 既存: `blocking_open_issues: []`、`analysis_depth ∈ {standard,deep}`、中間 artifact 整合
 3. 追加: `acceptance_criteria_status: complete` かつ Memo 内に `AC-\d{3}` が1件以上（定義側: 「確定済み受入条件」節。一意・非空）
-4. 追加: Memo 12必須見出しがすべて存在
+4. 追加: Memo 13必須見出し（12 見出し + 「Gate C 実現可能性」）がすべて存在し、「Gate C 実現可能性」節の引用が実在する
 5. 追加: 各 `AC-NNN` が **(a)「テスト観点」に1回以上**、かつ **(b)「実装手順」または「変更対象ファイル」の少なくとも一方に1回以上** 言及（AC-ID マッチ規則に従い見出し境界内・完全一致）
 6. 追加: 正規化要求の各必須項目に `provenance` ∈ `{user_confirmed, docs_derived, undecided, external}`。`undecided` が残る complete は FAIL。必須項目が `external` の間は対応 Issue を `blocked_external` として Step① を `blocked` にし、complete を禁止する。外部回答で解決したら provenance を `user_confirmed` または `docs_derived` に更新して Issue を `resolved` にする
 7. 追加: canonical normalized requirements + AC の `requirements_digest` が64桁 SHA-256 形式で存在する。旧 artifact の `requirements_ack` は存在する場合だけ整合を検査する読み取り互換フィールドであり、新規 complete の必須条件ではない
@@ -264,7 +293,7 @@ analysis_depth: standard | deep
 blocking_open_issues: []
 non_blocking_issues: [{id, summary, gate}]
 acceptance_criteria_status: complete
-investigation_memo_path: .cursor/.artifacts/{slug}--step1.md
+investigation_memo_path: .cursor/.artifacts/{slug}--step1-memo.md
 normalize_artifact_path: .cursor/.artifacts/{slug}--step1-normalize.md
 depth_triage_artifact_path: .cursor/.artifacts/{slug}--step1-depth-triage.md
 depth_fallback_reason: null  # deep → standard フォールバック時のみ非空
@@ -273,11 +302,29 @@ requirements_digest: "<SHA-256 of canonical requirements+AC>"
 campaign_slug: "<parent-frozen slug>"
 ```
 
+`investigation_memo_path` は、standard 経路では Memo のファイル（`{slug}--step1-memo.md`）を指す。deep 経路で Memo が envelope 本文にある間（deep-thinking の裁定を worker に移管するまで）は、envelope 自身（`{slug}--step1.md`）を指してもよい。 <!-- contract: step1-exit-memo-path -->
+
 退出時の `analysis_depth` は `standard | deep` のみを許容する。`deferred` は中間状態であり、事後再判定により `standard` または `deep` へ正規化してから退出する。
 
 ### requirements_digest の生成方法
 
 canonical 化は `task_type` + 正規化 field 名/value + AC-ID/content を安定順序 JSON にして SHA-256 を取る。
+
+計算は親が手書きせず、`gate-artifact.py` の次のオプションで行う。出力は `PASS: <64桁 hex>` の 1 行だけで、入力が不足している場合は `FAIL: <理由>`（exit 1）になる。 <!-- contract: requirements-digest-helper -->
+
+```bash
+python3 .cursor/skills/session-handover/scripts/gate-artifact.py --compute-requirements-digest <normalize-artifact> <memo-file>
+```
+
+直列化の規則（バイト列を固定する）:
+
+- 対象: normalize artifact の `task_type` と `fields[]` の `name` / `value`（`provenance` / `evidence_ref` は含めない）、Memo「確定済み受入条件」節の `AC-NNN: content`
+- 文字列は trim し、連続する空白と改行を単一の空白に畳む。`value` が文字列以外なら `str()` を取り、`null` は空文字にする
+- `fields` は (name, value) の順、AC は id の順に並べる（記載順に依存しない）
+- JSON は UTF-8、object の key は辞書順、`separators=(",", ":")`、`ensure_ascii=False`。形は `{"acceptance_criteria":[{"content":"...","id":"AC-001"}],"fields":[{"name":"...","value":"..."}],"task_type":"..."}`
+- deep 経路で Memo が envelope 本文にある間は、`<memo-file>` に step1 envelope を渡す
+
+このオプションは digest を計算するだけで、既存の値との照合はしない。step1 envelope の値を更新する場合は親が front matter に書き写す。
 
 ### 既存退出ゲート 5 項目との関係
 

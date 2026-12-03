@@ -38,11 +38,11 @@ Step ① の要求分析を 3 段階ガード + 分析深度判定で統括す�
   → docs-first 参照
   → 仕様との整合性チェック（Gate B）
   → 分析深度判定 Subagent
-  → standard 経路: 調査 Subagent → 実現可能性チェック（Gate C / 親直接実施）
-  / deep 経路: 親が deep-thinking 起動 → 実現可能性チェック（Gate C / 親直接実施）
+  → standard 経路: 調査 Subagent（Memo をファイルに書く） → 実現可能性チェック（Gate C / レビューワーカーが調べ、親が根拠を確認）
+  / deep 経路: docs-first・Gate B の再確認 worker → 親が deep-thinking 起動 → 実現可能性チェック（Gate C / レビューワーカーが調べ、親が根拠を確認）
   → 共通 Investigation Memo
   → 親が Step① 契約検証
-  → Step① envelope 出力
+  → Step① envelope 出力（親は front matter だけを書く）
 ```
 
 ---
@@ -53,15 +53,16 @@ Step ① の要求分析を 3 段階ガード + 分析深度判定で統括す�
 | --- | --- | --- |
 | 要求正規化 | Subagent | 定型処理・コンテキスト保護 |
 | 要求の完全性チェック（Gate A）判定 | Subagent（正規化結果に含む） | 正規化と同時に完全性検査 |
-| docs-first 参照 | 分析深度判定 Subagent（初回）/ 親（deep 経路で C 起動前に再実施） | standard: 初回結果を採用 / deep: 親が C として起動するため再確認 |
-| 仕様との整合性チェック（Gate B）判定 | 分析深度判定 Subagent（初回）/ 親（deep 経路で再実施） | docs 参照後の整合判定 |
+| docs-first 参照 | 分析深度判定 Subagent（初回）/ 再確認 worker（deep 経路で C 起動前）。親は根拠だけ確認 | 全文の読み込みは worker に委譲 |
+| 仕様との整合性チェック（Gate B）判定 | 同上 | docs 参照後の整合判定 |
 | 分析深度判定 | Subagent | 判定ロジックの隔離 |
-| standard 調査 | Subagent | 標準フロー |
+| standard 調査 | Subagent（Memo を `{slug}--step1-memo.md` に書く） | 標準フロー |
 | deep 分析 | 親が deep-thinking 起動 | 親 = C 役（統合裁定者） |
-| 実現可能性チェック（Gate C）判定 | 親 | コード整合性は実装コンテキスト依存 |
+| 実現可能性チェック（Gate C）の調査 | レビューワーカー | コード整合性は実装コンテキスト依存。読む範囲で満たす |
+| 実現可能性チェック（Gate C）判定 | 親（根拠と読んだファイル一覧を確認して確定） | 判定の最終責任は親に残す |
 | Issue Ledger 管理 | 親 | ユーザー対話の窓口 |
 | Step① 契約検証 | 親 | 最終 schema・証跡検証 |
-| envelope 書込み | 親 | 最終 envelope は親が確定 |
+| envelope 書込み | 親（front matter のみ） | Memo は worker がファイルに書く |
 
 ---
 
@@ -85,19 +86,19 @@ Step ① の要求分析を 3 段階ガード + 分析深度判定で統括す�
 ### standard 経路
 
 1. 分析深度判定 Subagent が `standard` を返す
-2. 調査 Subagent（`config.yaml > models.standard_investigation`）を dispatch
-3. Subagent は Investigation Memo 構造で結果を返す
-4. 親が Gate C を実施
-5. 親が Investigation Memo を確定し envelope を書く
+2. 調査 Subagent（`config.yaml > models.standard_investigation`）を dispatch。prompt はパスと返却契約だけにする
+3. Subagent は Investigation Memo を `.cursor/.artifacts/{slug}--step1-memo.md` に書き、返却契約（status / パス / 結論 3 行以内 / 根拠の行範囲）で返す
+4. 親が Gate C のレビューワーカーを dispatch する。レビューワーカーは Memo の「Gate C 実現可能性」節を書き、判定・根拠・読んだファイル一覧を返す
+5. 親が根拠と読んだファイル一覧を確認して `feasibility_gate` を確定し、step1 envelope の front matter だけを書く（`investigation_memo_path` で Memo を指す）
 
 ### deep 経路
 
 1. 分析深度判定 Subagent が `deep` を返す
-2. 親は [deep-brief.md](references/deep-brief.md) を読み、空でない検査次元インベントリを含むブリーフを組み立てる。空の場合は A/B を起動せず、呼出元ブリーフ不備として既存の deep 起動失敗処理へ戻す
+2. 親は docs-first と Gate B の再確認を worker に委譲し、返却の根拠行範囲だけを確認する。続けて [deep-brief.md](references/deep-brief.md) を読み、空でない検査次元インベントリを含むブリーフを組み立てる。空の場合は A/B を起動せず、呼出元ブリーフ不備として既存の deep 起動失敗処理へ戻す
 3. 親が [deep-thinking](../deep-thinking/SKILL.md) を C 役として起動する
 4. deep-thinking は Investigation Memo 構造で結果を出力する
-5. 親が Gate C を実施
-6. 親が Investigation Memo を確定し envelope を書く
+5. 親が Gate C のレビューワーカーを dispatch し、返却の根拠と読んだファイル一覧を確認して `feasibility_gate` を確定する
+6. 親が、deep-thinking の出力にレビューワーカーの返却（Gate C 節）を行範囲を変えずに転記して Investigation Memo を確定し、envelope を書く（deep-thinking の裁定を worker に移管するまでは、Memo は envelope 本文に置く）
 
 ### deferred 経路
 
@@ -118,9 +119,9 @@ Step ① の要求分析を 3 段階ガード + 分析深度判定で統括す�
 
 - 要求正規化 Subagent は中間 artifact（`{slug}--step1-normalize.md`）を**必須で書き出す**（入力が詳しくても省略不可）
 - 分析深度判定 Subagent は中間 artifact（`{slug}--step1-depth-triage.md`）を**必須で書き出す**（入力が詳しくても省略不可）
-- 最終 step1 envelope は親が書き、`normalize_artifact_path` / `depth_triage_artifact_path` に中間 artifact のパスを記録する
+- 最終 step1 envelope は親が（front matter のみ）書き、`normalize_artifact_path` / `depth_triage_artifact_path` に中間 artifact のパスを、`investigation_memo_path` に Memo のパスを記録する
 - Subagent から deep-thinking を入れ子起動しない
-- Step① envelope / 中間 artifact は `step2-report` PASS 後も保持する。`implementation_approval.status: approved` かつ Step③ dispatch 直前の digest 一致確認後にのみ既存 artifact 検査を通して削除する
+- Step①系 artifact（step1 envelope / normalize / depth-triage / Memo `{slug}--step1-memo.md`（存在する場合））は `step2-report` PASS 後も保持する。`implementation_approval.status: approved` かつ Step③ dispatch 直前の digest 一致確認後にのみ既存 artifact 検査を通して削除する <!-- contract: step1-artifact-retention-ra-skill -->
 
 ---
 
@@ -150,7 +151,7 @@ Step ① の要求分析を 3 段階ガード + 分析深度判定で統括す�
 退出前に親が以下を実行する（[requirement-contract.md](references/requirement-contract.md) の完了定義 §7-8 に対応）:
 
 1. 4分類サマリ（確定事項 / AI提案（要確認済） / 未決定(non-blocking) / 外部待ち）と受入条件を進捗通知として提示
-2. canonical requirements + AC から `requirements_digest`（SHA-256）を生成
+2. canonical requirements + AC から `requirements_digest`（SHA-256）を生成する。計算は `gate-artifact.py --compute-requirements-digest <normalize-artifact> <memo-file>` で行い、親は手書きの計算をしない（直列化の規則は [requirement-contract.md](references/requirement-contract.md) の「requirements_digest の生成方法」）
 3. {{#if agent_workflow.gate_scripts}}`workflow-gate.sh step1 <step1-envelope>`{{else}}`gate-artifact.py <step1-envelope>`{{/if}} PASS 後、親は同一ターンで Step②を dispatch する。進行可否の質問や要件確定 ack はしない <!-- contract: step1-pass-dispatches-step2-immediately -->
 4. 実装開始の人間 STOP は完成 Step② report に対する PO の `implementation_approval` だけで判定する
 5. **R1**（AC/対象/対象外）: Step①再ゲート → digest再生成 → Step②再作成 → PO実装承認を再取得する。R1 で要件確認の再取得は禁止。**R2**（実装方針/変更ファイル/テスト計画）: Step②更新 + PO境界承認を再取得。**R3**（payload外 non-blocking 文言/完了チェック）: digest と承認を維持

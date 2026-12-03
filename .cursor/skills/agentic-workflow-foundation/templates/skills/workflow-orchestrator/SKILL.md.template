@@ -63,13 +63,13 @@ AI エージェントがタスク実行依頼を受けた際の **6 段階標準
    - `campaign_slug` は report / step envelope の命名専用で、runtime の親 ID ではない。親 = campaign、子 = session は `state.campaign_id` が表し、再採番しない（tracker は `state.campaign_id` から解決。`campaign_id` の mint / bind は [`references/worker-dispatch.md`](references/worker-dispatch.md) §Subagent 起動方式 手順 1 と同じ）
 3. **要求正規化**: Subagent（`requirement-analysis/config.yaml > models.normalize`）で要求を構造化する
 4. **要求の完全性チェック（Gate A）**: 正規化結果のタスク種別対応マトリクスで検査。`INCOMPLETE` → 親が [`user-presentation.md`](../requirement-analysis/references/user-presentation.md) のテンプレに従いユーザーに質問
-4. **docs-first**: `AGENTS.md > Documentation Navigation` の参照順序に従い docs を先に確認する
-5. **仕様との整合性チェック（Gate B）**: 要求と既存仕様の矛盾を検査。`INCOMPLETE` → Gate A と同じくユーザーに質問
+4. **docs-first**: worker が行う（深度判定 Subagent。deep 経路は起動前の再確認 worker）。親は docs を全文読まず、返却の根拠だけ確認する
+5. **仕様との整合性チェック（Gate B）**: 同上。`INCOMPLETE` → Gate A と同じくユーザーに質問
 6. **分析深度判定**: Subagent（`requirement-analysis/config.yaml > models.depth_triage`）で判定
-   - `standard`: 調査 Subagent（`requirement-analysis/config.yaml > models.standard_investigation`）を dispatch
-   - `deep`: 親は [deep-brief.md](../requirement-analysis/references/deep-brief.md) を読み、空でない検査次元インベントリを含むブリーフを渡して [deep-thinking](../deep-thinking/SKILL.md) を C 役として起動する。空の場合は A/B を起動せず、呼出元ブリーフ不備として既存の deep 起動失敗処理へ戻す。**deep-thinking の `config.yaml` が SoT**
+   - `standard`: 調査 Subagent（`requirement-analysis/config.yaml > models.standard_investigation`）を dispatch。prompt はパスと返却契約だけ。Memo は worker が `{slug}--step1-memo.md` に書く
+   - `deep`: 親は docs-first と Gate B の再確認を worker に委譲して根拠だけ確認し、[deep-brief.md](../requirement-analysis/references/deep-brief.md) を読み、空でない検査次元インベントリを含むブリーフを渡して [deep-thinking](../deep-thinking/SKILL.md) を C 役として起動する。空の場合は A/B を起動せず、呼出元ブリーフ不備として既存の deep 起動失敗処理へ戻す。**deep-thinking の `config.yaml` が SoT**
    - `deferred`: standard 調査 Subagent を dispatch → 完走後に親がスコア起動条件を事後判定
-7. **実現可能性チェック（Gate C）**: コード調査後に親が直接実施。`INCOMPLETE` → Gate A と同じくユーザーに質問
+7. **実現可能性チェック（Gate C）**: コード調査後に Gate C レビューワーカーを dispatch して調べさせ、親は返却の根拠と読んだファイル一覧を確認して `feasibility_gate` を確定する。確認・判定・差し戻し（Step③・④ からの戻しを含む）は [requirement-contract.md](../requirement-analysis/references/requirement-contract.md) の「実現可能性チェック（Gate C）」に従い、dispatch は [`references/worker-dispatch.md`](references/worker-dispatch.md)。`INCOMPLETE` → Gate A と同じくユーザーに質問。親が書く step1 envelope は front matter のみ <!-- contract: orchestrator-step1-gate-c-review -->
 8. ADR 起票判定（D-* 該当検知時は ADR worker を dispatch — [`references/worker-dispatch.md §ADR Worker 契約`](references/worker-dispatch.md) 参照）
 9. **①退出ゲート**: 既存5項目 + 3段階ガード全PASS + 先に回答が必要な確認事項がない（blocking_open_issues: []）。不合格時は `user-presentation.md` の退出不合格テンプレに従いユーザーに状況報告
 
@@ -102,14 +102,14 @@ AI エージェントがタスク実行依頼を受けた際の **6 段階標準
 
 [`references/worker-dispatch.md`](references/worker-dispatch.md) に従い Subagent を dispatch する（`config.yaml > models.step2_report`）。Step doc: [02-report-creation.md](../../../docs/agent-tasks/agent-workflow/02-report-creation.md)。
 
-1. `docs/agent-tasks/reports/{{agent_workflow.report_slug_format}}.md` を作成する（必須 10 セクション）
-2. プレースホルダ `{XXX}` を残さない
-{{#if agent_workflow.gate_scripts}}3. `workflow-gate.sh step2-report {report_path}` を PASS まで実行する（Step②レポート構造・envelope検査）
-4. `workflow-gate.sh step2` を PASS まで実行する（Step②機械退出）
-{{else}}3. `gate-report.py {report_path}` と step1/step2 envelope の個別検査を PASS まで実行する
-4. `plan-gate.sh report` を PASS まで実行する（Step②機械退出）
+レポート（`docs/agent-tasks/reports/{{agent_workflow.report_slug_format}}.md`。必須 10 セクション、プレースホルダ禁止）の作成は worker が [02-report-creation.md](../../../docs/agent-tasks/agent-workflow/02-report-creation.md) に従って行う。親は次を実行する:
+
+{{#if agent_workflow.gate_scripts}}1. `workflow-gate.sh step2-report {report_path}` を PASS まで実行する（Step②レポート構造・envelope検査）
+2. `workflow-gate.sh step2` を PASS まで実行する（Step②機械退出）
+{{else}}1. `gate-report.py {report_path}` と step1/step2 envelope の個別検査を PASS まで実行する
+2. `plan-gate.sh report` を PASS まで実行する（Step②機械退出）
 {{/if}}
-5. Step② phase complete として完成レポートと実装方針を PO に提示し、実装開始を一回の判断で待つ。同じ応答で③を dispatch しない
+3. Step② phase complete として完成レポートと実装方針を PO に提示し、実装開始を一回の判断で待つ。同じ応答で③を dispatch しない
 
 ### Step ③: 実装の実行
 
@@ -117,13 +117,8 @@ AI エージェントがタスク実行依頼を受けた際の **6 段階標準
 
 **親 pre-dispatch（必須の親 pre-dispatch fail-closed 検査）**: 全文は [`references/worker-dispatch.md`](references/worker-dispatch.md) の「Step②→③ 承認境界」。`implementation_approval.status: approved` かつ digest 一致のときだけ exit 0 で dispatch する。exit 非0 のとき親は承認を `pending` に戻して R1/R2 に分類する。R3 は digest と承認を維持する。 <!-- contract: step3-parent-pre-dispatch-fail-closed -->
 
-- 既存実装パターンを踏襲する
-- `AGENTS.md > Boundaries` を遵守する（Always / Ask First / Never）
+- 実装の原則（既存パターンの踏襲、`AGENTS.md > Boundaries` の遵守）{{#if agent_workflow.maintenance_docs.enabled}}と `maintenance-docs/` の起票（判定基準・テンプレート・同一コミット・レビュー修正時の追従更新）{{/if}}は worker が [03-implementation.md](../../../docs/agent-tasks/agent-workflow/03-implementation.md) に従って行う。親は読まない
 - 設計次元 D-* を変更する判断が発生したら ADR worker を dispatch する（承認前は `docs/DECISIONS.md` を変更しない — [`references/worker-dispatch.md §ADR Worker 契約`](references/worker-dispatch.md) 参照）
-{{#if agent_workflow.maintenance_docs.enabled}}- コード変更が Domain 層 docs の記述と乖離を生む場合、`docs/agent-tasks/maintenance-docs/{slug}.md` を作成する（反映要否判定基準・テンプレートは [03-implementation.md](../../../docs/agent-tasks/agent-workflow/03-implementation.md) を参照）
-- 起票ファイルとコード変更は同一コミットに含める
-- レビュー指摘による実装修正時は起票ファイルも追従更新する
-{{/if}}
 
 ### Step ④: テスト実装
 
@@ -131,11 +126,9 @@ AI エージェントがタスク実行依頼を受けた際の **6 段階標準
 
 コードゲート + 完了チェック3項目（[`docs/QUALITY_GATE.md §1.1`](../../../docs/QUALITY_GATE.md) 参照）:
 
-{{#if agent_workflow.gate_scripts}}`workflow-gate.sh step4` で一括検証する。envelope 検査と profile 別コードゲートが exit 0 の場合だけ、同じ正規化済みレポートへ `gate-test.py` を実行する。{{/if}}
+{{#if agent_workflow.gate_scripts}}`workflow-gate.sh step4` で一括検証する。envelope 検査と profile 別コードゲートが exit 0 の場合だけ、同じ正規化済みレポートへ `gate-test.py` を実行する。{{/if}}禁止事項（テスト失敗の無視・lint 一括抑制・テスト skip）は worker が [04-testing.md](../../../docs/agent-tasks/agent-workflow/04-testing.md) に従う。
 
-**禁止事項**: テスト失敗の無視・lint 一括抑制・テスト skip（原因仮説の文章化が前提）。
-
-**親代行の禁止**: Subagent dispatch が指定された Step（①〜④）の worker 責務を親が直接代行してはならない。これは手順上の要件である。遷移ゲートは step envelope の項目・status・成果物の差分を検査し、dispatch の有無は検査しない。正規の親責務（Gate C 検査、ユーザーへの質問、deep-thinking 起動等）は対象外。詳細は [`references/worker-dispatch.md`](references/worker-dispatch.md) を参照。
+**親代行の禁止**: Subagent dispatch が指定された Step（①〜④）の worker 責務を親が直接代行してはならない。これは手順上の要件である。遷移ゲートは step envelope の項目・status・成果物の差分を検査し、dispatch の有無は検査しない。正規の親責務（{{#if requirement_analysis.enabled}}worker 返却の根拠確認、{{/if}}ユーザーへの質問、deep-thinking 起動等）は対象外。{{#if requirement_analysis.enabled}}Gate C の調査は Gate C レビューワーカーの責務であり、親が直接代行してはならない。{{/if}}詳細は [`references/worker-dispatch.md`](references/worker-dispatch.md) を参照。 <!-- contract: orchestrator-no-parent-substitution -->
 
 <!-- contract: orchestrator-step5 -->
 ### Step ⑤: PR レビュー検証
@@ -144,7 +137,7 @@ AI エージェントがタスク実行依頼を受けた際の **6 段階標準
 
 {{#if agent_workflow.gate_scripts}}この境界は workflow-orchestrator 経由の初回 Step⑤（{{#if code_review.enabled}}`agent-code-review` Mode A{{else}}レビュー検証{{/if}}）だけを対象とする。PR URL 受領後、親は active report の完了チェック節へ `review-pr-url: <canonical-pr-url>` を正確に1行記録し、`workflow-gate.sh review-start --report <active-report> --pr <canonical-pr-url>` を実行する。exit 0 を確認できた場合だけレビューを委譲する。 <!-- contract: step5-delegate-only-after-review-start-exit0 -->
 
-`review-start` は Hook が記録した期限内の構造化 PR prompt から session を一意に解決し、Step③/④・campaign・PR・writer readback を再検証して `kind=review_start` を発行する。session 特定不能、prompt 未記録、Step③/④失敗、または readback 失敗時はレビュー委譲を停止する。handoff / 新規チャット後は canonical PR URL を新 session で再送する。親が `session-progress-append.sh` を直接実行してはならない。 <!-- contract: step5-parent-must-not-run-append-helper -->
+`review-start` の検証内容と停止条件（session 特定不能、prompt 未記録、Step③/④失敗、readback 失敗）、handoff 後の再送は [05-pr-review.md §5.1.1](../../../docs/agent-tasks/agent-workflow/05-pr-review.md) に従う。親が `session-progress-append.sh` を直接実行してはならない。 <!-- contract: step5-parent-must-not-run-append-helper -->
 {{/if}}
 
 {{#if agent_workflow.gate_scripts}}1. `workflow-gate.sh step5` を実行する（Step ⑤ 入口: 検証 → PR）
@@ -198,9 +191,8 @@ Mode B（完了後の追加コメント対応）{{#if code_review.enabled}}と s
 `AGENTS.md > Context Budget Protocol` に従う。詳細は [`docs/CONTEXT_BUDGET.md`](../../../docs/CONTEXT_BUDGET.md) を参照。
 
 - **Yellow**: 現ステップを区切りまで完了 → タスクレポート最新化 → 次セッション引き継ぎ準備
-- **Red**: 即時中断 → タスクレポート最新化 → handoff manifest 書き出し。新ステップに進まない
-- **中断時**: 未完了チェックは `[ ]` 維持、再開ポイントをレポート + handoff に記録
-- **識別子**: handoff / state / turns / progress のファイル名は現在の `session_id`、追跡ドキュメントは不変の `campaign_id`。再開時に `campaign_slug` や `campaign_id` を再生成しない
+- **Red**: 即時中断 → タスクレポート最新化 → handoff manifest 書き出し。新ステップに進まない。未完了チェックは `[ ]` 維持、再開ポイントをレポート + handoff に記録
+- **識別子**: 再開時に `campaign_slug` や `campaign_id` を再生成しない（ファイル名の規約は `docs/CONTEXT_BUDGET.md`）
 
 ---
 

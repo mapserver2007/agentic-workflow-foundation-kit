@@ -11,6 +11,9 @@ from __future__ import annotations
 #       gate-artifact.py --check-implementation-approval <step2-envelope> <report-path> [--emit-validated-report-json]
 #         （親 pre-dispatch 用。shell gateではない）
 #       --check-implementation-approval の相対パスは repo root cwd 基準で Path.resolve() する
+#       gate-artifact.py --compute-requirements-digest <normalize-artifact> <memo-file>
+#         （step1 の requirements_digest を計算して `PASS: <64桁 hex>` を 1 行で出す。shell gateではない。
+#          deep 経路で Memo が envelope 本文にある間は、<memo-file> に step1 envelope を渡す）
 # exit: 0 = PASS / 1 = FAIL（envelope 不正）/ 2 = 致命的エラー（依存不在・引数不備）
 
 import hashlib
@@ -90,9 +93,125 @@ def _extract_section(text: str, heading: str) -> str:
     return match.group(1) if match else ""
 
 
+GATE_C_SECTION_HEADING = "Gate C 実現可能性"
+GATE_C_ITEMS = (
+    "変更箇所",
+    "依存関係",
+    "外部サービス",
+    "データ移行",
+    "テスト可能性",
+    "ロールバック",
+    "並行性・性能制約",
+    "docs と実装の乖離",
+)
+# 引用はバッククォートで囲んだ `ファイル:行` または `ファイル:開始行-終了行`。
+# 囲まない記述（時刻 12:30 や URL のポート等）を引用と誤認しないため、囲みを必須にする。
+_GATE_C_CITATION = re.compile(r"`([^`\s:]+):(\d+)(?:[-–](\d+))?`")
+
+
+def check_gate_c_section(memo_text: str) -> list:
+    """Memo の「Gate C 実現可能性」節の引用が実在するかを検査し、FAIL の (id, msg) を返す。
+
+    確かめるのは、8 項目の存在・各項目の引用の有無・引用先ファイルの存在・行範囲が
+    ファイルの行数に収まることまで。引用が主張を裏づけているかは確かめない。
+    引用先の相対パスは repo root を cwd として解決する（--check-implementation-approval と同じ規則）。
+    """
+    section = _extract_section(memo_text, GATE_C_SECTION_HEADING)
+    lines = section.splitlines()
+    failures: list = []
+
+    starts = {}
+    for item in GATE_C_ITEMS:
+        pattern = re.compile(
+            r"^[ \t]*(?:[-*][ \t]+|\|[ \t]*)?\**" + re.escape(item) + r"\**[ \t]*[:：|]"
+        )
+        for index, line in enumerate(lines):
+            if pattern.match(line):
+                starts[item] = index
+                break
+        else:
+            failures.append(("G-ARTIFACT-RA-MEMO-GATEC-001",
+                f"「{GATE_C_SECTION_HEADING}」節に項目 '{item}' がありません"))
+
+    ordered = sorted(starts.values())
+    for item, start in starts.items():
+        later = [s for s in ordered if s > start]
+        block = "\n".join(lines[start:(later[0] if later else len(lines))])
+        citations = _GATE_C_CITATION.findall(block)
+        if not citations:
+            failures.append(("G-ARTIFACT-RA-MEMO-GATEC-002",
+                f"項目 '{item}' に根拠の `ファイル:行範囲` がありません"))
+            continue
+        for cited_path, first, last in citations:
+            target = Path(cited_path).resolve()
+            if not target.is_file():
+                failures.append(("G-ARTIFACT-RA-MEMO-GATEC-003",
+                    f"項目 '{item}' の引用先ファイルが存在しません: {cited_path!r}"
+                    f"（相対パスは cwd={Path.cwd()} 基準で解決します。repo root から実行してください）"))
+                continue
+            with target.open("rb") as handle:
+                line_count = sum(1 for _ in handle)
+            start_line = int(first)
+            end_line = int(last) if last else start_line
+            if start_line < 1 or end_line < start_line or end_line > line_count:
+                failures.append(("G-ARTIFACT-RA-MEMO-GATEC-003",
+                    f"項目 '{item}' の引用 {cited_path}:{first}"
+                    + (f"-{last}" if last else "")
+                    + f" がファイルの行数（{line_count}）に収まりません"))
+    return failures
+
+
 def _normalize_text(value: str) -> str:
     """承認 payload の文字列を固定規則で正規化する。"""
     return " ".join(value.strip().split())
+
+
+def compute_requirements_digest(norm_fm: dict, memo_text: str) -> tuple[str | None, str]:
+    """normalize artifact と Memo から step1 の requirements_digest を計算する。
+
+    正規化: `task_type` + normalize の `fields[]` の name/value（provenance / evidence_ref は含めない）+
+    Memo「確定済み受入条件」節の AC-ID/content を、UTF-8・object key 辞書順・compact JSON
+    （separators=(",", ":")）で SHA-256 小文字 hex にする。各文字列は trim と連続空白・改行の単一空白化を行い、
+    fields は (name, value)、AC は id の順に並べる（記載順に依存しない）。
+    戻り値は (digest, detail)。入力が不足している場合は (None, 理由) を返す。
+    """
+    task_type = norm_fm.get("task_type")
+    if not isinstance(task_type, str) or not task_type.strip():
+        return None, "normalize artifact の task_type が欠落しています"
+    raw_fields = norm_fm.get("fields")
+    if not isinstance(raw_fields, list) or not raw_fields:
+        return None, "normalize artifact の fields が空または配列ではありません"
+    fields = []
+    for index, item in enumerate(raw_fields):
+        if not isinstance(item, dict) or not isinstance(item.get("name"), str) or not item["name"].strip():
+            return None, f"fields[{index}] に name がありません"
+        value = item.get("value")
+        fields.append({
+            "name": _normalize_text(item["name"]),
+            "value": _normalize_text("" if value is None else str(value)),
+        })
+    fields.sort(key=lambda entry: (entry["name"], entry["value"]))
+
+    ac_section = _extract_section(memo_text, "確定済み受入条件")
+    criteria = []
+    for match in re.finditer(
+        r"^[ \t]*[-*]?[ \t]*(AC-\d{3}):[ \t]*(\S.*?)\s*$", ac_section, re.MULTILINE
+    ):
+        criteria.append({"id": match.group(1), "content": _normalize_text(match.group(2))})
+    if not criteria:
+        return None, "Memo の「確定済み受入条件」節に AC-NNN 定義がありません"
+    ids = [entry["id"] for entry in criteria]
+    if len(ids) != len(set(ids)):
+        return None, "Memo の「確定済み受入条件」節に重複する AC-NNN 定義があります"
+    criteria.sort(key=lambda entry: entry["id"])
+
+    payload = {
+        "task_type": _normalize_text(task_type),
+        "fields": fields,
+        "acceptance_criteria": criteria,
+    }
+    canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest(), "ok"
 
 
 def _extract_requirements_digest(section: str) -> str:
@@ -679,12 +798,18 @@ def check_artifact(filepath: str, json_mode: bool = False,
                 "影響範囲", "変更対象ファイル", "実装手順",
                 "テスト観点", "ADR 起票判定結果",
                 "docs-first 参照記録", "Issue Ledger",
-                "non-blocking issues",
+                "non-blocking issues", GATE_C_SECTION_HEADING,
             ]
             for heading in MEMO_REQUIRED_HEADINGS:
                 if heading not in memo_text:
                     results.append({"id": "G-ARTIFACT-RA-MEMO-001", "level": "FAIL",
                         "msg": f"Memo に必須見出し '{heading}' がありません"})
+                    fail = True
+
+            # Gate C 節の引用検査（節の見出しが無い場合は上の MEMO-001 だけを報告する）
+            if GATE_C_SECTION_HEADING in memo_text:
+                for gate_c_id, gate_c_msg in check_gate_c_section(memo_text):
+                    results.append({"id": gate_c_id, "level": "FAIL", "msg": gate_c_msg})
                     fail = True
 
             ac_section = _extract_section(memo_text, "確定済み受入条件")
@@ -809,6 +934,24 @@ def _print_results(filepath, results, json_mode):
 
 def main():
     raw = sys.argv[1:]
+    if "--compute-requirements-digest" in raw:
+        if len(raw) != 3 or raw[0] != "--compute-requirements-digest":
+            print("FATAL: --compute-requirements-digest には normalize artifact と Memo のパスが必要です。")
+            sys.exit(2)
+        norm_path, memo_path = Path(raw[1]), Path(raw[2])
+        if not norm_path.is_file() or not memo_path.is_file():
+            print("FATAL: normalize artifact または Memo が存在しません。")
+            sys.exit(2)
+        norm_fm, error = parse_front_matter(norm_path.read_text(encoding="utf-8"))
+        if error:
+            print(f"FAIL: {error}")
+            sys.exit(1)
+        digest, detail = compute_requirements_digest(norm_fm, memo_path.read_text(encoding="utf-8"))
+        if digest is None:
+            print(f"FAIL: {detail}")
+            sys.exit(1)
+        print(f"PASS: {digest}")
+        sys.exit(0)
     if "--check-implementation-approval" in raw:
         emit_snapshot = "--emit-validated-report-json" in raw
         valid_shape = (

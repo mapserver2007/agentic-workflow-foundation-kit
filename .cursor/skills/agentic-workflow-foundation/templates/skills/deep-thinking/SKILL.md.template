@@ -60,7 +60,7 @@ disable-model-invocation: true
 
 ### ワークフロー起動
 
-`references/response-synthesis.md` は使用せず、呼出元の Investigation Memo 契約に従う。{{#if requirement_analysis.enabled}}[investigation-memo.md](../requirement-analysis/references/investigation-memo.md) の既存 12 見出し構造を維持し、統合結果と検査次元カバレッジ表を `## docs-first 参照記録` に格納する。{{else}}[01-investigation.md](../../../docs/agent-tasks/agent-workflow/01-investigation.md) の既存 5 見出し構造を維持し、統合結果と検査次元カバレッジ表を `## docs-first 参照記録` に格納する。{{/if}}A/B 名および個別の分析結果は出力しない。
+`references/response-synthesis.md` は使用せず、呼出元の Investigation Memo 契約に従う。{{#if requirement_analysis.enabled}}[investigation-memo.md](../requirement-analysis/references/investigation-memo.md) の既存 12 見出し構造を維持し、統合結果と検査次元カバレッジ表を `## docs-first 参照記録` に格納する。13 番目の `## Gate C 実現可能性` は Gate C のレビューワーカーが書く節であり、deep-thinking は書かない（親がレビューワーカーの返却を転記する）。{{else}}[01-investigation.md](../../../docs/agent-tasks/agent-workflow/01-investigation.md) の既存 5 見出し構造を維持し、統合結果と検査次元カバレッジ表を `## docs-first 参照記録` に格納する。{{/if}}A/B 名および個別の分析結果は出力しない。
 
 ### 表示しない内部情報
 

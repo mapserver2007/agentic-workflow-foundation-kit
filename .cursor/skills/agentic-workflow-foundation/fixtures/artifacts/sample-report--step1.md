@@ -52,3 +52,14 @@ AC-001 で gate が PASS する。
 
 ## non-blocking issues
 なし。
+
+## Gate C 実現可能性
+引用先は、テストランナーの cwd（scripts/）基準で解決される。
+- 変更箇所: PASS — `test_worker_contract.py:1-10`
+- 依存関係: 該当なし — `test_worker_contract.py:11-20`（外部への依存なし）
+- 外部サービス: 該当なし — `test_worker_contract.py:21-30`（外部サービスなし）
+- データ移行: 該当なし — `test_worker_contract.py:31-40`（データ移行なし）
+- テスト可能性: PASS — `test_worker_contract.py:41-50`
+- ロールバック: PASS — `test_worker_contract.py:51-60`
+- 並行性・性能制約: 該当なし — `test_worker_contract.py:61-70`（並行処理なし）
+- docs と実装の乖離: PASS — `test_worker_contract.py:71-80`

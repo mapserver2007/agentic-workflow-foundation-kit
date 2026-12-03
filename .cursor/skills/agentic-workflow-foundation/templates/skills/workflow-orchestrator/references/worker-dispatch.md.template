@@ -9,17 +9,18 @@
 |------|----------|--------|------------|---------------|------------------|
 | ① | 要求正規化 | subagent dispatch | requirement_analysis.models.normalize | generalPurpose | 中間 artifact（`{slug}--step1-normalize.md`）書込み必須。`task_type` + 軽量 `fields[]`（`name` / `value` / `provenance` / `evidence_ref`）を出力。最終 envelope は書かない |
 | ① | 深度判定 | subagent dispatch | requirement_analysis.models.depth_triage | generalPurpose | 中間 artifact（`{slug}--step1-depth-triage.md`）書込み必須。最終 envelope は書かない |
-| ① | standard 調査 | subagent dispatch | requirement_analysis.models.standard_investigation | generalPurpose | 本文（Investigation Memo）のみを返す。最終 step1 envelope は書かない |
-| ① | deep 分析 | 親が deep-thinking 起動 | deep-thinking config が SoT | — | step envelope body（Investigation Memo） |
+| ① | standard 調査 | subagent dispatch | requirement_analysis.models.standard_investigation | generalPurpose | Investigation Memo を `{slug}--step1-memo.md` に書く（Gate C 節は除く）。最終 step1 envelope は書かない。返却は「Step① の返却契約」 |
+| ① | docs-first・Gate B 再確認（deep 経路・deep-thinking 起動前） | subagent dispatch | requirement_analysis.models.standard_investigation | generalPurpose | 書込みなし。返却契約だけで返す。親は docs を全文読まず、返却の根拠行範囲だけ確認する |
+| ① | deep 分析 | 親が deep-thinking 起動 | deep-thinking config が SoT | — | step envelope body（Investigation Memo）。deep-thinking の裁定を worker に移管するまでは、親が envelope 本文へ書く |
 | ① | Gate 不合格 | 親が質問 | — | — | Issue Ledger 更新 |
-| ① | Gate C 検査 | 親直接実行 | — | — | standard: 調査 Subagent 完走後 / deep: deep-thinking 完了後 |
+| ① | Gate C レビュー | subagent dispatch | requirement_analysis.models.standard_investigation | generalPurpose | standard: Memo の「Gate C 実現可能性」節のみ書込み / deep: 書込みなし（親が envelope 本文へ転記）。調査 Subagent または deep-thinking の完了後。親が根拠を確認して `feasibility_gate` を確定する <!-- contract: dispatch-gate-c-review-row --> |
 | ② | — | subagent dispatch | step2_report | generalPurpose | task report + step envelope のみ。source は変更しない |
 | ③ | — | subagent dispatch | step3_implementation | generalPurpose | source / test / report / maintenance-docs/ + step envelope。Domain docs 本体は不可。commit / push 禁止 |
 | ④ | — | subagent dispatch | step4_testing | generalPurpose | test / report + step envelope。`gate_results` の契約は下記「正式成果物」表 ④。commit / push 禁止 |
 | ⑤ | — | 親直接実行 | —（config 対象外） | — | 親が対話・承認を担当 |
 | ⑥ | — | 親直接実行 | —（config 対象外） | — | maintenance-docs/ 最終確認 + archive |
 
-> **中間 Subagent の制約**: 要求正規化・分析深度判定 Subagent は中間 artifact を**必須で書き出す**（入力が詳しくても省略不可）。最終 step1 envelope は親が書き、`normalize_artifact_path` / `depth_triage_artifact_path` を記録する。Subagent から deep-thinking を入れ子起動しない。機械検査は下記「正式成果物」表 ①、保持は下記「例外（Step①系）」特則に従う（詳細は `requirement-analysis/SKILL.md`「中間 Subagent の制約」）。
+> **中間 Subagent の制約**: 要求正規化・分析深度判定 Subagent は中間 artifact を**必須で書き出す**（入力が詳しくても省略不可）。最終 step1 envelope は親が（front matter のみ）書き、`normalize_artifact_path` / `depth_triage_artifact_path` / `investigation_memo_path` を記録する。Subagent から deep-thinking を入れ子起動しない。機械検査は下記「正式成果物」表 ①、保持は下記「例外（Step①系）」特則に従う（詳細は `requirement-analysis/SKILL.md`「中間 Subagent の制約」）。
 
 {{else}}
 | Step | モード | config キー | subagent_type | 書込み責務境界 |
@@ -34,7 +35,7 @@
 
 ## 親代行の禁止
 
-Subagent dispatch が指定された Step（①〜④）の worker 責務を、親が Subagent を dispatch せず直接実行してはならない。これは手順上の要件である。{{#if agent_workflow.gate_scripts}}`workflow-gate.sh step2-report` は step1/step2 の complete envelope を、`workflow-gate.sh step4` は step3/step4 の complete envelope を必須検査する。{{else}}`gate-artifact.py` 等の個別ゲートは各 envelope の項目・status・成果物を検査する。{{/if}}これらの検査は dispatch の有無を見ないため、内容が正しければ dispatch なしでも通過し得る。正規の親責務（Gate C の直接検査、ユーザーへの質問、deep-thinking 起動、Step ⑤⑥ の直接実行等）はこの制約の対象外である。
+Subagent dispatch が指定された Step（①〜④）の worker 責務を、親が Subagent を dispatch せず直接実行してはならない。これは手順上の要件である。{{#if agent_workflow.gate_scripts}}`workflow-gate.sh step2-report` は step1/step2 の complete envelope を、`workflow-gate.sh step4` は step3/step4 の complete envelope を必須検査する。{{else}}`gate-artifact.py` 等の個別ゲートは各 envelope の項目・status・成果物を検査する。{{/if}}これらの検査は dispatch の有無を見ないため、内容が正しければ dispatch なしでも通過し得る。正規の親責務（{{#if requirement_analysis.enabled}}worker 返却の根拠確認と `feasibility_gate` の確定、{{/if}}ユーザーへの質問、deep-thinking 起動、Step ⑤⑥ の直接実行等）はこの制約の対象外である。{{#if requirement_analysis.enabled}}Gate C の調査は Gate C レビューワーカーの責務であり、親が dispatch せずに直接実施してはならない。{{/if}} <!-- contract: dispatch-no-parent-substitution -->
 
 ## Subagent 起動方式
 
@@ -47,7 +48,7 @@ Subagent dispatch が指定された Step（①〜④）の worker 責務を、�
 3. Cursor の `Task` ツールを以下のパラメータで起動する:
    - `model`: config.yaml から取得したモデルスラグ
    - `subagent_type`: dispatch モード一覧の値
-   - `prompt`: 当該ステップの step doc パス + Worker Contract 入力フィールドの値
+   - `prompt`: 当該ステップの step doc パス + Worker Contract 入力フィールドの値。入力の**パス**と返却契約だけを書き、文書・コード・Memo の中身を書き写さない。設計書は `@` 添付ではなくパス指定で渡す。例外は下記 Step③ の `validated_report_snapshot` だけである <!-- contract: dispatch-prompt-paths-only -->
    - `description`: "Step {N}: {用途}"
    - Step③では親 checker が返した `validated_report_snapshot` を改変せず `prompt` に埋め込む。`report_path` の再読込結果で snapshot を置換しない
    - Step③では親が pre-dispatch 直前の `base_commit_sha` を report の `implementation-base-commit:`（R3 / payload外）へ保存し、同じ値を worker 入力へ渡す
@@ -63,13 +64,13 @@ Subagent dispatch が指定された Step（①〜④）の worker 責務を、�
 
 ## step envelope と成果物引き継ぎ
 
-各 worker は `complete` / `incomplete` / `blocked` / `fatal` の終端時に、YAML front matter + Markdown body の step envelope を `{{agent_workflow.artifact.dir}}/\{slug\}--step\{N\}.md` へ書き出す。{{#if requirement_analysis.enabled}}例外: 要求分析有効時の Step①では、standard 調査 worker を含め worker は本文（Investigation Memo）のみを返し、最終 step1 envelope は親が書く。{{/if}}親は Worker Contract の必須フィールドを `gate-artifact.py` で検査する。
+各 worker は `complete` / `incomplete` / `blocked` / `fatal` の終端時に、YAML front matter + Markdown body の step envelope を `{{agent_workflow.artifact.dir}}/\{slug\}--step\{N\}.md` へ書き出す。{{#if requirement_analysis.enabled}}例外: 要求分析有効時の Step①では、standard 調査 worker は Investigation Memo を `{slug}--step1-memo.md` に書いて返却契約で返し、最終 step1 envelope は親が front matter のみで書く（deep 経路は、deep-thinking の裁定を worker に移管するまで Memo を envelope 本文に置く）。{{/if}}親は Worker Contract の必須フィールドを `gate-artifact.py` で検査する。
 
 `complete` の遷移には step envelope に加えて以下の正式成果物を確認する:
 
 | Step | 正式成果物・検証 |
 |------|------------------|
-{{#if requirement_analysis.enabled}}| ① | `investigation_memo_path`（step envelope の本文を指してよい）+ `gate_result: PASS` + `requirement_gate: PASS` + `spec_consistency_gate: PASS` + `feasibility_gate: PASS` + `blocking_open_issues: []` + `normalize_artifact_path` / `depth_triage_artifact_path`（中間 artifact 存在・schema・整合を `gate-artifact.py` が検査） |
+{{#if requirement_analysis.enabled}}| ① | `investigation_memo_path`（standard 経路は `{slug}--step1-memo.md`。deep 経路で Memo が envelope 本文にある間は step envelope の本文を指してよい。Memo の「Gate C 実現可能性」節の引用実在も `gate-artifact.py` が検査）+ `gate_result: PASS` + `requirement_gate: PASS` + `spec_consistency_gate: PASS` + `feasibility_gate: PASS` + `blocking_open_issues: []` + `normalize_artifact_path` / `depth_triage_artifact_path`（中間 artifact 存在・schema・整合を `gate-artifact.py` が検査） |
 {{else}}| ① | `investigation_memo_path`（step envelope の本文を指してよい）+ `gate_result: PASS` |
 {{/if}}| ② | `report_path` の存在 + 親による `step2-report` → `step2` PASS。step2 envelope の `implementation_approval` は `pending` + 候補 digest + `decider: PO` を必須とし、PO承認は機械退出条件に含めない |
 | ③ | `git diff --name-only <base_commit_sha>` と `changed_files`、`git ls-files --others --exclude-standard` と `untracked_files` を working tree に対して照合し、さらに {{#if agent_workflow.gate_scripts}}`workflow-gate.sh step3 [report-file]`{{else}}Step③の個別 envelope / 実差分ゲート{{/if}} が step3 complete、report `implementation-base-commit` と envelope `base_commit_sha` の完全 SHA 一致、Domain 実差分を検査してから④を dispatch |
@@ -77,7 +78,7 @@ Subagent dispatch が指定された Step（①〜④）の worker 責務を、�
 
 `incomplete` / `blocked` / `fatal` は step envelope を再開・報告の入力として保持する。前ステップの envelope は、次ステップがその入力を読み、次ステップ自身の envelope と正式成果物の検証が完了してから削除する。最終的な残存検査・削除は archive gate が行う。
 
-例外（Step①系）: 一般保持則より特則が優先する。Step①系 artifact の保持上限は `implementation_approval.status: approved` かつ Step③ dispatch 直前の digest 一致確認まで。その後は削除してよいが、dispatch 前の強制削除義務はない。 <!-- contract: step1-artifact-retention-exception -->
+例外（Step①系）: 一般保持則より特則が優先する。Step①系 artifact（step1 envelope / normalize / depth-triage / Memo `{slug}--step1-memo.md`（存在する場合）の 4 つ）の保持上限は `implementation_approval.status: approved` かつ Step③ dispatch 直前の digest 一致確認まで。その後は削除してよいが、dispatch 前の強制削除義務はない。 <!-- contract: step1-artifact-retention-exception -->
 
 ## Step②→③ 承認境界
 
@@ -116,6 +117,18 @@ Step② phase complete 後にだけ、完成レポートのレビューと実装
 指定モデルが利用できない場合は、worker 起動前に親が **ABORT** する（フォールバックなし）。取り扱いは「Subagent 起動方式」手順 4・5 のとおり。
 
 **例外（Step① deep 経路のみ）**: deep-thinking モデル利用不可の場合は、`requirement-analysis/references/analysis-depth.md` の「deep 起動の前提条件と失敗時動作」に従い、親がユーザーに継続可否を確認する。承認時は standard へフォールバックし、拒否時は `status: blocked` とする。
+
+{{#if requirement_analysis.enabled}}
+## Step① の返却契約
+
+Step① の worker は、親へ次の 4 点だけを返す（詳細は成果物のファイルに書く）: `status`、成果物パス（書込みなしは「なし」）、結論 3 行以内、結論を左右する主張ごとの根拠 `ファイル:行範囲`。 <!-- contract: step1-return-contract -->
+
+親は根拠箇所だけを読んで確認する。4 点の欠落・結論 4 行以上・根拠の欠落は、同じ worker へ追加指示（`Task` の `resume`）で差し戻す（最大 2 回。超過時は親の **ABORT** としてユーザーに報告する。新規 dispatch や自動再 dispatch はしない）。
+
+## Gate C レビューワーカー
+
+Gate C の位置（standard 調査または deep-thinking の完了後）で親が dispatch する。prompt に書くのは `memo_path`（standard は `{slug}--step1-memo.md`、deep は step1 envelope）・`campaign_slug`・`contract_path`（`requirement-analysis/references/requirement-contract.md`）のパスだけ。モデル・読む範囲・返却の形式・親の確認と判定・転記・差し戻しは、worker と親が必要なときに `requirement-contract.md` の「実現可能性チェック（Gate C）」を読んで従う。 <!-- contract: dispatch-gate-c-review-worker -->
+{{/if}}
 
 ## ADR Worker 契約
 

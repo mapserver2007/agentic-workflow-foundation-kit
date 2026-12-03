@@ -20,7 +20,8 @@
 
 - 編集するファイルは全文を読んでから変更する。加えて、直接の呼び出し元と呼び出し先、関連テスト、設定、スキーマ、永続化形式、公開シグネチャと境界、同種の既存実装のうち、存在・該当するものを読む。契約の定義は、契約を変えるときと、実装がその契約に従うときの両方で読む（AGENTS.md > Boundaries）
 - 確認した該当範囲から変更範囲を特定し、影響範囲を把握してから実行する
-
+{{#if requirement_analysis.enabled}}- **Gate C の想定外**: 実現可能性チェックの 8 項目（変更箇所・依存関係・外部サービス・データ移行・テスト可能性・ロールバック・並行性・性能制約・docs と実装の乖離）のいずれかについて、レポートに無かった事実（未調査の呼び出し元、並行性の問題、docs と実装の乖離など）を見つけた場合は、実装を止め、`status: blocked`、`reason: "gate_c_gap: {項目名}"` で親へ返す。親は Step ① の再調査へ戻す（[`requirement-contract.md`](../../../.cursor/skills/requirement-analysis/references/requirement-contract.md) の「実現可能性チェック（Gate C）」参照）
+{{/if}}
 ### 3.2.1 ブランチとコミットの運用
 
 > `AGENTS.md > Boundaries > Ask First` により、git commit / push はユーザー承認が必要。以下はガイダンス（Advisory）であり、ユーザーの指示が優先する。
@@ -153,7 +154,8 @@ worker は全終端状態で step envelope を `{{agent_workflow.artifact.dir}}/
 - `complete`: ④ worker を dispatch する前に、オーケストレータは `git diff --name-only <base_commit_sha>` と `changed_files`、`git ls-files --others --exclude-standard` と `untracked_files` を working tree に対して照合する。続けて {{#if agent_workflow.gate_scripts}}`workflow-gate.sh step3 [report-file]`{{else}}step3 envelope / Domain scope の個別ゲート{{/if}} を実行し、step3 envelope の complete、report の `implementation-base-commit` と envelope `base_commit_sha` の一致、実差分 Domain scope を fail-closed で検査する。一般差分一覧の照合と専用 Domain ゲートの両方が PASS の場合だけ④ worker を dispatch する
 - `incomplete`: worker のコンテキスト不足等。step envelope を再開入力として再 dispatch 可能にする
 - `blocked` (`reason: adr_required`): D-* 変更検知。`base_commit_sha` と `decision_alternatives`（2 件以上）が必須。オーケストレータは ADR worker を dispatch → 草案ゲート → ユーザー承認 → 確定追記 → 新規③ worker を `revised_plan_ref` + `prev_envelope_ref` + `approved_adr_id` 付きで起動する
-- `fatal`: exit 2 相当。オーケストレータがユーザーに報告し QUALITY_GATE §2 例外承認導線を案内する
+{{#if requirement_analysis.enabled}}- `blocked` (`reason: "gate_c_gap: {項目名}"`): Gate C の 8 項目のいずれかに、Memo に無かった事実を検知した。オーケストレータは Step ① の再調査へ戻し、tracker の「検証ゲート」節に項目名と件数だけを 1 行で記録する（[`requirement-contract.md`](../../../.cursor/skills/requirement-analysis/references/requirement-contract.md) の「実現可能性チェック（Gate C）」参照）
+{{/if}}- `fatal`: exit 2 相当。オーケストレータがユーザーに報告し QUALITY_GATE §2 例外承認導線を案内する
 
 ### Markdown body
 

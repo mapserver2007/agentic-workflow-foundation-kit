@@ -28,6 +28,15 @@ ROOT = HERE.parent.parent.parent.parent
 
 TEMPLATE_DIR = HERE.parent / "templates"
 SKILL_TEMPLATE = TEMPLATE_DIR / "skills" / "workflow-orchestrator" / "SKILL.md.template"
+WORKER_DISPATCH_TEMPLATE = (
+    TEMPLATE_DIR / "skills" / "workflow-orchestrator" / "references" / "worker-dispatch.md.template"
+)
+REQUIREMENT_CONTRACT_TEMPLATE = (
+    TEMPLATE_DIR / "skills" / "requirement-analysis" / "references" / "requirement-contract.md.template"
+)
+RA_SKILL_TEMPLATE = TEMPLATE_DIR / "skills" / "requirement-analysis" / "SKILL.md.template"
+STEP3_TEMPLATE = TEMPLATE_DIR / "docs" / "agent-tasks" / "agent-workflow" / "03-implementation.md.template"
+STEP4_TEMPLATE = TEMPLATE_DIR / "docs" / "agent-tasks" / "agent-workflow" / "04-testing.md.template"
 PR_REVIEW_TEMPLATE = TEMPLATE_DIR / "docs" / "agent-tasks" / "agent-workflow" / "05-pr-review.md.template"
 MANIFEST = HERE.parent / "manifest.yaml"
 INDEX_TEMPLATE = TEMPLATE_DIR / "docs" / "agent-tasks" / "agent-workflow.md.template"
@@ -604,8 +613,166 @@ def test_representative_feature_renders_hide_disabled_contracts():
     )
 
 
+def test_step1_artifact_rules_include_memo():
+    """Step①系 artifact の削除ルールが、Memo（`{slug}--step1-memo.md`）を含む同じ定義に揃う。
+
+    Memo を別ファイルにすると、削除ルールから漏れた場合に archive gate（G-ARCHIVE-ARTIFACT-001）が
+    止まる。ルールを書く 4 行すべてに Memo のファイル名があり、旧表記が残らないことを固定する。
+    """
+    old_wording = ("Step① envelope / 中間 artifact",)
+    cases = (
+        (REQUIREMENT_CONTRACT_TEMPLATE, "step1-artifact-definition"),
+        (REQUIREMENT_CONTRACT_TEMPLATE, "step1-artifact-deletion-precondition"),
+        (RA_SKILL_TEMPLATE, "step1-artifact-retention-ra-skill"),
+        (WORKER_DISPATCH_TEMPLATE, "step1-artifact-retention-exception"),
+    )
+    for path, marker in cases:
+        rendered = _render_with_features(path)
+        cm.require_tokens_on_line(
+            rendered,
+            marker,
+            ("step1-memo.md", "Step①系 artifact"),
+            forbidden=old_wording,
+            label=f"{path.name} {marker}",
+        )
+    contract = _render_with_features(REQUIREMENT_CONTRACT_TEMPLATE)
+    cm.require_tokens_on_line(
+        contract,
+        "step1-artifact-retention-contract",
+        ("Step①系 artifact", "digest"),
+        forbidden=old_wording,
+        label="requirement-contract 保持",
+    )
+    cm.require_tokens_on_line(
+        contract,
+        "requirements-digest-helper",
+        ("gate-artifact.py", "PASS:"),
+        label="requirement-contract digest ヘルパー",
+    )
+    assert "--compute-requirements-digest <normalize-artifact> <memo-file>" in contract
+    cm.require_tokens_on_line(
+        contract,
+        "step1-exit-memo-path",
+        ("investigation_memo_path", "step1-memo.md", "step1.md"),
+        label="requirement-contract 退出契約の Memo パス",
+    )
+
+
+def test_gate_c_is_delegated_to_review_worker():
+    """Gate C の判定主体が、レビューワーカーの調査 + 親の根拠確認に揃う（親の直接実施が残らない）。"""
+    contract = _render_with_features(REQUIREMENT_CONTRACT_TEMPLATE)
+    cm.require_tokens_on_line(
+        contract,
+        "gate-c-review-worker",
+        ("レビューワーカー", "親が根拠を確認", "feasibility_gate"),
+        forbidden=("親が直接実施する",),
+        label="requirement-contract Gate C",
+    )
+    cm.require_tokens_on_line(
+        contract,
+        "gate-c-memo-section",
+        ("Gate C 実現可能性", "レビューワーカー"),
+        label="requirement-contract Gate C Memo 節",
+    )
+    cm.require_tokens_on_line(
+        contract,
+        "gate-c-rollback",
+        ("status: blocked", "gate_c_gap"),
+        label="requirement-contract Gate C 差し戻し",
+    )
+
+    dispatch = _render_with_features(WORKER_DISPATCH_TEMPLATE)
+    cm.require_tokens_on_line(
+        dispatch,
+        "dispatch-gate-c-review-row",
+        ("subagent dispatch", "standard_investigation", "feasibility_gate"),
+        forbidden=("親直接実行",),
+        label="worker-dispatch Gate C 行",
+    )
+    cm.require_tokens_on_line(
+        dispatch,
+        "dispatch-gate-c-review-worker",
+        ("requirement-contract.md", "memo_path", "パスだけ"),
+        label="worker-dispatch Gate C レビューワー",
+    )
+    cm.require_tokens_on_line(
+        dispatch,
+        "step1-return-contract",
+        ("4 点",),
+        label="worker-dispatch 返却契約",
+    )
+    # 手順（親の確認・差し戻し）は worker-dispatch に重ねず、requirement-contract だけに置く。
+    assert "gate_c_gap" not in dispatch, "差し戻しの手順が worker-dispatch に重複している"
+    cm.require_tokens_on_line(
+        dispatch,
+        "dispatch-prompt-paths-only",
+        ("パス", "@", "validated_report_snapshot"),
+        label="worker-dispatch prompt はパスと返却契約だけ",
+    )
+    cm.require_tokens_on_line(
+        dispatch,
+        "dispatch-no-parent-substitution",
+        ("feasibility_gate", "Gate C レビューワーカー"),
+        forbidden=("Gate C の直接検査",),
+        label="worker-dispatch 親代行の禁止",
+    )
+
+    orchestrator = _render_with_features(SKILL_TEMPLATE)
+    cm.require_tokens_on_line(
+        orchestrator,
+        "orchestrator-step1-gate-c-review",
+        ("requirement-contract.md", "worker-dispatch.md", "feasibility_gate"),
+        forbidden=("親が直接実施",),
+        label="orchestrator Step① Gate C",
+    )
+    cm.require_tokens_on_line(
+        orchestrator,
+        "orchestrator-no-parent-substitution",
+        ("Gate C レビューワーカー", "worker-dispatch.md"),
+        forbidden=("Gate C 検査",),  # 例外列挙から外した旧表記の再混入防止
+        label="orchestrator 親代行の禁止",
+    )
+
+
+def test_gate_c_delegation_hidden_without_requirement_analysis():
+    """Gate C は requirement-analysis 有効時だけ存在する。無効時にレビューワー契約を露出させない。"""
+    enabled_dispatch = _render_with_features(WORKER_DISPATCH_TEMPLATE)
+    disabled_dispatch = _render_with_features(WORKER_DISPATCH_TEMPLATE, requirement_analysis=False)
+    for marker in (
+        "dispatch-gate-c-review-row",
+        "dispatch-gate-c-review-worker",
+        "step1-return-contract",
+    ):
+        cm.require_absent(
+            disabled_dispatch,
+            marker,
+            reference=enabled_dispatch,
+            label=f"worker-dispatch requirement_analysis 無効 {marker}",
+        )
+    assert "Gate C" not in disabled_dispatch, "無効時の worker-dispatch に Gate C が残っている"
+
+    enabled_skill = _render_with_features(SKILL_TEMPLATE)
+    disabled_skill = _render_with_features(SKILL_TEMPLATE, requirement_analysis=False)
+    cm.require_absent(
+        disabled_skill,
+        "orchestrator-step1-gate-c-review",
+        reference=enabled_skill,
+        label="orchestrator requirement_analysis 無効",
+    )
+    assert "Gate C" not in disabled_skill, "無効時の orchestrator に Gate C が残っている"
+
+    for path in (STEP3_TEMPLATE, STEP4_TEMPLATE):
+        assert "gate_c_gap" in _render_with_features(path), f"{path.name} に gate_c_gap の合図がない"
+        assert "gate_c_gap" not in _render_with_features(
+            path, requirement_analysis=False
+        ), f"{path.name}: 無効時に gate_c_gap が残っている"
+
+
 def main() -> int:
     tests = [
+        test_step1_artifact_rules_include_memo,
+        test_gate_c_is_delegated_to_review_worker,
+        test_gate_c_delegation_hidden_without_requirement_analysis,
         test_step4_matrix_implementation_to_verification,
         test_step5_matrix_entry_exit,
         test_step2_matrix_excludes_po_approval_from_exit,

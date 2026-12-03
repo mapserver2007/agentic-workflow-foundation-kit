@@ -257,7 +257,36 @@ _BASE_DEPTH_FM = (
 
 _DIGEST_FIXTURE = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
 
-_VALID_MEMO_BODY = """\
+_GATE_C_ITEMS = (
+    "変更箇所",
+    "依存関係",
+    "外部サービス",
+    "データ移行",
+    "テスト可能性",
+    "ロールバック",
+    "並行性・性能制約",
+    "docs と実装の乖離",
+)
+# 引用先は、テストランナーの cwd（HERE = scripts/）基準で解決される。main() で cwd を固定する。
+_GATE_C_CITE = "`test_worker_contract.py:1-10`"
+
+
+def _gate_c_section(
+    *,
+    omit: tuple[str, ...] = (),
+    cite_for: dict[str, str] | None = None,
+) -> str:
+    """Memo の「Gate C 実現可能性」節を組み立てる。cite_for で項目ごとの根拠表記を差し替える。"""
+    cite_for = cite_for or {}
+    lines = ["## Gate C 実現可能性"]
+    for item in _GATE_C_ITEMS:
+        if item in omit:
+            continue
+        lines.append(f"- {item}: PASS — {cite_for.get(item, _GATE_C_CITE)}")
+    return "\n".join(lines) + "\n"
+
+
+_MEMO_BODY_WITHOUT_GATE_C = """\
 ## 正規化済み要求
 fixture の要求
 
@@ -294,6 +323,8 @@ AC-001 で gate が PASS する。
 ## non-blocking issues
 なし。
 """
+
+_VALID_MEMO_BODY = _MEMO_BODY_WITHOUT_GATE_C + "\n" + _gate_c_section()
 
 _BASE_MAIN_FM = (
     "status: complete\n"
@@ -971,7 +1002,249 @@ def test_step1_provenance_non_mapping_field_fails():
         )
 
 
+def test_step1_memo_separate_file_passes():
+    """PASS: Memo を別ファイル `{slug}--step1-memo.md` に置き、envelope が front matter だけで指す。"""
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        main = _build_step1_suite(
+            tmp,
+            memo_path=".cursor/.artifacts/T-1--step1-memo.md",
+            memo_body="# envelope は front matter のみ\n",
+        )
+        (tmp / "T-1--step1-memo.md").write_text(_VALID_MEMO_BODY, encoding="utf-8")
+        rc = check_artifact(str(main), json_mode=True)
+        assert rc == 0, "separate Memo file referenced by investigation_memo_path should PASS"
+
+
+def test_step1_memo_separate_file_is_checked():
+    """FAIL: 別ファイルの Memo も同じ検査を受ける（必須見出しの欠落を検出する）。"""
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        main = _build_step1_suite(
+            tmp,
+            memo_path=".cursor/.artifacts/T-1--step1-memo.md",
+            memo_body="# envelope は front matter のみ\n",
+        )
+        (tmp / "T-1--step1-memo.md").write_text(
+            _MEMO_BODY_WITHOUT_GATE_C, encoding="utf-8"
+        )
+        rc, check_ids = _check_artifact_json(main)
+        assert rc == 1, "separate Memo without the Gate C section should FAIL"
+        assert "G-ARTIFACT-RA-MEMO-001" in check_ids, sorted(check_ids)
+
+
+def test_step1_gate_c_section_missing_fails():
+    """FAIL: 「Gate C 実現可能性」節が無い Memo は必須見出し欠落で FAIL（引用検査は重ねて報告しない）。"""
+    with tempfile.TemporaryDirectory() as td:
+        main = _build_step1_suite(Path(td), memo_body=_MEMO_BODY_WITHOUT_GATE_C)
+        rc, check_ids = _check_artifact_json(main)
+        assert rc == 1
+        assert "G-ARTIFACT-RA-MEMO-001" in check_ids, sorted(check_ids)
+        assert not {i for i in check_ids if i.startswith("G-ARTIFACT-RA-MEMO-GATEC")}, sorted(check_ids)
+
+
+def test_step1_gate_c_item_missing_fails():
+    """FAIL: 8 項目のうち 1 つでも欠けると GATEC-001。全項目が欠けても各項目を報告する。"""
+    for omitted in _GATE_C_ITEMS:
+        with tempfile.TemporaryDirectory() as td:
+            memo_body = _MEMO_BODY_WITHOUT_GATE_C + "\n" + _gate_c_section(omit=(omitted,))
+            main = _build_step1_suite(Path(td), memo_body=memo_body)
+            rc, check_ids = _check_artifact_json(main)
+            assert rc == 1, f"missing Gate C item {omitted!r} should FAIL"
+            assert "G-ARTIFACT-RA-MEMO-GATEC-001" in check_ids, (omitted, sorted(check_ids))
+
+
+def test_step1_gate_c_item_without_citation_fails():
+    """FAIL: 引用の無い項目、バッククォートで囲まない引用、行範囲の書式でない記述は引用と数えない。"""
+    uncited_cases = (
+        "PASS — 問題なし",
+        "PASS — test_worker_contract.py:1-10",  # バッククォートで囲まない
+        "PASS — `test_worker_contract.py`",  # 行範囲が無い
+        "PASS — 12:30 に確認",  # 時刻を引用と誤認しない
+    )
+    for text in uncited_cases:
+        with tempfile.TemporaryDirectory() as td:
+            memo_body = _MEMO_BODY_WITHOUT_GATE_C + "\n" + _gate_c_section(
+                cite_for={"依存関係": text}
+            ).replace("PASS — PASS — ", "PASS — ")
+            main = _build_step1_suite(Path(td), memo_body=memo_body)
+            rc, check_ids = _check_artifact_json(main)
+            assert rc == 1, f"uncited Gate C item should FAIL: {text!r}"
+            assert "G-ARTIFACT-RA-MEMO-GATEC-002" in check_ids, (text, sorted(check_ids))
+
+
+def test_step1_gate_c_citation_must_exist():
+    """FAIL: 実在しないファイル、ファイルの行数を超える行範囲、不正な範囲を引く項目。"""
+    bad_citations = (
+        "`no_such_file_for_gate_c.py:1-3`",
+        "`test_worker_contract.py:9999`",
+        "`test_worker_contract.py:1-9999`",
+        "`test_worker_contract.py:0-3`",
+        "`test_worker_contract.py:10-5`",
+    )
+    for citation in bad_citations:
+        with tempfile.TemporaryDirectory() as td:
+            memo_body = _MEMO_BODY_WITHOUT_GATE_C + "\n" + _gate_c_section(
+                cite_for={"外部サービス": citation}
+            )
+            main = _build_step1_suite(Path(td), memo_body=memo_body)
+            rc, check_ids = _check_artifact_json(main)
+            assert rc == 1, f"unresolvable Gate C citation should FAIL: {citation}"
+            assert "G-ARTIFACT-RA-MEMO-GATEC-003" in check_ids, (citation, sorted(check_ids))
+
+
+def test_step1_gate_c_section_formats_pass():
+    """PASS: 表形式の項目、次の行に続く根拠、単一行の引用を受理する。"""
+    table = (
+        "## Gate C 実現可能性\n"
+        "| 項目 | 判定 | 根拠 |\n"
+        "| --- | --- | --- |\n"
+        + "".join(
+            f"| {item} | PASS | `test_worker_contract.py:1-10` |\n" for item in _GATE_C_ITEMS
+        )
+    )
+    multiline = "## Gate C 実現可能性\n" + "".join(
+        f"- **{item}**: PASS\n  - 根拠: `test_worker_contract.py:5`\n" for item in _GATE_C_ITEMS
+    )
+    for label, section in (("table", table), ("multiline", multiline)):
+        with tempfile.TemporaryDirectory() as td:
+            main = _build_step1_suite(
+                Path(td), memo_body=_MEMO_BODY_WITHOUT_GATE_C + "\n" + section
+            )
+            rc, check_ids = _check_artifact_json(main)
+            assert rc == 0, f"{label} Gate C section should PASS: {sorted(check_ids)}"
+
+
+def test_step1_gate_c_citation_blocks_do_not_leak():
+    """FAIL: ある項目の引用を、次の項目の根拠として数えない（項目ごとのブロックで検査する）。"""
+    section = "## Gate C 実現可能性\n" + "".join(
+        f"- {item}: PASS — `test_worker_contract.py:1-10`\n"
+        if item != "依存関係"
+        else "- 依存関係: PASS\n"
+        for item in _GATE_C_ITEMS
+    )
+    with tempfile.TemporaryDirectory() as td:
+        main = _build_step1_suite(
+            Path(td), memo_body=_MEMO_BODY_WITHOUT_GATE_C + "\n" + section
+        )
+        rc, check_ids = _check_artifact_json(main)
+        assert rc == 1
+        assert "G-ARTIFACT-RA-MEMO-GATEC-002" in check_ids, sorted(check_ids)
+
+
+def _expected_requirements_digest() -> str:
+    """契約（requirement-contract.md「requirements_digest の生成方法」）の規則を、独立に実装して期待値を作る。"""
+    import hashlib
+
+    payload = {
+        "task_type": "bug_fix",
+        "fields": [{"name": "target_component", "value": "test-component"}],
+        "acceptance_criteria": [
+            {"id": "AC-001", "content": "artifact gate が正常系 fixture を受理する"}
+        ],
+    }
+    canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _digest_inputs(tmp: Path, *, norm_fm: str | None = None, memo_body: str | None = None):
+    norm = _write_artifact(tmp, "T-1--step1-normalize.md", norm_fm or _BASE_NORM_FM)
+    memo = tmp / "T-1--step1-memo.md"
+    memo.write_text(memo_body if memo_body is not None else _VALID_MEMO_BODY, encoding="utf-8")
+    return norm, memo
+
+
+def _run_digest_cli(norm: Path, memo: Path) -> tuple[int, str]:
+    import subprocess
+
+    result = subprocess.run(
+        [sys.executable, str(_gate_artifact_path), "--compute-requirements-digest", str(norm), str(memo)],
+        capture_output=True,
+        text=True,
+    )
+    return result.returncode, result.stdout.strip()
+
+
+def test_requirements_digest_helper_matches_contract():
+    """PASS: CLI が契約どおりの直列化で digest を 1 行（`PASS: <hex>`）で返す。"""
+    with tempfile.TemporaryDirectory() as td:
+        norm, memo = _digest_inputs(Path(td))
+        rc, out = _run_digest_cli(norm, memo)
+        assert rc == 0, out
+        assert out == f"PASS: {_expected_requirements_digest()}", out
+
+
+def test_requirements_digest_is_order_and_whitespace_stable():
+    """PASS: fields・AC の記載順、空白・改行の差、provenance / evidence_ref の差は digest を変えない。"""
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        norm, memo = _digest_inputs(tmp)
+        _, base = _run_digest_cli(norm, memo)
+
+        reordered_norm = (
+            _BASE_NORM_FM.replace("provenance: user_confirmed", "provenance: docs_derived")
+            .replace("evidence_ref: user input", "evidence_ref: another")
+            .replace("value: test-component", "value:   test-component  ")
+        )
+        norm2 = _write_artifact(tmp, "T-2--step1-normalize.md", reordered_norm)
+        memo2 = tmp / "T-2--step1-memo.md"
+        memo2.write_text(
+            _VALID_MEMO_BODY.replace(
+                "AC-001: artifact gate が正常系 fixture を受理する",
+                "- AC-001:   artifact   gate が正常系  fixture を受理する   ",
+            ),
+            encoding="utf-8",
+        )
+        rc, out = _run_digest_cli(norm2, memo2)
+        assert rc == 0 and out == base, (rc, out, base)
+
+
+def test_requirements_digest_changes_with_content():
+    """FAIL でなく差異: AC の文言・field の値・task_type の変更は digest を変える。"""
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        norm, memo = _digest_inputs(tmp)
+        _, base = _run_digest_cli(norm, memo)
+        variants = (
+            (_BASE_NORM_FM, _VALID_MEMO_BODY.replace("を受理する", "を拒否する", 1)),
+            (_BASE_NORM_FM.replace("test-component", "other-component"), _VALID_MEMO_BODY),
+            (_BASE_NORM_FM.replace("bug_fix", "new_feature"), _VALID_MEMO_BODY),
+        )
+        for index, (norm_fm, memo_body) in enumerate(variants):
+            sub = tmp / f"v{index}"
+            sub.mkdir()
+            n, m = _digest_inputs(sub, norm_fm=norm_fm, memo_body=memo_body)
+            rc, out = _run_digest_cli(n, m)
+            assert rc == 0 and out != base, (index, rc, out)
+
+
+def test_requirements_digest_helper_rejects_incomplete_inputs():
+    """FAIL（exit 1）: AC 定義なし・重複、task_type / fields 欠落。存在しないファイルは exit 2。"""
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        cases = {
+            "no-ac": (None, _VALID_MEMO_BODY.replace("AC-001:", "未定義:", 1)),
+            "dup-ac": (None, _VALID_MEMO_BODY.replace(
+                "AC-001: artifact gate が正常系 fixture を受理する",
+                "AC-001: a\nAC-001: b",
+                1,
+            )),
+            "no-task-type": (_BASE_NORM_FM.replace("task_type: bug_fix\n", ""), None),
+            "no-fields": (_BASE_NORM_FM.split("fields:")[0], None),
+        }
+        for label, (norm_fm, memo_body) in cases.items():
+            sub = tmp / label
+            sub.mkdir()
+            n, m = _digest_inputs(sub, norm_fm=norm_fm, memo_body=memo_body)
+            rc, out = _run_digest_cli(n, m)
+            assert rc == 1 and out.startswith("FAIL:"), (label, rc, out)
+        rc, _ = _run_digest_cli(tmp / "missing-norm.md", tmp / "missing-memo.md")
+        assert rc == 2
+
+
 def main() -> int:
+    # Gate C 節の引用は repo root（テストでは scripts/）を cwd として解決する。
+    os.chdir(HERE)
     if _gate_artifact_load_error is not None:
         print(
             "[test_worker_contract] FATAL: "
@@ -1048,6 +1321,18 @@ def main() -> int:
         test_step1_docs_derived_evidence_missing_fails,
         test_step1_invalid_task_type_fails,
         test_step1_provenance_non_mapping_field_fails,
+        test_step1_memo_separate_file_passes,
+        test_step1_memo_separate_file_is_checked,
+        test_step1_gate_c_section_missing_fails,
+        test_step1_gate_c_item_missing_fails,
+        test_step1_gate_c_item_without_citation_fails,
+        test_step1_gate_c_citation_must_exist,
+        test_step1_gate_c_section_formats_pass,
+        test_step1_gate_c_citation_blocks_do_not_leak,
+        test_requirements_digest_helper_matches_contract,
+        test_requirements_digest_is_order_and_whitespace_stable,
+        test_requirements_digest_changes_with_content,
+        test_requirements_digest_helper_rejects_incomplete_inputs,
     ]
     passed = 0
     failed = 0

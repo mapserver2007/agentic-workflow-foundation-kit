@@ -313,8 +313,11 @@ workflow-gate.sh step6 {{agent_workflow.ticket.example}}
 | G-ARTIFACT-RA-ACS-001 | `acceptance_criteria_status` が `complete` / `incomplete` のいずれか |
 | G-ARTIFACT-RA-ACS-002 | `acceptance_criteria_status` が `complete` である（complete 時必須） |
 | G-ARTIFACT-RA-ISSUE-001 | `resolved_issues` / `non_blocking_issues` が配列であり、各要素が mapping で、`id` が `RA-NNN` 形式である |
-| G-ARTIFACT-RA-MEMO-001 | Memo に必須 12 見出し（正規化済み要求・確定済み受入条件 等）が存在する |
+| G-ARTIFACT-RA-MEMO-001 | Memo に必須 13 見出し（正規化済み要求・確定済み受入条件・Gate C 実現可能性 等）が存在する |
 | G-ARTIFACT-RA-MEMO-002 | `investigation_memo_path` の参照先ファイルが解決可能である |
+| G-ARTIFACT-RA-MEMO-GATEC-001 | 「Gate C 実現可能性」節に、Gate C の 8 項目（変更箇所・依存関係・外部サービス・データ移行・テスト可能性・ロールバック・並行性・性能制約・docs と実装の乖離）がすべて存在する |
+| G-ARTIFACT-RA-MEMO-GATEC-002 | 「Gate C 実現可能性」節の各項目に、根拠の `ファイル:行範囲` が 1 つ以上ある |
+| G-ARTIFACT-RA-MEMO-GATEC-003 | 引用先のファイルが存在し、行範囲がそのファイルの行数に収まる。相対パスは repo root を cwd として解決する。確かめるのは引用の実在までで、引用が主張を裏づけているかは確かめない |
 | G-ARTIFACT-RA-MEMO-AC-001 | 「確定済み受入条件」節内に `AC-NNN:` 定義が 1 件以上存在する |
 | G-ARTIFACT-RA-MEMO-AC-002 | 「確定済み受入条件」節内の AC-NNN 定義に重複がない |
 | G-ARTIFACT-RA-MEMO-AC-003 | 各 AC-ID が「テスト観点」セクションに出現する |

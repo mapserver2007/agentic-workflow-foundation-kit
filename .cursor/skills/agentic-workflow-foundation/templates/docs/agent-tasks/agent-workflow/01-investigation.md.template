@@ -32,13 +32,15 @@
 
 対象は [`AGENTS.md > Documentation Navigation > Domain 層`](../../../AGENTS.md) に列挙された Domain 層 md ファイル。
 
+**全文の読み込みは worker が行う**: docs-first の確認（深度判定 Subagent、deep 経路は起動前の再確認 worker）は worker が行い、親は Domain 層 docs を全文読まない。親は返却の根拠 `ファイル:行範囲` のうち、結論を左右する主張だけを確認する。
+
 ### docs-first 参照記録
 
 調査中に参照した Domain 層 docs を記録する（Investigation Memo の「docs-first 参照記録」セクションへ転記する）。上記の対象 docs それぞれについて「参照した / 該当なし」を判定する。
 
 ## 1.4 仕様との整合性チェック（Gate B）
 
-docs-first 完了後、要求と既存仕様（spec / architecture / API / data-models / workflows / ADR / Boundaries）との矛盾・SoT 間不整合を検査する。
+docs-first 完了後、要求と既存仕様（spec / architecture / API / data-models / workflows / ADR / Boundaries）との矛盾・SoT 間不整合を検査する（deep 経路で起動前に再確認するときも worker が行い、親は根拠だけ確認する）。
 
 - `PASS`: 次ステップへ進む
 - `INCOMPLETE`: blocking issue を確認事項一覧に記録し、親が [user-presentation.md](../../../.cursor/skills/requirement-analysis/references/user-presentation.md) のテンプレに従いユーザーに質問する
@@ -48,7 +50,7 @@ docs-first 完了後、要求と既存仕様（spec / architecture / API / data-
 Gate B 通過後、分析深度判定 Subagent（`config.yaml > models.depth_triage`）が [analysis-depth.md](../../../.cursor/skills/requirement-analysis/references/analysis-depth.md) の基準に従い分析深度を判定する。
 
 - `standard`: 調査 Subagent を dispatch する
-- `deep`: 親は [deep-brief.md](../../../.cursor/skills/requirement-analysis/references/deep-brief.md) を読み、空でない検査次元インベントリを含むブリーフを渡して deep-thinking を C 役として起動する。インベントリが空なら A/B を起動せず、呼出元ブリーフ不備として既存の deep 起動失敗処理へ戻す
+- `deep`: 親は docs-first と Gate B の再確認を worker に委譲して根拠だけ確認したうえで、[deep-brief.md](../../../.cursor/skills/requirement-analysis/references/deep-brief.md) を読み、空でない検査次元インベントリを含むブリーフを渡して deep-thinking を C 役として起動する。インベントリが空なら A/B を起動せず、呼出元ブリーフ不備として既存の deep 起動失敗処理へ戻す
 - `deferred`: standard 調査 Subagent を dispatch し、完走後に親がスコア起動条件を事後判定する
 
 `deferred` の事後判定で `deep` へ遷移する場合も、同じ deep-brief 契約（空インベントリ時の扱いを含む）を適用する。
@@ -70,7 +72,7 @@ Gate B 通過後、分析深度判定 Subagent（`config.yaml > models.depth_tri
 
 ## 1.7 実現可能性チェック（Gate C）
 
-コード調査後に親が直接実施する（standard 経路: 調査 Subagent 完走後 / deep 経路: deep-thinking 完了後）。
+コード調査後に、Gate C のレビューワーカーが調べ、親が根拠を確認して判定する（standard 経路: 調査 Subagent 完走後 / deep 経路: deep-thinking 完了後）。レビューワーカーは `requirement-analysis/config.yaml > models.standard_investigation` を使い、変更対象のファイルの全文、直接の呼び出し元と呼び出し先、関連するテスト、契約を読む。契約・返却の形式・親の確認・差し戻しは [requirement-contract.md](../../../.cursor/skills/requirement-analysis/references/requirement-contract.md) の「実現可能性チェック（Gate C）」に従う。
 
 - 変更箇所の特定
 - 依存関係の確認
@@ -81,7 +83,11 @@ Gate B 通過後、分析深度判定 Subagent（`config.yaml > models.depth_tri
 - 並行性・性能制約
 - docs と実装の乖離
 
+8 項目それぞれの判定（`PASS` / `INCOMPLETE` / `該当なし`）と根拠の `ファイル:行範囲` を Investigation Memo の「Gate C 実現可能性」節に書く。親は、判定の空欄・根拠の欠落・読んだファイル一覧の不足があれば `feasibility_gate` を書かずにレビューワーカーへ差し戻す。
+
 結果が `INCOMPLETE` の場合: blocking issue を確認事項一覧に記録し、親が [user-presentation.md](../../../.cursor/skills/requirement-analysis/references/user-presentation.md) のテンプレに従いユーザーに質問する。
+
+Step ③ または Step ④ で、8 項目のいずれかについて Memo に無かった事実が見つかった場合は、実装を止めて Step ① の再調査へ戻す（同じ「実現可能性チェック（Gate C）」の「実装中の差し戻し」）。
 
 {{else}}
 ---
@@ -210,7 +216,7 @@ D-* 不該当の変更（バグ修正 / 通常リファクタ / 値チューニ�
 本ステップを bounded worker に委譲する入出力契約。手順の SoT は上記セクションであり、本節は入出力 schema のみを定義する。
 
 {{#if requirement_analysis.enabled}}
-**許可書込み範囲**: 本文（Investigation Memo）のみ。最終 step1 envelope は親が書く。source / report は変更しない。commit / push 禁止。
+**許可書込み範囲**: standard 調査 worker は Investigation Memo ファイル（`{{agent_workflow.artifact.dir}}/{slug}--step1-memo.md`）のみ。Gate C レビューワーカーはその Memo の「Gate C 実現可能性」節のみ。最終 step1 envelope は親が（front matter のみ）書く。source / report は変更しない。commit / push 禁止。
 {{else}}
 **許可書込み範囲**: step envelope のみ。source / report は変更しない。commit / push 禁止。
 {{/if}}
@@ -226,7 +232,7 @@ D-* 不該当の変更（バグ修正 / 通常リファクタ / 値チューニ�
 ### 出力（step envelope: YAML front matter + Markdown body）
 
 {{#if requirement_analysis.enabled}}
-要求分析有効時の例外: worker は本文（Investigation Memo）のみを返す。最終 step1 envelope は親が `{{agent_workflow.artifact.dir}}/{slug}--step1.md` へ書き出す。
+要求分析有効時の例外: standard 調査 worker は Investigation Memo を `{{agent_workflow.artifact.dir}}/{slug}--step1-memo.md` へ書き、返却契約（status / 成果物パス / 結論 3 行以内 / 根拠の行範囲。[worker-dispatch.md](../../../.cursor/skills/workflow-orchestrator/references/worker-dispatch.md) 参照）で親へ返す。最終 step1 envelope は親が `{{agent_workflow.artifact.dir}}/{slug}--step1.md` へ front matter のみで書き出し、`investigation_memo_path` で Memo を指す。deep 経路では、deep-thinking の裁定を worker に移管するまで、Memo は親が envelope 本文へ書く。
 {{else}}
 worker は全終端状態で step envelope を `{{agent_workflow.artifact.dir}}/{slug}--step1.md` へ書き出す。
 {{/if}}
@@ -238,7 +244,7 @@ worker は全終端状態で step envelope を `{{agent_workflow.artifact.dir}}/
 | `step` | string | `"step1"` | 固定値 |
 | `gate_result` | enum | `PASS` / `INCOMPLETE` | 退出ゲート全体の判定結果 |
 | `missing` | string[] | — | `INCOMPLETE` 時の不足項目。`PASS` 時は空配列 |
-| `investigation_memo_path` | string | — | 構造化調査メモの相対パス（step envelope body 部を指してよい） |
+| `investigation_memo_path` | string | — | 構造化調査メモの相対パス。standard 経路は `{slug}--step1-memo.md`。deep 経路で Memo が envelope 本文にある間は step envelope body 部を指してよい |
 | `analysis_depth` | enum | `standard` / `deep` | 分析深度判定結果（退出時は正規化済み） |
 | `requirement_gate` | enum | `PASS` | Gate A 通過 |
 | `spec_consistency_gate` | enum | `PASS` | Gate B 通過 |
@@ -292,6 +298,7 @@ worker は全終端状態で step envelope を `{{agent_workflow.artifact.dir}}/
 - `## docs-first 参照記録` — 参照した Domain 層 docs のチェックリスト
 - `## Issue Ledger` — 解決済み Issue の一覧
 - `## non-blocking issues` — 警告として記録された軽微な問題
+- `## Gate C 実現可能性` — Gate C の 8 項目ごとの判定と根拠の `ファイル:行範囲`（レビューワーカーが書く。`gate-artifact.py` が引用の実在を検査する）
 {{else}}
 - `## 根本原因分析 / 実装方針候補` — 通常: worker 自身の分析 / deep-thinking: C が A/B の Evidence Ledger を統合した分析
 - `## 争点と判断根拠` — 検討した選択肢と採用/却下理由（いずれの方式でも「何を検討し、なぜ採用/却下したか」を記述）
