@@ -54,6 +54,8 @@ framework:
     - afterAgentThought
     - subagentStart
     - subagentStop
+    - postToolUse
+    - postToolUseFailure
   exit_codes:
     - code: 0
       meaning: 全検査PASS。次フェーズへ進む
@@ -177,6 +179,15 @@ framework:
       - path: ".cursor/.session/{session_id}.pending-handoff"
         role: "compact 直後の handoff 発火トリガー（one-shot marker）"
         lifecycle: "compact-observer が書き、budget-evaluator が検出後に削除する"
+      - path: ".cursor/.session/{session_id}.pending-reread"
+        role: "compact 直後の tracker 読み直し差し込みのトリガー（one-shot marker。pending-handoff とは独立。JSON: compacted_at / tracker / retry）"
+        lifecycle: "compact-observer が preCompact で書き（subagent / 別セッションでは書かない）、compact-reread が最初の親ツール呼び出しで reread-inflight へ rename して消費する。ツールを呼ばずにターンが終わっても stop Hook は消さず、次ターンの最初の親ツールで差し込まれる。stop で未確認の inflight が retry: false なら再差し込みのために再び書かれる"
+      - path: ".cursor/.session/{session_id}.reread-inflight"
+        role: "差し込み済みで tracker の Read を確認中の読み直し（JSON は pending-reread と同形）"
+        lifecycle: "compact-reread が pending-reread の rename で作り、tracker の Read（verified）または stop（再差し込みの予約 / unverified）で削除する。回数や状態は state JSON ではなくこのファイルだけで持つ"
+      - path: ".cursor/.session/compact-reread-outcomes.jsonl"
+        role: "compact 後の読み直しの結果ログ（session_id / campaign_id / compacted_at / outcome / reason / retried / observed_at）。compact-events.jsonl とは別の共有ログ"
+        lifecycle: "compact-reread が verified / unverified を追記し、observer が予約中の retry を上書きするときに superseded を追記する。campaign-cleanup は compact-events.jsonl と同じく常に削除するため、集計は cleanup の前に転記する"
       - path: ".cursor/.session/pre-compact-{session_id}.md"
         role: "preCompact 時の包括的構造化スナップショット（追跡ドキュメント + turns.jsonl 末尾 + state を統合した復旧用退避）"
         lifecycle: "compact-observer が preCompact 発火時に生成する。session-bootstrap.sh が次セッションで突合・注入に使用する"
@@ -838,6 +849,20 @@ outputs:
       - "preCompact"
       - "compact-events.jsonl"
       - "pending-handoff"
+      - "pending-reread"
+      - "parent_agent_id"
+  - path: .cursor/hooks/session-compact-reread.sh
+    template: hooks/session-compact-reread.sh.template
+    mode: render
+    executable: true
+    required_sections:
+      - "postToolUse"
+      - "postToolUseFailure"
+      - "pending-reread"
+      - "reread-inflight"
+      - "additional_context"
+      - "parent_agent_id"
+      - "compact-reread-outcomes.jsonl"
   - path: .cursor/hooks/session-budget-evaluator.sh
     template: hooks/session-budget-evaluator.sh.template
     mode: render
@@ -862,6 +887,8 @@ outputs:
     required_sections:
       - '"version": 1'
       - "sessionStart"
+      - "postToolUse"
+      - "postToolUseFailure"
       - "stop"
   - path: docs/AGENT_RUNBOOK.md
     template: docs/AGENT_RUNBOOK.md.template

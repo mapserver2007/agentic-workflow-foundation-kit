@@ -142,11 +142,12 @@ cat .cursor/.session/*.json | jq .
 - Phase 1 では token% は preCompact 発火時にしか取得できない（毎ターン取得は Phase 2 の API 拡張が前提）
 - compact が一度も起きないセッションでは token% の恩恵がなく、proxy fallback のみで動作する
 - 短時間でも重い議論や大量ログで劣化が進む false negative は残る
+- compact 直後は、Hook が最初の親ツール呼び出しで追跡ドキュメントと step envelope の読み直しを AI に自動で指示する（`session-compact-reread.sh`）。この読み直しは警告や新規チャット誘導を置き換えるものではなく、Yellow/Red と新規チャット誘導は従来どおり出る。差し込み文がチャット画面に表示されるかは未確認で、読み直しの結果は `.cursor/.session/compact-reread-outcomes.jsonl` に記録される
 - macOS で動作確認済み。Linux / Windows は別途検証が必要
 - session handoff の内容品質は AI が作る `handoff-{session_id}.md` の品質に依存する。manifest が無い場合の自動復旧は、snapshot 1 件の厳格な検証成功時の fallback 注入（包括的構造化スナップショット: turns.jsonl + tracker + state）に限る。検証失敗時は誤 bind を避けて本文を注入せず、handoff または明示的な復旧を促す。snapshot 2 件以上は誤選択を避けるため選択を求める
 
 > preCompact スナップショット / manifest 骨格の機械生成 / 注入サイズ上限 / スナップショット突合 /
-> compact-events.jsonl 校正 / 校正サイクル / MemPalace 共存 / 将来拡張候補の詳細は
+> compact 直後の自動読み直し / compact-events.jsonl 校正 / 校正サイクル / MemPalace 共存 / 将来拡張候補の詳細は
 > [`docs/references/context-budget-internals.md`](references/context-budget-internals.md) を参照。
 
 ## チェックリスト

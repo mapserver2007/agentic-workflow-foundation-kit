@@ -71,11 +71,27 @@
         "timeout": 5
       }
     ],
+    "postToolUse": [
+      {
+        "command": ".cursor/hooks/session-compact-reread.sh",
+        "timeout": 5
+      }
+    ],
+    "postToolUseFailure": [
+      {
+        "command": ".cursor/hooks/session-compact-reread.sh",
+        "timeout": 5
+      }
+    ],
     "stop": [
       {
         "command": ".cursor/hooks/session-budget-evaluator.sh",
         "timeout": 10,
         "loop_limit": 5
+      },
+      {
+        "command": ".cursor/hooks/session-compact-reread.sh",
+        "timeout": 5
       }
     ]
   }

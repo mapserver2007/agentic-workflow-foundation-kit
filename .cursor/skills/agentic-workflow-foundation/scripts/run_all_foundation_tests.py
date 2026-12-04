@@ -64,6 +64,7 @@ TESTS_IN_ORDER = [
     "test_resolve_budget_thresholds.py",
     "test_session_progress_emitter.py",
     "test_session_progress_append.py",
+    "test_session_compact_reread.py",
     "test_review_start_gate.py",
     "test_kit_update.py",
     "test_validate_deep_thinking.py",

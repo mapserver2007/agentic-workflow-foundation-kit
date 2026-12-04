@@ -18,8 +18,9 @@ description: >-
 
 - `.cursor/.tracking/` — `tracker-{campaign_id}.md`
 - `.cursor/.artifacts/` — `{slug}--{suffix}.md`
-- `.cursor/.session/` — state / turns / progress / lock / checkpoint / pending-handoff / handoff /
-  consumed handoff / pre-compact / `compact-events.jsonl`
+- `.cursor/.session/` — state / turns / progress / lock / checkpoint / pending-handoff / pending-reread /
+  reread-inflight / handoff / consumed handoff / pre-compact / `compact-events.jsonl` /
+  `compact-reread-outcomes.jsonl`
 
 次は絶対に変更しない。
 
@@ -72,7 +73,7 @@ allowlist 内ファイルをすべて削除する。完了・未完了・stale�
 
 - current campaign の `tracker-{campaign_id}.md`
 - state の `campaign_id` が current campaign と一致する全 SID の state 一式
-- 上記 SID の `.lock`、checkpoint、pending-handoff、turns、progress、pre-compact snapshot
+- 上記 SID の `.lock`、checkpoint、pending-handoff、pending-reread、reread-inflight、turns、progress、pre-compact snapshot
 - 上記 SID の active / consumed handoff
 - current tracker の `campaign_slug:` または `.cursor/.artifacts/{slug}--` の明示参照により current campaign に所属すると判定できる artifact
 
@@ -92,8 +93,9 @@ artifact の slug は substring で照合しない。artifact は次の3分類�
 current SID の state が無い場合は全体を停止する。current campaign 以外の unbound session も、
 このスキルの「現在の campaign 以外」に含まれるため削除対象となる。
 
-`compact-events.jsonl` は session / campaign に属さない共有校正ログであり、常に削除対象とする。
-削除後は Hook が再作成できるが、過去の校正履歴は失われる。
+`compact-events.jsonl` と `compact-reread-outcomes.jsonl` は session / campaign に属さない共有ログ
+（前者は使用率の校正データ、後者は compact 後の読み直しの結果）であり、常に削除対象とする。
+削除後は Hook が再作成できるが、過去の履歴は失われる。集計に使う場合は cleanup の前に転記する。
 
 current tracker の欠落は許容する。ただし current tracker が symlink、regular file でない、
 または読み取れない場合は、所有キーの有無を判定できないため削除せず exit 2 で停止する。

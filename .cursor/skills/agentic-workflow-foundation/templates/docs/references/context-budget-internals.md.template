@@ -138,6 +138,24 @@ Yellow/Red 発火時に `session-budget-evaluator.sh` が `handoff-{session_id}.
 
 突合対象は、注入に成功した handoff の origin session に一致する pre-compact スナップショットだけ（上記 1）。スナップショットに未完了タスクがあり、切詰め前の handoff 本文に「ポインタ」がない場合は WARN を追記する（fail-open）。注入ラッパー、切詰め警告、見出し欠落警告に含まれる「ポインタ」は判定対象にしない。
 
+## compact 直後の自動読み直し（A1）
+
+compact が起きても作業を同じチャットで続けられるよう、compact 直後の最初の**親**ツール呼び出しで tracker と step envelope の読み直しを AI に指示する。既存の stop Hook による Yellow/Red と新規チャット誘導（上記の pending-handoff パターン）は変更せず、独立して動く。
+
+| 部品 | 役割 |
+|---|---|
+| `session-compact-observer.sh`（preCompact） | `{session_id}.pending-reread`（JSON: `compacted_at` / `tracker` / `retry: false`）を書く。使用率の早期 return より前に書くため、使用率が取れない compact でも書く。`parent_agent_id` がある場合や入力の `session_id` が `CTX_BUDGET_SESSION_ID` と異なる場合は書かない |
+| `session-compact-reread.sh`（postToolUse / postToolUseFailure） | マーカーが無ければ jq を起動せず `{}`。親判定は `parent_agent_id` / `parent_tool_call_id` が空であることだけで行い、`subagentStart/Stop` は使わない。`pending-reread` を `reread-inflight` へ `mv` で rename できたプロセスだけが `additional_context` を返す。`tool_name == Read` の `tool_input.file_path` を実体パスに正規化して tracker と一致したら、`rm` に成功したプロセスだけが `verified` を記録する |
+| `session-compact-reread.sh`（stop） | 確認できなかった `reread-inflight` を確定する。`retry: false` なら `retry: true` の `pending-reread` を書き直し、次ターンの最初の親ツールで 1 回だけ再差し込みする。`retry: true` なら `unverified`（`turn_ended`）を記録する。ターン中に次の compact が起きた場合は `superseded` を記録する。常に `{}` を返し、evaluator の発火には影響しない |
+
+設計上の注意:
+
+- 状態はマーカーファイルだけで持ち、state JSON には書かない。flock が無い macOS で、他の Hook の state 更新と競合させないため
+- 確認の回数は数えない。並列に呼ばれた同じバッチのツールは、AI が差し込み文を見る前に postToolUse を終えるため、回数で打ち切ると読む前に `unverified` になりうる。打ち切りは stop で行う
+- step envelope は `.cursor/.artifacts/` 直下の artifact を mtime の新しい順に最大 3 件列挙し、front matter の `campaign_slug` が追跡ドキュメントまたは進行中 report の `campaign_slug` と一致するものだけを読ませる。envelope の Read は確認しない（`verified` は tracker の Read だけで判定する）
+- 差し込み文がチャット画面に表示されるかは未確認。ユーザーへの通知は observer の `user_message` が担う
+- 結果は `compact-reread-outcomes.jsonl` に記録する（`compact-events.jsonl` とは別ファイル。キーは `session_id` / `campaign_id` / `compacted_at` / `outcome` / `reason` / `retried` / `observed_at`）。campaign-cleanup は常に削除するため、集計は cleanup の前に転記する
+
 ## compact-events.jsonl（校正データ）
 
 compact イベントの校正データログ。Phase 1 の主目的は **proxy 閾値の校正** に使うこと。

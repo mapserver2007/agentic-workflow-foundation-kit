@@ -18,8 +18,9 @@ Cursor の [Hooks](https://cursor.com/docs/hooks) 機能で利用するスクリ
 | [session-shell-tracker.sh](session-shell-tracker.sh) | `afterShellExecution` | `shell_bytes` に直近シェル出力長を加算 | Observation | fail_open |
 | [session-response-tracker.sh](session-response-tracker.sh) | `afterAgentResponse` / `afterAgentThought` | AI 応答 / thinking テキストの先頭 1000 bytes を `{session_id}.turns.jsonl` に追記するゼロコスト会話ログ | Observation | fail_open |
 | [session-progress-emitter.sh](session-progress-emitter.sh) | `beforeSubmitPrompt` / `afterAgentThought` / `afterAgentResponse` / `afterShellExecution` / `subagentStart` / `subagentStop` | 構造化されたセッション観測イベントを `{session_id}.progress.jsonl` に追記する | Observation | fail_open |
-| [session-compact-observer.sh](session-compact-observer.sh) | `preCompact` | compact 直前の token% を state に記録し、state.campaign_id の tracker を参照して `compact-events.jsonl` に校正データを追記し、`pending-handoff` マーカーを書き、包括的構造化スナップショット（campaign tracker + turns.jsonl 末尾 + state）を自動退避する | Observation | fail_open |
+| [session-compact-observer.sh](session-compact-observer.sh) | `preCompact` | compact 直前の token% を state に記録し、state.campaign_id の tracker を参照して `compact-events.jsonl` に校正データを追記し、`pending-handoff` マーカーと `pending-reread` マーカー（親セッションの compact のときだけ）を書き、包括的構造化スナップショット（campaign tracker + turns.jsonl 末尾 + state）を自動退避する | Observation | fail_open |
 | [session-budget-evaluator.sh](session-budget-evaluator.sh) | `stop` | token%（あれば優先）または proxy 指標で Yellow/Red 判定し、昇格時のみ `followup_message` で AI に Context Budget Protocol を促す。`pending-handoff` マーカー検出時は即座に compact 連動 handoff を発火する。state.campaign_id と tracker_path を含む handoff manifest の骨格を機械生成する。checkpoint marker 検出時は判断構造の外部化を促す | Advisory (followup) | fail_open |
+| [session-compact-reread.sh](session-compact-reread.sh) | `postToolUse` / `postToolUseFailure` / `stop` | compact 直後の最初の親ツール呼び出しで `additional_context` により tracker と step envelope の読み直しを AI に指示する（`pending-reread` を `reread-inflight` へ rename して消費）。tracker の Read を確認して `compact-reread-outcomes.jsonl` に結果を記録し、`stop` で未確認の分を確定する（初回は次ターンへ 1 回だけ再差し込みを予約）。subagent 内のイベントは対象外。既存の警告・新規チャット誘導には影響しない | Advisory (additional_context) | fail_open |
 
 ## 明示実行 helper（Hook ではない）
 
@@ -67,10 +68,16 @@ Cursor の [Hooks](https://cursor.com/docs/hooks) 機能で利用するスクリ
 [Cursor: コンパクション直前]
   → preCompact Hook → session-compact-observer.sh
   → token% を state に記録 + compact-events.jsonl に追記 + pending-handoff マーカー作成
+  → 親セッションの compact なら pending-reread マーカー作成（使用率が取れない compact でも書く）
   → 包括的構造化スナップショットを .cursor/.session/pre-compact-{session_id}.md に自動退避
     （追跡ドキュメント + turns.jsonl 末尾 20 行 + state を統合）
   → user_message でユーザーに compact 発生を通知
+[compact 後の最初の親ツール呼び出し（subagent 内は対象外）]
+  → postToolUse / postToolUseFailure Hook → session-compact-reread.sh
+  → pending-reread を reread-inflight へ原子的に rename し、additional_context で tracker と step envelope の読み直しを指示
+  → tracker の Read（パスは実体に正規化して照合）を検出したら inflight を削除し、compact-reread-outcomes.jsonl に verified を記録
 [AI 応答完了]
+  → stop Hook → session-compact-reread.sh（未確認の inflight を確定: 初回は次ターンへ再差し込みを予約、再差し込み後は unverified を記録。{} を返し警告には影響しない）
   → stop Hook → session-budget-evaluator.sh (判定優先順位に従い閾値判定: pending-handoff → token% → proxy OR)
   → Yellow/Red 発火時: handoff manifest の骨格（必須見出し）を機械生成し followup_message を返却（checkpoint より優先）
   → checkpoint marker あり（Yellow/Red 未到達時）→ [CONTEXT_CHECKPOINT] で判断構造の外部化を促す
@@ -112,6 +119,15 @@ evaluator は以下の優先順位で判定する。上位の判定が適用さ�
 2. compact 後の最初のターンで `session-budget-evaluator.sh`（stop hook）がマーカーを検出し、マーカー内の token% で Yellow/Red を判定して should_emit を bypass し即座に handoff followup を発火する
 3. compact 直後の followup には **追跡ドキュメントの再読** を明示的に指示する（compact で in-context が要約されたため）
 
+### compact 直後の自動読み直し（pending-reread パターン）
+
+上記の stop Hook による警告・新規チャット誘導とは**独立**に、ターンの途中で読み直しを差し込む。警告と新規チャット誘導の挙動は変わらない。
+
+1. `session-compact-observer.sh` が preCompact 発火時に `{session_id}.pending-reread` を書く（`parent_agent_id` がある subagent の compact、または入力の `session_id` が `CTX_BUDGET_SESSION_ID` と異なる場合は書かない。`pending-handoff` や使用率は使わない）
+2. `session-compact-reread.sh`（postToolUse / postToolUseFailure）が最初の**親**ツール呼び出しでマーカーを `reread-inflight` へ rename し、`additional_context` で tracker と step envelope 候補（`.cursor/.artifacts/` の新しい順 3 件）の読み直しを指示する。親かどうかは `parent_agent_id` / `parent_tool_call_id` が空であることだけで判定する
+3. tracker の Read を検出したら `verified`、ターンが終わっても読まれなければ（初回は）次ターンの最初の親ツールで 1 回だけ再差し込みし、それでも読まれなければ `unverified` を `compact-reread-outcomes.jsonl` に記録する。差し込み文がユーザーに表示されるかは未確認で、ユーザーへの通知は observer の `user_message` が担う
+4. マーカーが無いときは `jq` を起動せずに `{}` を返す（全ツール呼び出しで発火するため）。並列の postToolUse は、差し込みは `mv` の rename、記録は `rm` の成功を勝者の条件にして二重実行を避ける
+
 ## 設計原則
 
 - **Enforcement**: `guard-git-write.sh` は Git の危険操作を deny / ask し、`gh` CLI 全般を deny する。AI の GitHub API / Git network operation は `bin/*-safe` wrapper 経由に限定する。ユーザー直接 SSH は対象外で、raw AI SSH は論理禁止に留める。
@@ -150,7 +166,10 @@ evaluator は以下の優先順位で判定する。上位の判定が適用さ�
 |---|---|---|---|
 | `.cursor/.session/{session_id}.checkpoint` | budget-tracker | budget-evaluator | tracker が {{framework.budget_thresholds.checkpoint_interval_prompts}} prompts 間隔で作成。evaluator が検出後に削除（one-shot） |
 | `.cursor/.session/{session_id}.pending-handoff` | compact-observer | budget-evaluator | compact-observer が preCompact 発火時に作成（token% を記載）。evaluator が検出後に削除し即座に compact 連動 handoff を発火 |
+| `.cursor/.session/{session_id}.pending-reread` | compact-observer / compact-reread | compact-reread | observer が preCompact 発火時に作成する one-shot marker（JSON: `compacted_at` / `tracker` / `retry`）。subagent や別セッションの compact では書かない。compact-reread が最初の親ツール呼び出しで `reread-inflight` へ rename して消費する。stop Hook（evaluator / compact-reread）は消さないため、ツールを呼ばずにターンが終わっても次ターンの最初の親ツールで差し込まれる。`pending-handoff` とは独立 |
+| `.cursor/.session/{session_id}.reread-inflight` | compact-reread | compact-reread | 差し込み済みで tracker の Read を確認中の状態（JSON は `pending-reread` と同形）。tracker の Read で削除（verified）、stop で削除（`retry: false` なら再差し込みのため `pending-reread` を書き直し、`retry: true` なら unverified を記録）。回数や状態は state JSON ではなくこのファイルだけで持つ |
 | `.cursor/.session/compact-events.jsonl` | compact-observer | （分析用） | compact イベントの校正データログ。proxy 閾値チューニングと Phase 2 設計の根拠データ |
+| `.cursor/.session/compact-reread-outcomes.jsonl` | compact-reread / compact-observer | （分析用） | compact 後の読み直しの結果ログ。1 行のキーは `session_id` / `campaign_id` / `compacted_at` / `outcome`（`verified` / `unverified`）/ `reason`（`tracker_read` / `turn_ended` / `superseded`）/ `retried` / `observed_at`。`compact-events.jsonl` とは構造も用途も異なる共有ログで、campaign-cleanup は常に削除する（集計は cleanup の前に転記する） |
 | `.cursor/.session/pre-compact-{session_id}.md` | compact-observer | session-bootstrap | preCompact 発火時に生成する包括的構造化スナップショット（追跡ドキュメント + turns.jsonl 末尾 + state、最大 {{framework.budget_thresholds.max_snapshot_bytes}} bytes）。突合・fallback 注入・選択の条件は「仕組みの全体像」の bootstrap 分岐 |
 | `.cursor/.session/{session_id}.turns.jsonl` | budget-tracker / response-tracker | compact-observer / session-bootstrap | 全ターンの prompt + AI 応答 + thinking をゼロコストで記録する会話ログ。preCompact で snapshot に含まれる |
 | `.cursor/.session/{session_id}.progress.jsonl` | progress-emitter / session-progress-append.sh | 後続の観測者 | prompt / thought / response / shell / subagent lifecycle / `review_start` の構造化イベントログ。セッション中に追記される |
@@ -246,6 +265,7 @@ Hook の deny / ask / allow、fail-open / fail-closed を含む回帰は、手�
 python3 .cursor/skills/agentic-workflow-foundation/scripts/test_github_auth_runtime.py
 python3 .cursor/skills/agentic-workflow-foundation/scripts/test_session_progress_emitter.py
 python3 .cursor/skills/agentic-workflow-foundation/scripts/test_session_progress_append.py
+python3 .cursor/skills/agentic-workflow-foundation/scripts/test_session_compact_reread.py
 ```
 {{else}}
 Hook の deny / ask / allow、fail-open / fail-closed を含む回帰は kit 側の `bin/foundation-gate scripts` が機械テストする。本リポジトリは `foundation.enabled: false` で基盤保守ゲートを持たないため、ローカルでは Cursor Settings > Hooks の発火確認に留める（kit 本体は kit updater が同期する）。
