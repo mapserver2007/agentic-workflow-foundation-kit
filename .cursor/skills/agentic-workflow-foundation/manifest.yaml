@@ -66,7 +66,10 @@ framework:
   # 追跡ドキュメント（.cursor/.tracking/tracker-{campaign_id}.md）が満たすべき必須セクションの SoT。
   # session-planning テンプレ（追跡ドキュメント作成ガイド）と plan-gate.sh（機械検査）が同一リストを参照する。
   # handoff.manifest_required_sections と同じ単一 SoT 方式。重量機構（Finding Code 79 / 数値判定）は採用しない。
+  # tracker 形式 v2（ADR-0002）: 先頭に「現在の状況」（上書きで最新に保つ。updated_at を持つ。compact 後に本文が注入される）、
+  # 末尾に「判断履歴」（撤回・置換した判断）を置く。並び順は observer が生成する骨格の見出し順になる。
   plan_required_sections:
+    - "現在の状況"
     - "目的と完了条件"
     - "スコープ"
     - "タスク分解"
@@ -74,6 +77,7 @@ framework:
     - "完了チェック"
     - "レビュー完了承認"
     - "例外承認記録"
+    - "判断履歴"
   design_dimensions:
     - id: D-BOUNDARY
       desc: Boundaries（Always/Ask First/Never）の追加・変更
@@ -180,16 +184,16 @@ framework:
         role: "compact 直後の handoff 発火トリガー（one-shot marker）"
         lifecycle: "compact-observer が書き、budget-evaluator が検出後に削除する"
       - path: ".cursor/.session/{session_id}.pending-reread"
-        role: "compact 直後の tracker 読み直し差し込みのトリガー（one-shot marker。pending-handoff とは独立。JSON: compacted_at / tracker / retry）"
-        lifecycle: "compact-observer が preCompact で書き（subagent / 別セッションでは書かない）、compact-reread が最初の親ツール呼び出しで reread-inflight へ rename して消費する。ツールを呼ばずにターンが終わっても stop Hook は消さず、次ターンの最初の親ツールで差し込まれる。stop で未確認の inflight が retry: false なら再差し込みのために再び書かれる"
+        role: "compact 直後の状況注入（tracker の「現在の状況」と直近のやり取りの本文差し込み）のトリガー（one-shot marker。pending-handoff とは独立。JSON: compacted_at / tracker / retry）"
+        lifecycle: "compact-observer が preCompact で書き（subagent / 別セッションでは書かない）、compact-reread が最初の親ツール呼び出しで消費する（rename に成功したプロセスだけが差し込む）。ツールを呼ばずにターンが終わっても stop Hook は消さず、次ターンの最初の親ツールで差し込まれる。後退経路（旧形式の tracker）で stop 時に未確認の inflight が retry: false なら、再差し込みのために再び書かれる"
       - path: ".cursor/.session/{session_id}.reread-inflight"
-        role: "差し込み済みで tracker の Read を確認中の読み直し（JSON は pending-reread と同形）"
-        lifecycle: "compact-reread が pending-reread の rename で作り、tracker の Read（verified）または stop（再差し込みの予約 / unverified）で削除する。回数や状態は state JSON ではなくこのファイルだけで持つ"
+        role: "後退経路（tracker に「現在の状況」が無い旧形式・プレースホルダのみ）で、Read 指示を差し込み済みで tracker の Read を確認中の読み直し（JSON は pending-reread と同形）。本文を差し込んだ場合は作らない"
+        lifecycle: "compact-reread が pending-reread の rename で作る。本文を差し込む経路ではその場で削除する。後退経路では tracker の Read（verified）または stop（再差し込みの予約 / unverified）で削除する。回数や状態は state JSON ではなくこのファイルだけで持つ"
       - path: ".cursor/.session/compact-reread-outcomes.jsonl"
-        role: "compact 後の読み直しの結果ログ（session_id / campaign_id / compacted_at / outcome / reason / retried / observed_at）。compact-events.jsonl とは別の共有ログ"
-        lifecycle: "compact-reread が verified / unverified を追記し、observer が予約中の retry を上書きするときに superseded を追記する。campaign-cleanup は compact-events.jsonl と同じく常に削除するため、集計は cleanup の前に転記する"
+        role: "compact 後の状況注入と読み直しの結果ログ（session_id / campaign_id / compacted_at / outcome / reason / retried / observed_at。差し込み時の行は outcome が delivered / delivered_fallback で、injected_at / block_bytes / exchanges / truncated / stale_minutes を持つ）。compact-events.jsonl とは別の共有ログ"
+        lifecycle: "compact-reread が差し込み時に delivered / delivered_fallback を、後退経路の確認結果として verified / unverified を追記し、observer が予約中の retry を上書きするときに superseded（unverified の理由）を追記する。campaign-cleanup は compact-events.jsonl と同じく常に削除するため、集計は cleanup の前に転記する"
       - path: ".cursor/.session/pre-compact-{session_id}.md"
-        role: "preCompact 時の包括的構造化スナップショット（追跡ドキュメント + turns.jsonl 末尾 + state を統合した復旧用退避）"
+        role: "preCompact 時の包括的構造化スナップショット（追跡ドキュメントの「現在の状況」ブロック（旧形式は先頭 4096 bytes）+ progress.jsonl の直近のやり取り + state を統合した復旧用退避）"
         lifecycle: "compact-observer が preCompact 発火時に生成する。session-bootstrap.sh が次セッションで突合・注入に使用する"
       - path: ".cursor/.session/{session_id}.turns.jsonl"
         role: "全ターンの prompt + AI 応答 + thinking をゼロコストで記録する会話ログ"
@@ -851,6 +855,7 @@ outputs:
       - "pending-handoff"
       - "pending-reread"
       - "parent_agent_id"
+      - "REQUIRED_SECTIONS"
   - path: .cursor/hooks/session-compact-reread.sh
     template: hooks/session-compact-reread.sh.template
     mode: render
@@ -863,6 +868,8 @@ outputs:
       - "additional_context"
       - "parent_agent_id"
       - "compact-reread-outcomes.jsonl"
+      - "CONTEXT_RESTORE"
+      - "delivered_fallback"
   - path: .cursor/hooks/session-budget-evaluator.sh
     template: hooks/session-budget-evaluator.sh.template
     mode: render

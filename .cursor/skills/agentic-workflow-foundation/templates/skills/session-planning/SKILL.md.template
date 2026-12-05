@@ -3,7 +3,7 @@ name: session-planning
 description: >-
   セッション開始時に state の campaign_id を読み、追跡ドキュメント（{{project.tracking_artifact}}）の存在を
   campaign 単位で保証し、セッション分割計画を作成/更新する。campaign_id は sessionStart で mint または handoff bind する。
-  すべてのタスクで必須 7 節（manifest.yaml > framework.plan_required_sections）を含む簡潔な骨格を作成する。
+  すべてのタスクで必須節（manifest.yaml > framework.plan_required_sections）を含む簡潔な骨格を作成する。
   大規模タスク（変更{{session.large_task_threshold.files}}ファイル以上、サブタスク{{session.large_task_threshold.subtasks}}つ以上）は
   セッション分割計画を含む完全な追跡ドキュメントを作成する。
 disable-model-invocation: true
@@ -20,7 +20,7 @@ disable-model-invocation: true
 
 セッション開始時に state の `campaign_id` を確認し、`{{project.tracking_artifact}}` をその ID から解決する。
 
-- **すべてのタスク**: 必須 7 節（`manifest.yaml > framework.plan_required_sections`）を含む簡潔な骨格を作成する。計画ゲート（`plan-gate.sh`）はこの 7 節を機械検査するため、省略するとゲートが通らない
+- **すべてのタスク**: 必須節（`manifest.yaml > framework.plan_required_sections`）を含む簡潔な骨格を作成する。計画ゲート（`plan-gate.sh`）はこの必須節を機械検査するため、省略するとゲートが通らない
 - **大規模タスク**: 上記に加え、セッション分割計画を含む完全な追跡ドキュメントを作成
 - tracker の欠落だけで新しい campaign と判定したり、現在の `session_id` から別 tracker を推測したりしない。欠落時は state の `campaign_id` を維持したまま、その campaign 用の骨格を作成する
 
@@ -54,6 +54,12 @@ disable-model-invocation: true
 
 記入上の約束（`plan-gate.sh` の検査対象）:
 
+- **現在の状況**（先頭の節。compact 後に本文が注入される）: 上書きで最新に保つ。上限の目安は 3KB。次の形で書く。
+  - 先頭に `updated_at: 2026-12-05T03:00:00Z`（UTC、ISO 8601）を 1 行で置く。書き換えを忘れると、注入時に鮮度が古いと表示される
+  - `### 現在地と次の一手`（最中の作業 / 次の一手）、`### 有効な判断`（`[D-n] 日時 採用: …（根拠: …）`）、`### ユーザーの回答と承認`、`### 追加の制約`、`### 作業中の発見` の小節を設ける
+  - 判断・承認・制約の追加・重要な発見が出たら、同じターンで本節を更新し `updated_at` を書き換える
+  - 節名に「TODO」を使わない（`G-PLAN-PLACEHOLDER-001` の WARN を避けるため）
+- **判断履歴**（末尾の節）: 撤回・置換した判断を「現在の状況」から移し、状態（撤回 / 置換と置換先の `D-n`）を付けて残す。
 - **完了チェック**: 各完了条件を `- [ ]` のチェックボックスで列挙し、完了したら `- [x]` にする（計画ゲートが参照）。
 - **レビュー完了承認**: レビュー指摘対応が完了し承認を得たら `承認状態: 承認取得済み` を記録する（`plan-gate.sh review` の `G-PLAN-REVIEW-001` が検出）。未対応・保留の指摘が残る間は `未対応` / `保留` と明記する。
 - **例外承認記録**: ゲートをスキップ・例外通過する場合は、承認内容を本節に残す（`docs/QUALITY_GATE.md §2` / `G-PLAN-EXCEPTION-001`）。記録がなければ進めない。

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""compact 直後の読み直し差し込み（A1）の Hook 契約を検査する。
+"""compact 直後の状況注入（A1 改訂 / ADR-0002）の Hook 契約を検査する。
 
 対象: session-compact-reread.sh（postToolUse / postToolUseFailure / stop）と
 session-compact-observer.sh の pending-reread マーカー書き込み。
@@ -9,6 +9,7 @@ session-compact-observer.sh の pending-reread マーカー書き込み。
 """
 from __future__ import annotations
 
+import calendar
 import json
 import os
 import re
@@ -16,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -126,8 +128,24 @@ def assert_equal(actual, expected, message: str) -> None:
         raise AssertionError(f"{message}: expected {expected!r}, got {actual!r}")
 
 
+def plan_required_sections() -> list[str]:
+    """manifest の framework.plan_required_sections（骨格の見出しの SoT）を読む。"""
+    text = MANIFEST.read_text(encoding="utf-8")
+    block = text.split("  plan_required_sections:\n", 1)[1].split("  design_dimensions:", 1)[0]
+    return re.findall(r'^    - "(.+)"$', block, flags=re.MULTILINE)
+
+
+EACH_SECTIONS = re.compile(
+    r"\{\{#each framework\.plan_required_sections\}\}\n(.*?)\{\{/each\}\}\n", flags=re.DOTALL
+)
+
+
 def render(template: Path) -> str:
     text = template.read_text(encoding="utf-8")
+    sections = plan_required_sections()
+    text = EACH_SECTIONS.sub(
+        lambda m: "".join(m.group(1).replace("{{this}}", section) for section in sections), text
+    )
     for source, value in RENDER_VALUES.items():
         text = text.replace(source, value)
     if re.search(r"\{\{.*?\}\}", text, flags=re.DOTALL):
@@ -192,14 +210,33 @@ class Env:
             encoding="utf-8",
         )
 
+    def write_tracker(self, text: str) -> None:
+        self.tracker.write_text(text, encoding="utf-8")
+
+    def write_progress(self, rows: list) -> None:
+        """progress.jsonl を書く。str の行はそのまま（壊れた行の再現用）、dict は JSON にする。"""
+        path = self.session_dir / f"{SID}.progress.jsonl"
+        path.write_text(
+            "".join((r if isinstance(r, str) else json.dumps(r, ensure_ascii=False)) + "\n" for r in rows),
+            encoding="utf-8",
+        )
+
     def read_marker(self, path: Path) -> dict:
         return json.loads(path.read_text(encoding="utf-8"))
 
-    def outcomes(self) -> list[dict]:
+    def all_rows(self) -> list[dict]:
         path = self.session_dir / "compact-reread-outcomes.jsonl"
         if not path.exists():
             return []
         return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
+
+    def outcomes(self) -> list[dict]:
+        """読み直しの確認結果（verified / unverified）の行だけ。差し込みの記録は deliveries() で読む。"""
+        return [row for row in self.all_rows() if not row["outcome"].startswith("delivered")]
+
+    def deliveries(self) -> list[dict]:
+        """差し込みの記録（delivered / delivered_fallback）の行だけ。"""
+        return [row for row in self.all_rows() if row["outcome"].startswith("delivered")]
 
     # --- 実行 ---
     def env(self, *, sid: str | None = SID, path: str | None = None) -> dict[str, str]:
@@ -792,6 +829,323 @@ def test_templates_render_and_are_valid_bash() -> None:
         assert "flock" not in source.replace("flock の無い", ""), "reread must not rely on flock"
 
 
+# ---------------------------------------------------------------------------
+# 本文注入（A1 改訂 / ADR-0002）
+# ---------------------------------------------------------------------------
+UPDATED_AT = "2026-12-05T03:00:00Z"
+UPDATED_EPOCH = calendar.timegm(time.strptime(UPDATED_AT, "%Y-%m-%dT%H:%M:%SZ"))
+WORK_MARKER = "STATUS_WORK_MARKER"
+AFTER_MARKER = "AFTER_STATUS_SECTION_MARKER"
+
+
+def status_tracker(*, updated_at: str | None = UPDATED_AT, extra: str = "") -> str:
+    updated = f"updated_at: {updated_at}\n" if updated_at else ""
+    return (
+        "# 追跡ドキュメント\n\n"
+        "## 現在の状況\n"
+        f"{updated}"
+        "### 現在地と次の一手\n"
+        f"- 最中の作業: {WORK_MARKER}\n"
+        "### 有効な判断\n"
+        "- [D-1] 2026-12-05T02:50Z 採用: 注入方式（根拠: 実測）\n"
+        f"{extra}"
+        "\n## 目的と完了条件\n"
+        f"{AFTER_MARKER}\n\n"
+        "## 判断履歴\n"
+        "- なし\n"
+    )
+
+
+def prog(kind: str, summary: str, at: str) -> dict:
+    return {"at": at, "session_id": SID, "kind": kind, "bytes": len(summary.encode()), "summary": summary, "extra": {}}
+
+
+def context_bytes(result: dict) -> int:
+    return len(result["additional_context"].encode("utf-8"))
+
+
+def test_restore_injects_status_block_and_stops_at_next_section() -> None:
+    with tempfile.TemporaryDirectory(prefix="restore-block-") as tmp:
+        env = Env(tmp)
+        env.write_tracker(status_tracker())
+        env.write_marker(env.pending, compacted_at=UPDATED_EPOCH + 60)
+        result = env.hook(FIXTURE_POST_TOOL_USE_PARENT)
+        assert injected(result), result
+        context = result["additional_context"]
+        assert "[CONTEXT_RESTORE]" in context and "[CONTEXT_REREAD]" not in context
+        assert WORK_MARKER in context and "[D-1]" in context, "the status block must be injected"
+        assert AFTER_MARKER not in context, "extraction must stop at the next '## ' heading"
+        assert "鮮度: compact 直前の状況" in context
+        assert str(env.tracker) in context, "the tracker path must be listed as a reference"
+        # 本文を差し込んだ場合は Read の確認を待たない
+        assert not env.pending.exists() and not env.inflight.exists()
+        assert_equal(env.outcomes(), [], "no verification rows for a restore")
+        rows = env.deliveries()
+        assert_equal(len(rows), 1, "delivery rows")
+        row = rows[0]
+        assert_equal((row["outcome"], row["reason"], row["retried"]), ("delivered", "status_block", False), "row")
+        assert row["block_bytes"] > 0 and row["exchanges"] == 0 and row["truncated"] is False
+        assert_equal(row["stale_minutes"], 1, "stale_minutes")
+        assert row["injected_at"].endswith("Z") and row["observed_at"].endswith("Z")
+        assert_equal(row["campaign_id"], CAMPAIGN, "campaign_id")
+        # 2 回目以降は差し込まない。tracker を Read しても記録は増えず、stop は何もしない
+        assert_equal(env.hook(FIXTURE_POST_TOOL_USE_PARENT), {}, "second call")
+        assert_equal(env.hook(read_event(str(env.tracker))), {}, "tracker read after a restore")
+        assert_equal(env.hook(FIXTURE_STOP), {}, "stop output")
+        assert not env.pending.exists() and not env.inflight.exists(), "stop must not reserve a retry"
+        assert_equal(len(env.all_rows()), 1, "no rows beyond the delivery")
+
+
+def test_restore_truncates_oversized_block() -> None:
+    with tempfile.TemporaryDirectory(prefix="restore-truncate-") as tmp:
+        env = Env(tmp)
+        big = "".join(f"- 発見 {i}: " + ("あ" * 60) + "\n" for i in range(80))
+        env.write_tracker(status_tracker(extra=big))
+        env.write_marker(env.pending, compacted_at=UPDATED_EPOCH)
+        result = env.hook(FIXTURE_POST_TOOL_USE_PARENT)
+        context = result["additional_context"]
+        assert "切り詰めた" in context, "the truncation must be stated"
+        assert AFTER_MARKER not in context
+        row = env.deliveries()[0]
+        assert_equal(row["truncated"], True, "truncated")
+        assert 0 < row["block_bytes"] <= 4096, row["block_bytes"]
+        assert context_bytes(result) <= 8192, "the whole injection must stay within 8 KB"
+
+
+def test_restore_freshness_line_and_stale_minutes() -> None:
+    cases = (
+        # (tracker の updated_at, compacted_at, 期待する文言, 期待する stale_minutes)
+        (None, UPDATED_EPOCH, "更新時刻（updated_at）が無い", None),
+        (UPDATED_AT, UPDATED_EPOCH + 5 * 60, "compact 直前の状況", 5),
+        (UPDATED_AT, UPDATED_EPOCH + 120 * 60, "compact の 120 分前の状況", 120),
+        (UPDATED_AT, UPDATED_EPOCH - 30, "compact 直前の状況", 0),
+        ("not-a-time", UPDATED_EPOCH, "更新時刻（updated_at）が無い", None),
+    )
+    for updated_at, compacted_at, expected, stale in cases:
+        with tempfile.TemporaryDirectory(prefix="restore-fresh-") as tmp:
+            env = Env(tmp)
+            env.write_tracker(status_tracker(updated_at=updated_at))
+            env.write_marker(env.pending, compacted_at=compacted_at)
+            context = env.hook(FIXTURE_POST_TOOL_USE_PARENT)["additional_context"]
+            assert expected in context, f"{updated_at!r}/{compacted_at}: {context}"
+            if stale is not None and stale > 5:
+                assert "それ以降の内容は要約を優先せよ" in context
+            assert_equal(env.deliveries()[0]["stale_minutes"], stale, f"stale_minutes for {updated_at!r}")
+
+
+def test_restore_exchanges_from_progress_log() -> None:
+    with tempfile.TemporaryDirectory(prefix="restore-exchanges-") as tmp:
+        env = Env(tmp)
+        env.write_tracker(status_tracker())
+        rows: list = []
+        for i in range(1, 8):
+            rows.append(prog("prompt", f"PROMPT_{i}", f"2026-12-05T02:{i:02d}:00Z"))
+            rows.append(prog("thought", f"THOUGHT_{i}", f"2026-12-05T02:{i:02d}:10Z"))
+            rows.append(prog("shell", f"SHELL_{i}", f"2026-12-05T02:{i:02d}:20Z"))
+            if i <= 5:
+                rows.append(prog("response", f"RESPONSE_{i}", f"2026-12-05T02:{i:02d}:30Z"))
+        # 思考の二重記録（同じ at・kind・本文）と、並行追記で壊れた行（途中に置く）
+        rows.insert(4, prog("prompt", "PROMPT_2", "2026-12-05T02:02:00Z"))
+        rows.insert(10, '{"at":"2026-12-05T02:99:00Z","kind":"thought","summary":"途中で切れた行')
+        env.write_progress(rows)
+        env.write_marker(env.pending, compacted_at=UPDATED_EPOCH)
+        context = env.hook(FIXTURE_POST_TOOL_USE_PARENT)["additional_context"]
+        assert "直近のやり取り" in context and "進行中のターンの応答は含まない" in context
+        for kept in ("PROMPT_3", "PROMPT_4", "PROMPT_5", "PROMPT_6", "PROMPT_7", "RESPONSE_3", "RESPONSE_4", "RESPONSE_5"):
+            assert kept in context, f"{kept} must be injected"
+        for dropped in ("PROMPT_1", "PROMPT_2", "RESPONSE_1", "RESPONSE_2", "THOUGHT_", "SHELL_", "途中で切れた"):
+            assert dropped not in context, f"{dropped} must not be injected"
+        # 壊れた行より後ろの行も読める（PROMPT_7 は壊れた行の後ろにある）
+        order = [context.index(name) for name in ("PROMPT_3", "RESPONSE_3", "PROMPT_4", "PROMPT_7")]
+        assert order == sorted(order), "entries must be chronological"
+        assert_equal(env.deliveries()[0]["exchanges"], 8, "exchanges count")
+
+
+def test_restore_exchanges_respect_byte_limits() -> None:
+    with tempfile.TemporaryDirectory(prefix="restore-limits-") as tmp:
+        env = Env(tmp)
+        env.write_tracker(status_tracker())
+        rows: list = []
+        for i in range(1, 6):
+            rows.append(prog("prompt", f"P{i}_" + ("い" * 300), f"2026-12-05T02:{i:02d}:00Z"))
+        for i in range(1, 4):
+            rows.append(prog("response", f"R{i}_" + ("う" * 300), f"2026-12-05T02:{i:02d}:30Z"))
+        env.write_progress(rows)
+        env.write_marker(env.pending, compacted_at=UPDATED_EPOCH)
+        result = env.hook(FIXTURE_POST_TOOL_USE_PARENT)
+        context = result["additional_context"]
+        section = context.split("## 直近のやり取り", 1)[1].split("\n\n参照", 1)[0]
+        entries = [line for line in section.splitlines() if line.startswith("- ")]
+        assert entries, "exchanges must be injected"
+        assert all(len(line.encode()) <= 400 + 80 for line in entries), "each entry is capped at 400 bytes of summary"
+        assert all(line.endswith("…") for line in entries), "truncated entries must be marked"
+        assert sum(len(line.encode()) + 1 for line in entries) <= 3072, "exchanges are capped at 3 KB"
+        assert len(entries) < 8, "older entries are dropped when the budget is exceeded"
+        assert context_bytes(result) <= 8192
+        # 新しい件を優先して残す
+        assert "P5_" in context and "R3_" in context and "P1_" not in context
+
+
+def test_restore_without_progress_log_still_injects() -> None:
+    with tempfile.TemporaryDirectory(prefix="restore-no-progress-") as tmp:
+        env = Env(tmp)
+        env.write_tracker(status_tracker())
+        env.write_marker(env.pending, compacted_at=UPDATED_EPOCH)
+        context = env.hook(FIXTURE_POST_TOOL_USE_PARENT)["additional_context"]
+        assert WORK_MARKER in context and "## 直近のやり取り" not in context
+        assert_equal(env.deliveries()[0]["exchanges"], 0, "exchanges")
+        # 壊れた行だけのログでも失敗しない
+        env.write_progress(["{broken", "also broken}"])
+        env.write_marker(env.pending, compacted_at=UPDATED_EPOCH)
+        assert injected(env.hook(FIXTURE_POST_TOOL_USE_PARENT)), "broken log must not break the injection"
+
+
+def test_old_format_and_placeholder_trackers_fall_back_to_read() -> None:
+    placeholder = (
+        "# 追跡ドキュメント（自動生成骨格）\n\n"
+        "## 現在の状況\n"
+        "updated_at: <!-- TODO: AI が記入（UTC。例: 2026-12-05T03:00:00Z） -->\n"
+        "### 現在地と次の一手\n<!-- TODO: AI が記入 -->\n"
+        "### 有効な判断\n<!-- TODO: AI が記入 -->\n\n"
+        "## 目的と完了条件\n<!-- TODO: AI が記入 -->\n"
+    )
+    for label, text in (("old format", "# tracker\n\n## 目的と完了条件\nx\n"), ("placeholder", placeholder)):
+        with tempfile.TemporaryDirectory(prefix="restore-fallback-") as tmp:
+            env = Env(tmp)
+            env.write_tracker(text)
+            env.write_progress([prog("prompt", "PROMPT_FALLBACK", "2026-12-05T02:01:00Z")])
+            env.write_marker(env.pending, compacted_at=UPDATED_EPOCH)
+            context = env.hook(FIXTURE_POST_TOOL_USE_PARENT)["additional_context"]
+            assert "[CONTEXT_REREAD]" in context and str(env.tracker) in context, label
+            assert "[CONTEXT_RESTORE]" not in context, label
+            assert "PROMPT_FALLBACK" in context, f"{label}: exchanges are attached to the fallback"
+            assert env.inflight.is_file(), f"{label}: the fallback keeps the inflight marker"
+            row = env.deliveries()[0]
+            assert_equal((row["outcome"], row["block_bytes"]), ("delivered_fallback", 0), label)
+            assert_equal(row["reason"], "no_status_block", label)
+            # 後退時だけ Read の照合が動く
+            env.hook(read_event(str(env.tracker)))
+            assert not env.inflight.exists(), f"{label}: Read must verify"
+            assert_equal([r["outcome"] for r in env.outcomes()], ["verified"], label)
+
+
+def test_retry_only_applies_to_fallback() -> None:
+    with tempfile.TemporaryDirectory(prefix="restore-retry-") as tmp:
+        env = Env(tmp)
+        env.write_tracker("# tracker\n")
+        env.write_marker(env.pending, compacted_at=UPDATED_EPOCH)
+        assert injected(env.hook(FIXTURE_POST_TOOL_USE_PARENT))
+        assert_equal(env.hook(FIXTURE_STOP), {}, "stop output")
+        assert env.pending.is_file(), "the fallback reserves a retry"
+        # 再差し込みの時点で tracker が新形式になっていれば、本文を差し込み、後退経路は終わる
+        env.write_tracker(status_tracker())
+        result = env.hook(FIXTURE_POST_TOOL_USE_PARENT)
+        assert "[CONTEXT_RESTORE]" in result["additional_context"]
+        assert "前回の指示では tracker が読まれていない" in result["additional_context"]
+        assert not env.inflight.exists() and not env.pending.exists()
+        assert_equal([(r["outcome"], r["retried"]) for r in env.deliveries()], [("delivered_fallback", False), ("delivered", True)], "rows")
+
+
+def test_restore_replaces_inflight_from_earlier_fallback() -> None:
+    with tempfile.TemporaryDirectory(prefix="restore-supersede-") as tmp:
+        env = Env(tmp)
+        env.write_tracker(status_tracker())
+        env.write_marker(env.inflight, retry=False, compacted_at=UPDATED_EPOCH - 600)
+        env.write_marker(env.pending, retry=False, compacted_at=UPDATED_EPOCH)
+        assert injected(env.hook(FIXTURE_POST_TOOL_USE_PARENT))
+        assert not env.inflight.exists(), "a restore must not leave an inflight marker"
+        assert_equal(
+            [(r["outcome"], r["reason"]) for r in env.outcomes()], [("unverified", "superseded")], "replaced inflight"
+        )
+
+
+def test_tracker_unreadable_injects_exchanges_only() -> None:
+    with tempfile.TemporaryDirectory(prefix="restore-no-tracker-") as tmp:
+        env = Env(tmp)
+        missing = str(env.tracking_dir / "tracker-missing.md")
+        # 直近のやり取りがあれば、それだけを渡す（Read の指示はしない）
+        env.write_progress([prog("prompt", "PROMPT_ONLY", "2026-12-05T02:01:00Z")])
+        env.write_marker(env.pending, compacted_at=UPDATED_EPOCH, tracker=missing)
+        context = env.hook(FIXTURE_POST_TOOL_USE_PARENT)["additional_context"]
+        assert "PROMPT_ONLY" in context and "読めない" in context and "[CONTEXT_REREAD]" not in context
+        assert not env.inflight.exists() and not env.pending.exists()
+        row = env.deliveries()[0]
+        assert_equal((row["outcome"], row["reason"], row["exchanges"]), ("delivered_fallback", "tracker_unreadable", 1), "row")
+        # 渡すものが無ければ何も差し込まない（マーカーは消費する）
+        env.write_progress([])
+        env.write_marker(env.pending, compacted_at=UPDATED_EPOCH, tracker=missing)
+        assert_equal(env.hook(FIXTURE_POST_TOOL_USE_PARENT), {}, "nothing to inject")
+        assert not env.pending.exists() and not env.inflight.exists()
+        assert_equal(len(env.deliveries()), 1, "no delivery row when nothing was injected")
+
+
+def test_parallel_restore_injects_once() -> None:
+    for _ in range(3):
+        with tempfile.TemporaryDirectory(prefix="restore-parallel-") as tmp:
+            env = Env(tmp)
+            env.write_tracker(status_tracker())
+            env.write_progress([prog("prompt", "PROMPT_PARALLEL", "2026-12-05T02:01:00Z")])
+            env.write_marker(env.pending, compacted_at=UPDATED_EPOCH)
+            results = env.run_parallel([FIXTURE_POST_TOOL_USE_PARENT] * 6)
+            assert_equal(sum(1 for r in results if injected(r)), 1, "parallel restore count")
+            assert_equal(len(env.deliveries()), 1, "parallel restore rows")
+            assert not env.pending.exists() and not env.inflight.exists()
+
+
+# ---------------------------------------------------------------------------
+# observer: 骨格と snapshot
+# ---------------------------------------------------------------------------
+def test_observer_skeleton_is_generated_from_manifest_sections() -> None:
+    with tempfile.TemporaryDirectory(prefix="observer-skeleton-") as tmp:
+        env = Env(tmp)
+        env.tracker.unlink()
+        run_observer(env, FIXTURE_PRE_COMPACT_PARENT)
+        text = env.tracker.read_text(encoding="utf-8")
+        headings = [line[3:] for line in text.splitlines() if line.startswith("## ")]
+        assert_equal(headings, plan_required_sections(), "skeleton headings follow manifest order")
+        assert headings[0] == "現在の状況" and headings[-1] == "判断履歴"
+        assert "updated_at: <!-- TODO" in text, "the skeleton leaves updated_at for the AI"
+        for sub in ("現在地と次の一手", "有効な判断", "ユーザーの回答と承認", "追加の制約", "作業中の発見"):
+            assert f"### {sub}" in text, f"status sub-section {sub} is missing"
+        # 生成直後の骨格は、プレースホルダだけの状況として後退経路に入る
+        env.write_marker(env.pending, compacted_at=UPDATED_EPOCH)
+        assert "[CONTEXT_REREAD]" in env.hook(FIXTURE_POST_TOOL_USE_PARENT)["additional_context"]
+
+
+def test_observer_snapshot_carries_status_block_and_exchanges() -> None:
+    with tempfile.TemporaryDirectory(prefix="observer-snapshot-") as tmp:
+        env = Env(tmp)
+        env.write_tracker(status_tracker())
+        env.write_progress(
+            [
+                prog("prompt", "PROMPT_SNAPSHOT", "2026-12-05T02:01:00Z"),
+                prog("thought", "THOUGHT_SNAPSHOT", "2026-12-05T02:01:10Z"),
+                prog("response", "RESPONSE_SNAPSHOT", "2026-12-05T02:01:30Z"),
+            ]
+        )
+        run_observer(env, FIXTURE_PRE_COMPACT_PARENT)
+        snapshot = (env.session_dir / f"pre-compact-{SID}.md").read_text(encoding="utf-8")
+        assert "## compact 情報" in snapshot and f"campaign_id: {CAMPAIGN}" in snapshot, "bind lines must stay"
+        assert "## 現在の状況" in snapshot and WORK_MARKER in snapshot
+        assert AFTER_MARKER not in snapshot, "only the status block is saved, not the whole tracker"
+        assert "## 直近のやり取り" in snapshot
+        assert "PROMPT_SNAPSHOT" in snapshot and "RESPONSE_SNAPSHOT" in snapshot
+        assert "THOUGHT_SNAPSHOT" not in snapshot and "直近のターンログ" not in snapshot
+        # 旧形式の tracker は、従来どおり先頭を入れる
+        env.write_tracker("# tracker\n\n## 目的と完了条件\nOLD_FORMAT_BODY\n")
+        run_observer(env, FIXTURE_PRE_COMPACT_PARENT)
+        snapshot = (env.session_dir / f"pre-compact-{SID}.md").read_text(encoding="utf-8")
+        assert "## 追跡ドキュメント" in snapshot and "OLD_FORMAT_BODY" in snapshot
+
+
+def test_restore_lib_is_identical_in_reread_and_observer() -> None:
+    pattern = re.compile(r"# >>> restore-lib.*?# <<< restore-lib <<<", flags=re.DOTALL)
+    reread = pattern.search(REREAD_TEMPLATE.read_text(encoding="utf-8"))
+    observer = pattern.search(OBSERVER_TEMPLATE.read_text(encoding="utf-8"))
+    assert reread and observer, "both templates must carry the restore-lib block"
+    assert_equal(reread.group(0), observer.group(0), "restore-lib must be identical in both templates")
+
+
 def main() -> int:
     tests = (
         test_fast_path_and_fail_open,
@@ -819,6 +1173,20 @@ def main() -> int:
         test_observer_skips_without_campaign_id,
         test_observer_skips_subagent_and_foreign_session,
         test_observer_records_superseded_for_reserved_retry,
+        test_restore_injects_status_block_and_stops_at_next_section,
+        test_restore_truncates_oversized_block,
+        test_restore_freshness_line_and_stale_minutes,
+        test_restore_exchanges_from_progress_log,
+        test_restore_exchanges_respect_byte_limits,
+        test_restore_without_progress_log_still_injects,
+        test_old_format_and_placeholder_trackers_fall_back_to_read,
+        test_retry_only_applies_to_fallback,
+        test_restore_replaces_inflight_from_earlier_fallback,
+        test_tracker_unreadable_injects_exchanges_only,
+        test_parallel_restore_injects_once,
+        test_observer_skeleton_is_generated_from_manifest_sections,
+        test_observer_snapshot_carries_status_block_and_exchanges,
+        test_restore_lib_is_identical_in_reread_and_observer,
         test_static_registration_contract,
         test_templates_render_and_are_valid_bash,
     )

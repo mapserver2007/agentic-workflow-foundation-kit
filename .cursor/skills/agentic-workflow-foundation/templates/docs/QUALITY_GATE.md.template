@@ -195,6 +195,7 @@ campaign tracker `{{project.tracking_artifact}}` のフェーズ境界（計画�
 | --- | --- | --- | --- |
 | G-PLAN-SECTION-001 | report / review | `framework.plan_required_sections` が `{{project.tracking_artifact}}` に存在する | FAIL（exit 1）で欠落セクション列挙 |
 | G-PLAN-PLACEHOLDER-001 | report / review | 未確定マーカー（`要確認` プレースホルダ / `TODO`）が残存していない | WARN（exit 0）で注意喚起 |
+| G-PLAN-STATUS-001 | report / review | 「現在の状況」節に `updated_at`（UTC・ISO 8601 の 1 行）があり、節が 3KB 以内である | WARN（exit 0）で注意喚起（compact 後の注入で鮮度を示すため） |
 | G-PLAN-EXCEPTION-001 | report / review | ゲートスキップ言及時に例外承認記録（§2）が存在する | WARN（exit 0）で注意喚起 |
 | G-PLAN-REVIEW-001 | review のみ | 「レビュー完了承認」記録（`承認取得済み`）あり かつ `未対応` / `保留` マーカー0件 | FAIL（exit 1）で不足理由を表示 |
 

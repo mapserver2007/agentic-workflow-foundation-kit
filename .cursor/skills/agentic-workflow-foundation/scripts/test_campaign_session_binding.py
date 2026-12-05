@@ -44,8 +44,22 @@ RENDER_VALUES = {
 }
 
 
+def plan_required_sections() -> list[str]:
+    """manifest の framework.plan_required_sections（observer の骨格の見出しの SoT）を読む。"""
+    manifest = (SKILL_DIR / "manifest.yaml").read_text(encoding="utf-8")
+    block = manifest.split("  plan_required_sections:\n", 1)[1].split("  design_dimensions:", 1)[0]
+    return re.findall(r'^    - "(.+)"$', block, flags=re.MULTILINE)
+
+
 def render_template(template: Path) -> str:
     text = template.read_text(encoding="utf-8")
+    sections = plan_required_sections()
+    text = re.sub(
+        r"\{\{#each framework\.plan_required_sections\}\}\n(.*?)\{\{/each\}\}\n",
+        lambda m: "".join(m.group(1).replace("{{this}}", section) for section in sections),
+        text,
+        flags=re.DOTALL,
+    )
     text = re.sub(
         r"\{\{#each framework\.handoff\.recovery_constraints\}\}.*?\{\{/each\}\}",
         "- recovery constraint",

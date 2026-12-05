@@ -108,10 +108,50 @@ token_level() {
   fi
 }
 
+# tracker の「## 現在の状況」から、指定した「### 小節」の本文を取り出す（見出し行は含めない）。
+# プレースホルダ（TODO: AI が記入）しか無い小節は空として扱う。
+tracker_status_subsection() {
+  local file="$1" title="$2" content
+  [[ -f "$file" ]] || return 0
+  content="$(awk -v want="$title" '
+    /^## / { if (inblock) exit; if ($0 ~ /^## 現在の状況/) inblock = 1; next }
+    inblock && /^### / { insec = ($0 == "### " want); next }
+    inblock && insec { print }
+  ' "$file" 2>/dev/null)" || content=""
+  if [[ -n "$(printf '%s\n' "$content" | grep -vE '^[[:space:]]*$|TODO: AI が記入' 2>/dev/null)" ]]; then
+    printf '%s\n' "$content"
+  fi
+}
+
+# 小節を連結する。取り出せなければ TODO を残す（AI が記入する）。
+status_copy_or_todo() {
+  local out="" part title
+  for title in "$@"; do
+    part="$(tracker_status_subsection "$TRACKER_FILE" "$title")"
+    [[ -n "$part" ]] && out+="${part}"$'\n'
+  done
+  if [[ -n "$out" ]]; then
+    printf '%s' "$out"
+  else
+    printf '<!-- TODO: AI が記入 -->\n'
+  fi
+}
+
 # ---- manifest 骨格の機械生成（Yellow/Red 発火時に呼び出し） ----
+# tracker を SoT とし、handoff は tracker「現在の状況」の写しを機械的に転記して作る（ADR-0002）。
+# 「直近のユーザー依頼」「次セッションの推奨アクション」は AI が記入する。
 generate_manifest_skeleton() {
   local HANDOFF_FILE="$SESSION_DIR/handoff-${SESSION_ID}.md"
   if [[ ! -f "$HANDOFF_FILE" ]]; then
+    local COPY_POINTER COPY_DECISIONS COPY_CONSTRAINTS COPY_UPDATED_AT
+    COPY_POINTER="$(status_copy_or_todo "現在地と次の一手")"
+    COPY_DECISIONS="$(status_copy_or_todo "有効な判断" "ユーザーの回答と承認")"
+    COPY_CONSTRAINTS="$(status_copy_or_todo "追加の制約" "作業中の発見")"
+    COPY_UPDATED_AT=""
+    if [[ -f "$TRACKER_FILE" ]]; then
+      COPY_UPDATED_AT="$(sed -n 's/^updated_at:[[:space:]]*\([0-9]\{4\}-[0-9]\{2\}-[0-9]\{2\}T[0-9]\{2\}:[0-9]\{2\}:[0-9]\{2\}Z\).*$/\1/p' "$TRACKER_FILE" 2>/dev/null | head -1)" || COPY_UPDATED_AT=""
+    fi
+    [[ -n "$COPY_UPDATED_AT" ]] || COPY_UPDATED_AT="不明（tracker に updated_at が無い）"
     cat > "$HANDOFF_FILE" 2>/dev/null <<SKEL
 # Handoff Manifest
 
@@ -119,23 +159,25 @@ campaign_id: ${CAMPAIGN_ID}
 tracker_path: ${TRACKER_FILE}
 
 ## ポインタ（追跡ドキュメントの現在位置）
-<!-- TODO: AI が記入 -->
+${COPY_POINTER}
 
 ## 直近のユーザー依頼
 <!-- TODO: AI が記入 -->
 
 ## セッション判断ログ
 ### 採用した判断と根拠
+${COPY_DECISIONS}
 ### 却下した案と却下理由
 <!-- TODO: AI が記入 -->
 
 ## 制約・ブロッカー・未完了の検証
-<!-- TODO: AI が記入 -->
+${COPY_CONSTRAINTS}
 
 ## 次セッションの推奨アクション
 <!-- TODO: AI が記入 -->
 
 ## 復旧メモ
+- 追跡ドキュメントが SoT。「ポインタ」「セッション判断ログ」「制約・ブロッカー」は、追跡ドキュメントの「現在の状況」（updated_at: ${COPY_UPDATED_AT}）の写しである。食い違う場合は時刻が新しい方を正とし、追跡ドキュメントを更新する
 SKEL
   fi
 }
@@ -215,14 +257,16 @@ if [[ "$PENDING_HANDOFF" == "true" ]] && [[ "$LEVEL" != "none" ]]; then
     MSG="[CONTEXT_BUDGET=RED] コンパクション検出（${COMPACT_TRIGGER}、使用率 ${COMPACT_PCT}%）— 強制ハンドオフ発火。
 
 AI への指示:
-1. 追跡ドキュメント（${TRACKER_FILE}）を読み直し、判断ログと次セッション TODO を更新してから、.cursor/.session/handoff-${SESSION_ID}.md の TODO を埋める。
+1. 追跡ドキュメント（${TRACKER_FILE}）を読み直し、\`## 現在の状況\` を更新して \`updated_at\` を書き換える（撤回・置換した判断は「判断履歴」へ移す）。
+   続けて .cursor/.session/handoff-${SESSION_ID}.md の「直近のユーザー依頼」「次セッションの推奨アクション」の TODO を埋め、「ポインタ」「セッション判断ログ」「制約・ブロッカー」の写しを追跡ドキュメントに合わせる（追跡ドキュメントが正）。
 2. handoff 先頭の \`campaign_id\` と \`tracker_path\` は変更しない。
 3. 新規実装を停止し、新規チャットへ移るようユーザーに短く伝える。"
   else
     MSG="[CONTEXT_BUDGET=YELLOW] コンパクション検出（${COMPACT_TRIGGER}、使用率 ${COMPACT_PCT}%）。
 
 AI への指示:
-1. 追跡ドキュメント（${TRACKER_FILE}）を読み直し、判断ログと次セッション TODO を更新してから、.cursor/.session/handoff-${SESSION_ID}.md の TODO を埋める。
+1. 追跡ドキュメント（${TRACKER_FILE}）を読み直し、\`## 現在の状況\` を更新して \`updated_at\` を書き換える（撤回・置換した判断は「判断履歴」へ移す）。
+   続けて .cursor/.session/handoff-${SESSION_ID}.md の「直近のユーザー依頼」「次セッションの推奨アクション」の TODO を埋め、「ポインタ」「セッション判断ログ」「制約・ブロッカー」の写しを追跡ドキュメントに合わせる（追跡ドキュメントが正）。
 2. handoff 先頭の \`campaign_id\` と \`tracker_path\` は変更しない。"
   fi
 
@@ -237,7 +281,7 @@ if [[ "$LEVEL" == "none" ]] || ! should_emit; then
   if [[ -f "$CHECKPOINT_MARKER" ]]; then
     CP_COUNT="$(cat "$CHECKPOINT_MARKER" 2>/dev/null)" || CP_COUNT="?"
     rm -f "$CHECKPOINT_MARKER" 2>/dev/null || true
-    CP_MSG="[CONTEXT_CHECKPOINT] ${CP_COUNT} prompts 経過。追跡ドキュメント（${TRACKER_FILE}）の「セッション判断ログ」を最新化せよ: (1) 現在のフェーズと直近完了作業 (2) 採用した判断と根拠 (3) 却下した案と理由 (4) ブロッカー・制約。作業は継続してよい。ユーザーへの言及は不要。"
+    CP_MSG="[CONTEXT_CHECKPOINT] ${CP_COUNT} prompts 経過。追跡ドキュメント（${TRACKER_FILE}）の \`## 現在の状況\` を最新化し、\`updated_at\` を書き換えよ: (1) 現在地と次の一手 (2) 有効な判断と根拠 (3) ユーザーの回答と承認・追加の制約 (4) 作業中の発見。撤回・置換した判断は「判断履歴」へ移す。作業は継続してよい。ユーザーへの言及は不要。"
     jq -n --arg m "$CP_MSG" '{ followup_message: $m }'
     exit 0
   fi
@@ -272,14 +316,16 @@ if [[ "$LEVEL" == "red" ]]; then
   MSG="[CONTEXT_BUDGET=RED] 強制ハンドオフ発火（${TRIGGER_TEXT}）。
 
 AI への指示:
-1. 追跡ドキュメント（${TRACKER_FILE}）を読み直し、判断ログと次セッション TODO を更新してから、.cursor/.session/handoff-${SESSION_ID}.md の TODO を埋める。
+1. 追跡ドキュメント（${TRACKER_FILE}）を読み直し、\`## 現在の状況\` を更新して \`updated_at\` を書き換える（撤回・置換した判断は「判断履歴」へ移す）。
+   続けて .cursor/.session/handoff-${SESSION_ID}.md の「直近のユーザー依頼」「次セッションの推奨アクション」の TODO を埋め、「ポインタ」「セッション判断ログ」「制約・ブロッカー」の写しを追跡ドキュメントに合わせる（追跡ドキュメントが正）。
 2. handoff 先頭の \`campaign_id\` と \`tracker_path\` は変更しない。
 3. 新規実装を停止し、新規チャットへ移るようユーザーに短く伝える。"
 else
   MSG="[CONTEXT_BUDGET=YELLOW] ハンドオフ準備推奨（${TRIGGER_TEXT}）。
 
 AI への指示:
-1. 追跡ドキュメント（${TRACKER_FILE}）を読み直し、判断ログと次セッション TODO を更新してから、.cursor/.session/handoff-${SESSION_ID}.md の TODO を埋める。
+1. 追跡ドキュメント（${TRACKER_FILE}）を読み直し、\`## 現在の状況\` を更新して \`updated_at\` を書き換える（撤回・置換した判断は「判断履歴」へ移す）。
+   続けて .cursor/.session/handoff-${SESSION_ID}.md の「直近のユーザー依頼」「次セッションの推奨アクション」の TODO を埋め、「ポインタ」「セッション判断ログ」「制約・ブロッカー」の写しを追跡ドキュメントに合わせる（追跡ドキュメントが正）。
 2. handoff 先頭の \`campaign_id\` と \`tracker_path\` は変更しない。"
 fi
 

@@ -18,9 +18,9 @@ Cursor の [Hooks](https://cursor.com/docs/hooks) 機能で利用するスクリ
 | [session-shell-tracker.sh](session-shell-tracker.sh) | `afterShellExecution` | `shell_bytes` に直近シェル出力長を加算 | Observation | fail_open |
 | [session-response-tracker.sh](session-response-tracker.sh) | `afterAgentResponse` / `afterAgentThought` | AI 応答 / thinking テキストの先頭 1000 bytes を `{session_id}.turns.jsonl` に追記するゼロコスト会話ログ | Observation | fail_open |
 | [session-progress-emitter.sh](session-progress-emitter.sh) | `beforeSubmitPrompt` / `afterAgentThought` / `afterAgentResponse` / `afterShellExecution` / `subagentStart` / `subagentStop` | 構造化されたセッション観測イベントを `{session_id}.progress.jsonl` に追記する | Observation | fail_open |
-| [session-compact-observer.sh](session-compact-observer.sh) | `preCompact` | compact 直前の token% を state に記録し、state.campaign_id の tracker を参照して `compact-events.jsonl` に校正データを追記し、`pending-handoff` マーカーと `pending-reread` マーカー（親セッションの compact のときだけ）を書き、包括的構造化スナップショット（campaign tracker + turns.jsonl 末尾 + state）を自動退避する | Observation | fail_open |
-| [session-budget-evaluator.sh](session-budget-evaluator.sh) | `stop` | token%（あれば優先）または proxy 指標で Yellow/Red 判定し、昇格時のみ `followup_message` で AI に Context Budget Protocol を促す。`pending-handoff` マーカー検出時は即座に compact 連動 handoff を発火する。state.campaign_id と tracker_path を含む handoff manifest の骨格を機械生成する。checkpoint marker 検出時は判断構造の外部化を促す | Advisory (followup) | fail_open |
-| [session-compact-reread.sh](session-compact-reread.sh) | `postToolUse` / `postToolUseFailure` / `stop` | compact 直後の最初の親ツール呼び出しで `additional_context` により tracker と step envelope の読み直しを AI に指示する（`pending-reread` を `reread-inflight` へ rename して消費）。tracker の Read を確認して `compact-reread-outcomes.jsonl` に結果を記録し、`stop` で未確認の分を確定する（初回は次ターンへ 1 回だけ再差し込みを予約）。subagent 内のイベントは対象外。既存の警告・新規チャット誘導には影響しない | Advisory (additional_context) | fail_open |
+| [session-compact-observer.sh](session-compact-observer.sh) | `preCompact` | compact 直前の token% を state に記録し、state.campaign_id の tracker を参照して `compact-events.jsonl` に校正データを追記し、`pending-handoff` マーカーと `pending-reread` マーカー（親セッションの compact のときだけ）を書き、包括的構造化スナップショット（tracker の「現在の状況」ブロック + progress.jsonl の直近のやり取り + state）を自動退避する。tracker が無ければ、manifest の `framework.plan_required_sections` から必須節の骨格を生成する | Observation | fail_open |
+| [session-budget-evaluator.sh](session-budget-evaluator.sh) | `stop` | token%（あれば優先）または proxy 指標で Yellow/Red 判定し、昇格時のみ `followup_message` で AI に Context Budget Protocol を促す。`pending-handoff` マーカー検出時は即座に compact 連動 handoff を発火する。state.campaign_id と tracker_path を含む handoff manifest の骨格を、tracker「現在の状況」の写しを機械的に転記して生成する（tracker が SoT）。checkpoint marker 検出時は「現在の状況」の更新を促す | Advisory (followup) | fail_open |
+| [session-compact-reread.sh](session-compact-reread.sh) | `postToolUse` / `postToolUseFailure` / `stop` | compact 直後の最初の親ツール呼び出しで `additional_context` により、tracker の「現在の状況」ブロックと `progress.jsonl` の直近のやり取り（ユーザー入力 5 件・応答 3 件、合計 8KB まで）を本文として AI に渡す（`pending-reread` を rename して消費。鮮度は `updated_at` と compact 時刻の差で 1 行にして示す）。tracker が旧形式（「現在の状況」が無い・プレースホルダのみ）なら、従来どおり tracker の Read を指示する後退経路に入り、Read を確認して `compact-reread-outcomes.jsonl` に結果を記録し、`stop` で未確認の分を確定する（初回は次ターンへ 1 回だけ再差し込みを予約）。subagent 内のイベントは対象外。既存の警告・新規チャット誘導には影響しない | Advisory (additional_context) | fail_open |
 
 ## 明示実行 helper（Hook ではない）
 
@@ -70,14 +70,14 @@ Cursor の [Hooks](https://cursor.com/docs/hooks) 機能で利用するスクリ
   → token% を state に記録 + compact-events.jsonl に追記 + pending-handoff マーカー作成
   → 親セッションの compact なら pending-reread マーカー作成（使用率が取れない compact でも書く）
   → 包括的構造化スナップショットを .cursor/.session/pre-compact-{session_id}.md に自動退避
-    （追跡ドキュメント + turns.jsonl 末尾 20 行 + state を統合）
+    （tracker の「現在の状況」ブロック + progress.jsonl の直近のやり取り + state を統合。turns.jsonl の末尾 20 行は含めない）
   → user_message でユーザーに compact 発生を通知
 [compact 後の最初の親ツール呼び出し（subagent 内は対象外）]
   → postToolUse / postToolUseFailure Hook → session-compact-reread.sh
-  → pending-reread を reread-inflight へ原子的に rename し、additional_context で tracker と step envelope の読み直しを指示
-  → tracker の Read（パスは実体に正規化して照合）を検出したら inflight を削除し、compact-reread-outcomes.jsonl に verified を記録
+  → pending-reread を原子的に rename して消費し、additional_context で「現在の状況」ブロックと直近のやり取りを本文として渡す（旧形式の tracker は reread-inflight を残して tracker の Read を指示する）
+  → 差し込みの記録（delivered / delivered_fallback）を compact-reread-outcomes.jsonl に残す。後退経路だけ、tracker の Read（パスは実体に正規化して照合）を検出したら inflight を削除し verified を記録
 [AI 応答完了]
-  → stop Hook → session-compact-reread.sh（未確認の inflight を確定: 初回は次ターンへ再差し込みを予約、再差し込み後は unverified を記録。{} を返し警告には影響しない）
+  → stop Hook → session-compact-reread.sh（後退経路の未確認の inflight を確定: 初回は次ターンへ再差し込みを予約、再差し込み後は unverified を記録。{} を返し警告には影響しない）
   → stop Hook → session-budget-evaluator.sh (判定優先順位に従い閾値判定: pending-handoff → token% → proxy OR)
   → Yellow/Red 発火時: handoff manifest の骨格（必須見出し）を機械生成し followup_message を返却（checkpoint より優先）
   → checkpoint marker あり（Yellow/Red 未到達時）→ [CONTEXT_CHECKPOINT] で判断構造の外部化を促す
@@ -98,7 +98,7 @@ Context Budget の byte フィールドはすべて UTF-8 byte-count で記録�
 
 `turns.jsonl` の `bytes` は切り詰め前の入力全体、`progress.jsonl` の `bytes` は保存された `summary` の UTF-8 byte 数を表す。両者は異なるログ契約のフィールドであり、入力サイズとして横断比較する共通指標ではない。 <!-- contract: hooks-readme-byte-fields-semantics -->
 
-`summary` は 1 イベントあたり最大 1000 UTF-8 bytes の暫定運用値である。これは Context Budget の閾値・最小コンテキストウィンドウ・snapshot 全体の容量から算出した値ではない。compact snapshot は tracker を先頭最大 4096 bytes、全体を最大 {{framework.budget_thresholds.max_snapshot_bytes}} bytes、turns は直近最大 20 行として保持するが、全体 byte 制限により 20 行すべての保持を保証しない。復旧情報の SoT は `tracker-{campaign_id}.md` と `handoff-{session_id}.md` であり、turns の summary は直近イベントの識別・補助復旧情報である。`prompt_count` は byte 数ではなく送信回数のまま維持する。 <!-- contract: hooks-readme-summary-limit-and-turns-tail -->
+`summary` は 1 イベントあたり最大 1000 UTF-8 bytes の暫定運用値である。これは Context Budget の閾値・最小コンテキストウィンドウ・snapshot 全体の容量から算出した値ではない。compact snapshot は tracker の「現在の状況」ブロック（旧形式は先頭）を最大 4096 bytes、progress.jsonl の直近のやり取りを最大 3072 bytes、全体を最大 {{framework.budget_thresholds.max_snapshot_bytes}} bytes として保持し、turns.jsonl の末尾 20 行は含めない。復旧情報の SoT は `tracker-{campaign_id}.md` と `handoff-{session_id}.md` であり、turns の summary は直近イベントの識別・補助復旧情報である。`prompt_count` は byte 数ではなく送信回数のまま維持する。 <!-- contract: hooks-readme-summary-limit-and-turns-tail -->
 
 ## 判定優先順位
 
@@ -119,14 +119,20 @@ evaluator は以下の優先順位で判定する。上位の判定が適用さ�
 2. compact 後の最初のターンで `session-budget-evaluator.sh`（stop hook）がマーカーを検出し、マーカー内の token% で Yellow/Red を判定して should_emit を bypass し即座に handoff followup を発火する
 3. compact 直後の followup には **追跡ドキュメントの再読** を明示的に指示する（compact で in-context が要約されたため）
 
-### compact 直後の自動読み直し（pending-reread パターン）
+### compact 直後の状況注入（pending-reread パターン）
 
-上記の stop Hook による警告・新規チャット誘導とは**独立**に、ターンの途中で読み直しを差し込む。警告と新規チャット誘導の挙動は変わらない。
+上記の stop Hook による警告・新規チャット誘導とは**独立**に、ターンの途中で compact 前の状況を本文として差し込む（ADR-0002）。警告と新規チャット誘導の挙動は変わらない。
 
 1. `session-compact-observer.sh` が preCompact 発火時に `{session_id}.pending-reread` を書く（`parent_agent_id` がある subagent の compact、または入力の `session_id` が `CTX_BUDGET_SESSION_ID` と異なる場合は書かない。`pending-handoff` や使用率は使わない）
-2. `session-compact-reread.sh`（postToolUse / postToolUseFailure）が最初の**親**ツール呼び出しでマーカーを `reread-inflight` へ rename し、`additional_context` で tracker と step envelope 候補（`.cursor/.artifacts/` の新しい順 3 件）の読み直しを指示する。親かどうかは `parent_agent_id` / `parent_tool_call_id` が空であることだけで判定する
-3. tracker の Read を検出したら `verified`、ターンが終わっても読まれなければ（初回は）次ターンの最初の親ツールで 1 回だけ再差し込みし、それでも読まれなければ `unverified` を `compact-reread-outcomes.jsonl` に記録する。差し込み文がユーザーに表示されるかは未確認で、ユーザーへの通知は observer の `user_message` が担う
-4. マーカーが無いときは `jq` を起動せずに `{}` を返す（全ツール呼び出しで発火するため）。並列の postToolUse は、差し込みは `mv` の rename、記録は `rm` の成功を勝者の条件にして二重実行を避ける
+2. `session-compact-reread.sh`（postToolUse / postToolUseFailure）が最初の**親**ツール呼び出しで、`additional_context` に次を渡す。親かどうかは `parent_agent_id` / `parent_tool_call_id` が空であることだけで判定する
+   - 見出し `[CONTEXT_RESTORE]` と、鮮度の 1 行（tracker の `updated_at` と compact 時刻の差。`updated_at` が無ければ「鮮度は不明」）
+   - tracker の `## 現在の状況` から次の `## ` までのブロック（上限 4096 bytes。超えたら切り詰めたことを明記）
+   - `progress.jsonl` の直近のやり取り（ユーザー入力 5 件・応答 3 件、各 400 bytes・合計 3072 bytes まで。思考とシェルは含めない。壊れた行は飛ばす）
+   - 参照先（tracker 全文のパス、step envelope 候補 3 件）と、優先順位のルール（時刻が新しい方を正とし、ユーザーの直近の入力は常に優先）
+   合計の上限は 8192 bytes。応答は 1 ターンの終了時に記録されるため、ターンの途中で compact した場合、進行中ターンの応答は含まれない
+3. tracker が旧形式（「現在の状況」が無い、またはプレースホルダだけ）の場合は後退する。従来どおり `[CONTEXT_REREAD]` で tracker の Read を指示し（直近のやり取りは付ける）、`reread-inflight` で Read を確認する。tracker の Read を検出したら `verified`、ターンが終わっても読まれなければ（初回は）次ターンの最初の親ツールで 1 回だけ再差し込みし、それでも読まれなければ `unverified` を記録する。tracker が読めない場合は直近のやり取りだけを差し込む
+4. 差し込みの結果は `compact-reread-outcomes.jsonl` に `delivered` / `delivered_fallback` として記録する。差し込み文がユーザーに表示されるかは未確認で、ユーザーへの通知は observer の `user_message` が担う
+5. マーカーが無いときは `jq` を起動せずに `{}` を返す（全ツール呼び出しで発火するため）。並列の postToolUse は、差し込みは `mv` の rename、記録は `rm` の成功を勝者の条件にして二重実行を避ける
 
 ## 設計原則
 
@@ -166,11 +172,11 @@ evaluator は以下の優先順位で判定する。上位の判定が適用さ�
 |---|---|---|---|
 | `.cursor/.session/{session_id}.checkpoint` | budget-tracker | budget-evaluator | tracker が {{framework.budget_thresholds.checkpoint_interval_prompts}} prompts 間隔で作成。evaluator が検出後に削除（one-shot） |
 | `.cursor/.session/{session_id}.pending-handoff` | compact-observer | budget-evaluator | compact-observer が preCompact 発火時に作成（token% を記載）。evaluator が検出後に削除し即座に compact 連動 handoff を発火 |
-| `.cursor/.session/{session_id}.pending-reread` | compact-observer / compact-reread | compact-reread | observer が preCompact 発火時に作成する one-shot marker（JSON: `compacted_at` / `tracker` / `retry`）。subagent や別セッションの compact では書かない。compact-reread が最初の親ツール呼び出しで `reread-inflight` へ rename して消費する。stop Hook（evaluator / compact-reread）は消さないため、ツールを呼ばずにターンが終わっても次ターンの最初の親ツールで差し込まれる。`pending-handoff` とは独立 |
-| `.cursor/.session/{session_id}.reread-inflight` | compact-reread | compact-reread | 差し込み済みで tracker の Read を確認中の状態（JSON は `pending-reread` と同形）。tracker の Read で削除（verified）、stop で削除（`retry: false` なら再差し込みのため `pending-reread` を書き直し、`retry: true` なら unverified を記録）。回数や状態は state JSON ではなくこのファイルだけで持つ |
+| `.cursor/.session/{session_id}.pending-reread` | compact-observer / compact-reread | compact-reread | observer が preCompact 発火時に作成する one-shot marker（JSON: `compacted_at` / `tracker` / `retry`）。subagent や別セッションの compact では書かない。compact-reread が最初の親ツール呼び出しで消費する（rename に成功したプロセスだけが差し込む）。stop Hook（evaluator / compact-reread）は消さないため、ツールを呼ばずにターンが終わっても次ターンの最初の親ツールで差し込まれる。`pending-handoff` とは独立 |
+| `.cursor/.session/{session_id}.reread-inflight` | compact-reread | compact-reread | 後退経路（旧形式の tracker）だけで、Read 指示を差し込み済みで tracker の Read を確認中の状態（JSON は `pending-reread` と同形）。本文を差し込んだ場合は作らない（作っても直ちに削除する）。tracker の Read で削除（verified）、stop で削除（`retry: false` なら再差し込みのため `pending-reread` を書き直し、`retry: true` なら unverified を記録）。回数や状態は state JSON ではなくこのファイルだけで持つ |
 | `.cursor/.session/compact-events.jsonl` | compact-observer | （分析用） | compact イベントの校正データログ。proxy 閾値チューニングと Phase 2 設計の根拠データ |
-| `.cursor/.session/compact-reread-outcomes.jsonl` | compact-reread / compact-observer | （分析用） | compact 後の読み直しの結果ログ。1 行のキーは `session_id` / `campaign_id` / `compacted_at` / `outcome`（`verified` / `unverified`）/ `reason`（`tracker_read` / `turn_ended` / `superseded`）/ `retried` / `observed_at`。`compact-events.jsonl` とは構造も用途も異なる共有ログで、campaign-cleanup は常に削除する（集計は cleanup の前に転記する） |
-| `.cursor/.session/pre-compact-{session_id}.md` | compact-observer | session-bootstrap | preCompact 発火時に生成する包括的構造化スナップショット（追跡ドキュメント + turns.jsonl 末尾 + state、最大 {{framework.budget_thresholds.max_snapshot_bytes}} bytes）。突合・fallback 注入・選択の条件は「仕組みの全体像」の bootstrap 分岐 |
+| `.cursor/.session/compact-reread-outcomes.jsonl` | compact-reread / compact-observer | （分析用） | compact 後の状況注入と読み直しの結果ログ。共通のキーは `session_id` / `campaign_id` / `compacted_at` / `outcome` / `reason` / `retried` / `observed_at`。差し込み時の行は `outcome` が `delivered`（本文を差し込んだ）/ `delivered_fallback`（旧形式・tracker 不在で後退した）で、`injected_at` / `block_bytes` / `exchanges`（件数）/ `truncated` / `stale_minutes`（鮮度。不明なら null）を持つ。後退経路の確認結果は `outcome`（`verified` / `unverified`）と `reason`（`tracker_read` / `turn_ended` / `superseded`）。`compact-events.jsonl` とは構造も用途も異なる共有ログで、campaign-cleanup は常に削除する（集計は cleanup の前に転記する） |
+| `.cursor/.session/pre-compact-{session_id}.md` | compact-observer | session-bootstrap | preCompact 発火時に生成する包括的構造化スナップショット（追跡ドキュメントの「現在の状況」ブロック（旧形式は先頭 4096 bytes）+ progress.jsonl の直近のやり取り + state、最大 {{framework.budget_thresholds.max_snapshot_bytes}} bytes）。突合・fallback 注入・選択の条件は「仕組みの全体像」の bootstrap 分岐 |
 | `.cursor/.session/{session_id}.turns.jsonl` | budget-tracker / response-tracker | compact-observer / session-bootstrap | 全ターンの prompt + AI 応答 + thinking をゼロコストで記録する会話ログ。preCompact で snapshot に含まれる |
 | `.cursor/.session/{session_id}.progress.jsonl` | progress-emitter / session-progress-append.sh | 後続の観測者 | prompt / thought / response / shell / subagent lifecycle / `review_start` の構造化イベントログ。セッション中に追記される |
 
@@ -232,8 +238,8 @@ compact 後も急速に再圧迫される状態のため、強制 Red で新規�
 
 | レベル | AI への通知 | AI が取るべきアクション |
 |---|---|---|
-| **Checkpoint** | `[CONTEXT_CHECKPOINT]` を `followup_message` で通知（{{framework.budget_thresholds.checkpoint_interval_prompts}} prompts 間隔） | 追跡ドキュメントに現在フェーズ・採用/却下した判断・ブロッカーを追記する。セッション切り替えは不要 |
-| **Yellow** | `[CONTEXT_BUDGET=YELLOW]` を `followup_message` で通知 | 追跡ドキュメントの「次セッション TODO / 追加調査が必要な項目」を更新し、作業の区切りを準備する |
+| **Checkpoint** | `[CONTEXT_CHECKPOINT]` を `followup_message` で通知（{{framework.budget_thresholds.checkpoint_interval_prompts}} prompts 間隔） | 追跡ドキュメントの `## 現在の状況` を最新化し `updated_at` を書き換える（現在地・有効な判断・ユーザーの回答と承認・追加の制約・作業中の発見。撤回・置換した判断は「判断履歴」へ）。セッション切り替えは不要 |
+| **Yellow** | `[CONTEXT_BUDGET=YELLOW]` を `followup_message` で通知 | 追跡ドキュメントの `## 現在の状況` を更新して `updated_at` を書き換え、作業の区切りを準備する |
 | **Red** | `[CONTEXT_BUDGET=RED]` を `followup_message` で通知 | `.cursor/.session/handoff-{session_id}.md` に handoff manifest を書き出し、同セッションで新規実装を続けず新規チャットへ誘導する |
 
 Yellow/Red が checkpoint と同時に発火する場合は Yellow/Red が優先され、checkpoint marker は消去される。重複通知は `last_warning_level` フィールドで抑止される（`none` → `yellow` → `red` の昇格時のみ通知）。
