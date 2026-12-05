@@ -1,8 +1,8 @@
-# Cursor セッション引き継ぎガイド（Context Budget Auto-Handoff）
+# Cursor セッション継続ガイド（Context Budget）
 
 <!-- このファイルは agentic-workflow-foundation スキルの生成物。統一設計書 / manifest / templates を更新して再生成する。 -->
 
-> **目的**: 長時間セッションによる AI 回答品質劣化（Lost in the Middle）を防ぐ自動引き継ぎ機構の使い方。
+> **目的**: 長時間セッションや compact をまたいでも、同じチャットで作業を続けられるようにする仕組みの使い方。自動の警告と新規チャットへの誘導は行わない（ADR-0003）。
 
 ## 生成根拠
 
@@ -16,9 +16,10 @@
 
 ## TL;DR
 
-1. AI が `[CONTEXT_BUDGET=YELLOW]` を出したら、**現在の作業に区切りを意識**する
-2. AI が `[CONTEXT_BUDGET=RED]` を出したら、**すぐに Cmd+N で新規チャット**を開く
-3. 新規チャットで**何でもいい短文を 1 通送る** → 自動的に前セッションの作業内容が引き継がれる
+1. **自動で警告しない**。compact が起きても、同じチャットで作業が続く。ユーザーの操作は不要
+2. compact 後の最初のツール呼び出しで、追跡ドキュメント（tracker）の「現在の状況」と直近のやり取りが**自動で再注入**される
+3. tracker の「現在の状況」が一定時間更新されないと、AI にだけ更新が**催促**される（画面に新しいターンは出ない）
+4. 新規チャットへの移行は**手動のときだけ**。移行するなら Cmd+N で新規チャットを開き、**何でもいい短文を 1 通送る** → handoff があれば自動的に引き継がれる
 
 {{framework.handoff.user_invisible}}。
 
@@ -39,29 +40,29 @@ LLM は長いコンテキストで中央付近の情報を相対的に弱く扱�
 
 {{framework.handoff.purpose}}。
 
-> Hook の全体フロー・判定優先順位・閾値の具体値・状態ファイル仕様は [`.cursor/hooks/README.md`](../.cursor/hooks/README.md) を参照。
+> Hook の全体フロー・tracker 書き込み催促・固定値・状態ファイル仕様は [`.cursor/hooks/README.md`](../.cursor/hooks/README.md) を参照。
 > progress.jsonl の `kind=review_start` は、workflow-orchestrator 初回 Step⑤ Mode A の `review-start` gate が、期限内の構造化PR prompt・session・Step③/④・campaign・PR・writer readbackを検証した境界証跡である。handoff / 新規チャット後は canonical PR URL を新 session で再送する。詳細は hooks/README.md。
-> 閾値の決定根拠・校正サイクル・将来拡張は [`docs/references/context-budget-internals.md`](references/context-budget-internals.md) を参照。
+> 催促の値の見直しサイクル・将来拡張は [`docs/references/context-budget-internals.md`](references/context-budget-internals.md) を参照。
 
 ## ユーザーが実際にやること
 
-| 警告 | やること |
+| 通知 | やること |
 |---|---|
 {{#each framework.handoff.user_actions}}
 | `{{this.warning}}` | {{this.action}} |
 {{/each}}
 
-新規チャットで短文を1通送れば、`session-bootstrap.sh` が `.cursor/.session/handoff-{session_id}.md` を自動注入する。複数の handoff が存在する場合は AskQuestion でどれを読み込むかユーザーに選択させる。例: 「続きをお願いします」「再開」「.」。
+手動で新規チャットへ移るときは、短文を1通送れば、`session-bootstrap.sh` が `.cursor/.session/handoff-{session_id}.md` を自動注入する。複数の handoff が存在する場合は AskQuestion でどれを読み込むかユーザーに選択させる。例: 「続きをお願いします」「再開」「.」。
 
-### Red 通知後にやってはいけないこと
+### 手動で新規チャットへ移るときにやってはいけないこと
 
-{{#each framework.handoff.forbidden_after_red}}
+{{#each framework.handoff.forbidden_when_handing_off}}
 - **{{this.action}}** — {{this.reason}}
 {{/each}}
 
 ## handoff manifest パス規約（SoT）
 
-- **書き出し先**: `{{framework.handoff.active_manifest_path}}`（Yellow / Red 共通で同一パスを上書き）
+- **書き出し先**: `{{framework.handoff.active_manifest_path}}`（同一パスを上書き。手動で新規チャットへ移るときだけ書く）
 - **消費後**: `session-bootstrap.sh` が `{{framework.handoff.consumed_manifest_pattern}}` にリネームしてアーカイブ
 - `.cursor/` 直下に独自ファイルを作成しない
 
@@ -107,19 +108,16 @@ handoff manifest の必須セクション一覧は `manifest.yaml > framework.ha
 - {{this}}
 {{/each}}
 
-ユーザー向けの最終応答には詳細な作業ログを出さず、Red 到達時は新規チャットへ移る案内を短く返す。
+ユーザー向けの最終応答には詳細な作業ログを出さない。
 
 ## トラブルシューティング
 
-### 警告が出ない
+### compact 後に状況が再注入されない・催促が届かない
 
 - `jq` がインストールされているか確認: `which jq`（無ければ `brew install jq`）
 - `.cursor/hooks/*.sh` に実行権限があるか確認: `ls -la .cursor/hooks/`（無ければ `chmod +x .cursor/hooks/*.sh`）
-- `.cursor/hooks.json` で `stop` / `sessionStart` / `beforeSubmitPrompt` / `afterShellExecution` が登録されているか確認する
-
-### 早すぎる警告に見える
-
-2 指標は OR 判定なので、もう一方の指標が先に到達した可能性がある。短いやり取りが多い場合は prompt_count、大量ログや探索が多い場合は shell_bytes が先に到達する。state ファイルの中身で原因を確認できる。
+- `.cursor/hooks.json` で `sessionStart` / `postToolUse`（`session-compact-reread.sh` と `session-tracker-nudge.sh`）/ `preCompact` / `stop` が登録されているか確認する
+- state ファイルの中身（`campaign_id` / `compact_count`）と、`.cursor/.session/compact-reread-outcomes.jsonl` の結果ログで原因を確認できる
 
 ```bash
 cat .cursor/.session/*.json | jq .
@@ -130,6 +128,7 @@ cat .cursor/.session/*.json | jq .
 1. `.cursor/.session/handoff-*.md`（`handoff-consumed-*` を除く）が存在するか確認する
 2. 既に consumed 済みなら `.cursor/.session/handoff-consumed-*` を確認する
 3. 必要なら consumed manifest を `handoff-{session_id}.md` として復元し、もう一度 Cmd+N で新規チャットを開く
+4. handoff が無くても、compact 後の pre-compact snapshot（1 件）と tracker から復元される場合がある（`session-bootstrap.sh` の fallback）
 
 ## 失敗モード
 
@@ -141,15 +140,14 @@ cat .cursor/.session/*.json | jq .
 
 ## 設計上の既知の制約
 
-- Phase 1 では token% は preCompact 発火時にしか取得できない（毎ターン取得は Phase 2 の API 拡張が前提）
-- compact が一度も起きないセッションでは token% の恩恵がなく、proxy fallback のみで動作する
-- 短時間でも重い議論や大量ログで劣化が進む false negative は残る
-- compact 直後は、Hook が最初の親ツール呼び出しで、追跡ドキュメントの「現在の状況」ブロックと `progress.jsonl` の直近のやり取り（ユーザー入力と完了したターンの応答）を本文として AI に直接渡す（`session-compact-reread.sh`）。tracker が旧形式（「現在の状況」が無い）の場合は、従来どおり tracker の Read を指示する。この注入は警告や新規チャット誘導を置き換えるものではなく、Yellow/Red と新規チャット誘導は従来どおり出る。ターンの途中で compact した場合、進行中ターンの応答は含まれないため、判断・承認・制約・発見は `## 現在の状況` に書いておく。差し込み文がチャット画面に表示されるかは未確認で、結果は `.cursor/.session/compact-reread-outcomes.jsonl` に記録される
+- 自動の警告（YELLOW / RED / CHECKPOINT）と新規チャットへの誘導は行わない（ADR-0003）。長いセッションの劣化に気づく手段は無く、`compact-events.jsonl` による観測だけを続ける。劣化を感じたときの新規チャットへの移行は、ユーザーが手動で行う
+- 注入した指示や催促にモデルが従う保証は無い。tracker の「現在の状況」の質と鮮度は、モデルが書くかどうかに依存する（鮮度は再注入文の 1 行で明示される）
+- compact 直後は、Hook が最初の親ツール呼び出しで、追跡ドキュメントの「現在の状況」ブロックと `progress.jsonl` の直近のやり取り（ユーザー入力と完了したターンの応答）を本文として AI に直接渡す（`session-compact-reread.sh`）。tracker が旧形式（「現在の状況」が無い）の場合は、従来どおり tracker の Read を指示する。注入文の末尾には、「現在の状況」を更新する指示が付く。ターンの途中で compact した場合、進行中ターンの応答は含まれないため、判断・承認・制約・発見は `## 現在の状況` に書いておく。差し込み文がチャット画面に表示されるかは未確認で、結果は `.cursor/.session/compact-reread-outcomes.jsonl` に記録される
 - macOS で動作確認済み。Linux / Windows は別途検証が必要
 - session handoff の内容品質は AI が作る `handoff-{session_id}.md` の品質に依存する。manifest が無い場合の自動復旧は、snapshot 1 件の厳格な検証成功時の fallback 注入（包括的構造化スナップショット: tracker の「現在の状況」ブロック + 直近のやり取り + state）に限る。検証失敗時は誤 bind を避けて本文を注入せず、handoff または明示的な復旧を促す。snapshot 2 件以上は誤選択を避けるため選択を求める
 
-> preCompact スナップショット / manifest 骨格の機械生成 / 注入サイズ上限 / スナップショット突合 /
-> compact 直後の状況注入 / compact-events.jsonl 校正 / 校正サイクル / MemPalace 共存 / 将来拡張候補の詳細は
+> preCompact スナップショット / 注入サイズ上限 / スナップショット突合 /
+> compact 直後の状況注入 / compact-events.jsonl の観測 / 催促の値の見直しサイクル / MemPalace 共存 / 将来拡張候補の詳細は
 > [`docs/references/context-budget-internals.md`](references/context-budget-internals.md) を参照。
 
 ## チェックリスト
@@ -160,7 +158,7 @@ cat .cursor/.session/*.json | jq .
 - [ ] `.cursor/hooks/*.sh` に実行権限がある（`ls -la .cursor/hooks/`）
 - [ ] `.cursor/hooks.json` に session 系 Hook が登録されている（`afterAgentResponse` / `afterAgentThought` 含む）
 - [ ] 数ターン会話して `.cursor/.session/{session_id}.json` が作られることを確認する（`cat .cursor/.session/*.json | jq .prompt_count`）
-- [ ] Red 通知後は Cmd+N で新規チャットを開く運用を理解する
+- [ ] compact が起きても同じチャットで作業が続くこと、新規チャットへの移行は手動のときだけであることを理解する
 
 ## 参考リンク
 

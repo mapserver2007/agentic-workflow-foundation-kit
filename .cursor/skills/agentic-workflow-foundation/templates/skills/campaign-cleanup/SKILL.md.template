@@ -18,9 +18,10 @@ description: >-
 
 - `.cursor/.tracking/` — `tracker-{campaign_id}.md`
 - `.cursor/.artifacts/` — `{slug}--{suffix}.md`
-- `.cursor/.session/` — state / turns / progress / lock / checkpoint / pending-handoff / pending-reread /
+- `.cursor/.session/` — state / turns / progress / lock / tracker-nudge / pending-reread /
   reread-inflight / handoff / consumed handoff / pre-compact / `compact-events.jsonl` /
   `compact-reread-outcomes.jsonl`
+  （旧版の kit が作った `checkpoint` / `pending-handoff` マーカーも、更新前の repo に残る場合があるため allowlist に含める）
 
 次は絶対に変更しない。
 
@@ -73,7 +74,7 @@ allowlist 内ファイルをすべて削除する。完了・未完了・stale�
 
 - current campaign の `tracker-{campaign_id}.md`
 - state の `campaign_id` が current campaign と一致する全 SID の state 一式
-- 上記 SID の `.lock`、checkpoint、pending-handoff、pending-reread、reread-inflight、turns、progress、pre-compact snapshot
+- 上記 SID の `.lock`、tracker-nudge、pending-reread、reread-inflight、turns、progress、pre-compact snapshot
 - 上記 SID の active / consumed handoff
 - current tracker の `campaign_slug:` または `.cursor/.artifacts/{slug}--` の明示参照により current campaign に所属すると判定できる artifact
 

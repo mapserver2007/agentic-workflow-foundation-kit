@@ -403,6 +403,51 @@ def test_reread_markers_are_protected_for_current_and_deleted_for_others() -> No
             assert not (root / relative).exists(), f"other runtime remains: {relative}"
 
 
+def test_tracker_nudge_and_legacy_markers() -> None:
+    """tracker-nudge マーカー（ADR-0003）は current campaign では保護し、他では削除する。
+    旧版の checkpoint / pending-handoff マーカーが更新前の repo に残っていても allowlist 外として止まらない。"""
+    with tempfile.TemporaryDirectory(prefix="campaign-cleanup-nudge-") as tmp:
+        root = Path(tmp)
+        state(root, "S1", "C1")
+        state(root, "S3", "C2")
+        touch(root, ".cursor/.tracking/tracker-C1.md")
+        touch(root, ".cursor/.tracking/tracker-C2.md")
+        touch(root, ".cursor/.session/S1.tracker-nudge", "1796476890\n")
+        touch(root, ".cursor/.session/S3.tracker-nudge", "1796476890\n")
+        # 旧版が作ったマーカー（現在は書き手が無い）
+        touch(root, ".cursor/.session/S1.checkpoint", "15\n")
+        touch(root, ".cursor/.session/S1.pending-handoff", "80\n")
+        touch(root, ".cursor/.session/S3.checkpoint", "15\n")
+        touch(root, ".cursor/.session/S3.pending-handoff", "80\n")
+
+        script = write_script(root)
+        inventory = run(script, root, "inventory", "--current-session-id", "S1")
+        assert inventory.returncode == 0, inventory.stderr
+        protected, delete_section = inventory.stdout.split("--- delete candidates ---", 1)
+        for relative in (
+            ".cursor/.session/S1.tracker-nudge",
+            ".cursor/.session/S1.checkpoint",
+            ".cursor/.session/S1.pending-handoff",
+        ):
+            assert relative in protected, f"current marker is not protected: {relative}"
+        for relative in (
+            ".cursor/.session/S3.tracker-nudge",
+            ".cursor/.session/S3.checkpoint",
+            ".cursor/.session/S3.pending-handoff",
+        ):
+            assert relative in delete_section, f"not a delete candidate: {relative}"
+
+        applied = run(script, root, "apply", "--current-session-id", "S1")
+        assert applied.returncode == 0, applied.stderr
+        assert (root / ".cursor/.session/S1.tracker-nudge").is_file()
+        for relative in (
+            ".cursor/.session/S3.tracker-nudge",
+            ".cursor/.session/S3.checkpoint",
+            ".cursor/.session/S3.pending-handoff",
+        ):
+            assert not (root / relative).exists(), f"other runtime remains: {relative}"
+
+
 def test_generated_script_uses_skill_owned_path() -> None:
     assert GENERATED_SCRIPT.is_file(), f"generated script is missing: {GENERATED_SCRIPT}"
     assert not LEGACY_GENERATED_SCRIPT.exists(), f"legacy script remains: {LEGACY_GENERATED_SCRIPT}"
@@ -422,6 +467,7 @@ def main() -> int:
         test_empty_runtime_directories_do_not_abort_under_set_u,
         test_invalid_arguments_and_allowlist_are_rejected,
         test_reread_markers_are_protected_for_current_and_deleted_for_others,
+        test_tracker_nudge_and_legacy_markers,
         test_generated_script_uses_skill_owned_path,
     )
     for test in tests:

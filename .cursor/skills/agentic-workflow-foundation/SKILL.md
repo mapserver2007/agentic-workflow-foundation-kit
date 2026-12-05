@@ -154,7 +154,7 @@ python3 .cursor/skills/agentic-workflow-foundation/scripts/run_resolved_engine.p
 
 #### `AGENTS.md > Context Budget Protocol` 節の取り扱い
 
-`AGENTS.md` には `## Context Budget Protocol` 独立節を持たせる。これは、複数の生成物（`docs/CONTEXT_BUDGET.md` / `.cursor/hooks/README.md` / `session-budget-evaluator.sh` / `session-bootstrap.sh` / `framework.handoff.references`）が `AGENTS.md > Context Budget Protocol` を参照しているのに、実体の `AGENTS.md` には独立節がなく Layer 1 のアンカーが欠けている drift を解消するためである。
+`AGENTS.md` には `## Context Budget Protocol` 独立節を持たせる。これは、複数の生成物（`docs/CONTEXT_BUDGET.md` / `.cursor/hooks/README.md` / `session-tracker-nudge.sh` / `session-bootstrap.sh` / `framework.handoff.references`）が `AGENTS.md > Context Budget Protocol` を参照しているのに、実体の `AGENTS.md` には独立節がなく Layer 1 のアンカーが欠けている drift を解消するためである。
 
 **名称の位置づけ（断定の根拠を必ず書く）**:
 
@@ -165,10 +165,10 @@ python3 .cursor/skills/agentic-workflow-foundation/scripts/run_resolved_engine.p
 
 **`AGENTS.md > Context Budget Protocol` 節が満たすべき最低要件**:
 
-- **目的**: LLM のコンテキストウィンドウは有限かつ揮発的であり、長時間セッションでは判断・進捗・制約が文脈から落ちる。これを防ぐため作業状態を外部化し、新規チャットで再構築する旨を書く。
+- **目的**: LLM のコンテキストウィンドウは有限かつ揮発的であり、長時間セッションでは判断・進捗・制約が文脈から落ちる。これを防ぐため作業状態を追跡ドキュメントの「現在の状況」へ外部化し、compact 後は同じチャットへ再注入する旨を書く（自動の警告と新規チャットへの誘導は行わない。ADR-0003）。
 - **根拠**: 上記の統一設計書概念から派生した運用名であることを1行で示す。
-- **発火条件**: `framework.budget_thresholds` の `prompt_count` / `shell_bytes` を proxy 指標とし、OR 判定で Yellow / Red を判定する旨を書く。
-- **AI の行動**: Yellow では追跡ドキュメントの `## 現在の状況` を更新し（`updated_at` も書き換える）区切りを準備する。Red では `framework.handoff.active_manifest_path`（`.cursor/.session/handoff-{session_id}.md`）に handoff manifest を書き出し、同セッションで新規実装を続けず新規チャットへ誘導する。
+- **契機**: 警告（Yellow / Red / Checkpoint）の判定は行わない。compact 直後の再注入（`session-compact-reread.sh`）と、追跡ドキュメントの更新が止まったときの催促（`session-tracker-nudge.sh`。値は `framework.budget_thresholds.tracker_nudge_*`）を契機とする旨を書く。
+- **AI の行動**: 再注入・催促を受けたら、追跡ドキュメントの `## 現在の状況` を確認・更新する（`updated_at` も書き換える）。新規チャットへの移行は手動のときだけで、その場合に `framework.handoff.active_manifest_path`（`.cursor/.session/handoff-{session_id}.md`）へ handoff manifest を書き出す。
 - **詳細委譲**: 詳細手順・閾値・失敗モードは `docs/CONTEXT_BUDGET.md` を SoT とし、Hook 技術詳細は `.cursor/hooks/README.md` を参照する旨を書く（AGENTS には短い規範のみ置き、内容を二重管理しない）。
 
 > 重複防止: この節は新規 Meta doc（例: `docs/CONTEXT_BUDGET_PROTOCOL.md`）として切り出さない。詳細 doc の役割は既に `docs/CONTEXT_BUDGET.md` が担っており、`AGENTS.md` には Layer 1 の短い入口だけを置く方針とする。
@@ -188,8 +188,8 @@ python3 .cursor/skills/agentic-workflow-foundation/scripts/run_resolved_engine.p
 
 **`.cursor/hooks/README.md` テンプレートが満たすべき最低要件**:
 
-- **しきい値テーブルの人間可読表記**: `shell_bytes` 列に加え、`shell (可読)` 列を追加する。値は `resolve_budget_thresholds.py` が `shell_bytes_label`（1024 基数 KiB/MiB）として manifest に書き込み、テンプレートは `{{framework.budget_thresholds.*.shell_bytes_label}}` で展開する。バイト数だけでは運用者が直感的に把握できない。
-- **Yellow / Red 到達時の挙動**: 各レベルの通知メッセージ（`[CONTEXT_BUDGET=YELLOW]` / `[CONTEXT_BUDGET=RED]`）と AI が取るべきアクションをテーブルで明記する。`last_warning_level` による重複通知抑止（`none` → `yellow` → `red` の昇格時のみ通知）も説明する。
+- **固定値テーブル**: `framework.budget_thresholds` に残る固定値（`max_injection_bytes` / `max_snapshot_bytes` / `checkpoint_interval_prompts` / `tracker_nudge_*`）と参照元を表で示す。警告閾値（compact の token% / proxy / thrashing）は ADR-0003 で撤去した。
+- **tracker 書き込み催促**: 催促の契機（`updated_at` が古い / compact 直後）と AI が取るべきアクション、速い経路（`tracker-nudge` マーカー）を表で明記する。`last_warning_level` は書き手の無い互換フィールドである旨を state 表に書く。
 - **Hook 追加チェックリスト**: 新規 Hook 追加時に確認すべき項目をチェックリスト形式で記載する。最低限の項目: hooks.json 登録 / 実行ビット付与 / フェイル戦略決定 + README 一覧表追記 / テストケース追加 / `manifest.yaml > outputs[]` 追加 / Cursor Settings 確認 / 再生成 + audit PASS。
 - **Cursor 統合確認**: Cursor Settings > Features > Hooks での有効化確認手順を記載する。
 - **関連ドキュメントリンク集**: `AGENTS.md > Context Budget Protocol` / `docs/QUALITY_GATE.md §2.1` / `docs/CONTEXT_BUDGET.md` / `docs/DECISIONS.md` / `.cursor/hooks.json` へのリンクテーブルを設ける。
@@ -330,7 +330,7 @@ Phase 1.5 で確定した `project.context_budget.min_context_window_tokens` か
 python3 .cursor/skills/agentic-workflow-foundation/scripts/resolve_budget_thresholds.py
 ```
 
-- `project.context_budget` が未設定の場合は WARN（exit 1）で seed default（200K tier）にフォールバックする。
+- `project.context_budget` が未設定の場合は WARN（exit 1）で seed default（200000）にフォールバックする。固定値のみを出力する（警告閾値と tier テーブルは ADR-0003 で撤去）。
 - bootstrap（Phase 1.45）が seed から同期した `framework.budget_thresholds` を上書きするため、最終値は resolver 由来になる。
 - `--check` フラグで dry-run（書き込みなし）を実行可能。
 - exit 2 は致命的エラー（manifest 破損等）。

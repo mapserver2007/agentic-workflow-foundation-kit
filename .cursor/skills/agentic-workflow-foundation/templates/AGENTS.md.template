@@ -150,7 +150,7 @@ G-* は「入口（`bin/quality-gate <段>`）・実体（段ごとの argv。`q
 2. 検証ゲート（`docs/QUALITY_GATE.md`）を実行: profile selector に従う（`foundation` = `bin/foundation-gate self` / `application` = `bin/quality-gate verify`）
 3. 設計次元 D-* を変更する判断が発生した場合は ADR worker を dispatch し、草案ゲート → ユーザー承認 → 確定追記のフローで `docs/DECISIONS.md` に記録する（承認前は直接追記しない）
 4. 失敗・踏み外しの学びが発生した場合は `docs/GOTCHAS.md` の起票トリガーを確認し、未追記なら同ファイルに直接追記（検知時に即追記済みなら確認のみ）
-5. Context Budget の Yellow / Red 到達時は、state の `campaign_id` と tracker パスを handoff manifest に転記し、manifest を **`.cursor/.session/handoff-{session_id}.md`** に書き出す（`session-bootstrap.sh` が次セッションで bind して自動注入）。詳細は [`docs/CONTEXT_BUDGET.md`](docs/CONTEXT_BUDGET.md)。`.cursor/` 直下に独自ファイルを作成しない
+5. 手動で新規チャットへ移るときだけ、state の `campaign_id` と tracker パスを handoff manifest に転記し、manifest を **`.cursor/.session/handoff-{session_id}.md`** に書き出す（`session-bootstrap.sh` が次セッションで bind して自動注入）。compact が起きても新規チャットへ移る必要はなく、自動の警告も出ない。詳細は [`docs/CONTEXT_BUDGET.md`](docs/CONTEXT_BUDGET.md)。`.cursor/` 直下に独自ファイルを作成しない
 
 ### セッション再開
 
@@ -162,11 +162,11 @@ G-* は「入口（`bin/quality-gate <段>`）・実体（段ごとの argv。`q
 
 `Context Budget Protocol` は統一設計書の正式見出しではなく、「追跡ドキュメント / 検証ゲート / 再開プロトコル」、コンテキストの即時外部化、コンテキスト保護、Context/Session/State SoT を本基盤向けに束ねた運用名である。
 
-閾値判定と警告発火は Hook（`session-budget-evaluator.sh` / `session-compact-observer.sh`）が自動で行い、AI は `followup_message` で行動指示を受け取る。ユーザー操作・失敗モード・handoff パス規約は [`docs/CONTEXT_BUDGET.md`](docs/CONTEXT_BUDGET.md) を SoT とし、閾値の具体値・判定優先順位・Hook 技術詳細は [`.cursor/hooks/README.md`](.cursor/hooks/README.md) を参照する。
+RED / YELLOW / CHECKPOINT の自動警告と、新規チャットへの誘導は行わない（ADR-0003）。compact が起きても、同じチャットで作業を続ける。ユーザー操作・失敗モード・handoff パス規約は [`docs/CONTEXT_BUDGET.md`](docs/CONTEXT_BUDGET.md) を SoT とし、固定値・Hook 技術詳細は [`.cursor/hooks/README.md`](.cursor/hooks/README.md) を参照する。
 
-- **Checkpoint**: 定期的に `[CONTEXT_CHECKPOINT]` が発火し、追跡ドキュメントへ判断構造の外部化を促す（セッション切り替えではない）
-- **Yellow**: 追跡ドキュメントの最新化と作業の区切り準備。`followup_message` の指示に従う
-- **Red**: state の `campaign_id` を handoff manifest に残し、`.cursor/.session/handoff-{session_id}.md` に書き出して新規チャットへ誘導。新規実装を停止する。tracker は `tracker-{campaign_id}.md` のまま引き継ぐ
+- **再注入**: compact 直後の最初の親ツール呼び出しで、Hook（`session-compact-reread.sh`）が追跡ドキュメントの「現在の状況」と直近のやり取りを `additional_context` として渡す。内容を確認し、実際の作業と食い違っていれば更新する
+- **催促**: 追跡ドキュメントの「現在の状況」が一定時間更新されないと、Hook（`session-tracker-nudge.sh`）が `additional_context` で更新を促す。判断・承認・制約・重要な発見のたびに、催促を待たずに更新する（Session Protocol の「作業中の更新」）
+- **手動の移行**: 新規チャットへの移行は、ユーザーが劣化を感じたときだけ手動で行う。tracker は `tracker-{campaign_id}.md` のまま引き継ぐ
 
 ## Boundaries
 

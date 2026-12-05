@@ -667,8 +667,8 @@ def test_observer_writes_pending_reread() -> None:
             "tracker path",
         )
         assert marker["tracker"].startswith("/"), "tracker must be an absolute path"
-        # 既存の挙動は変わらない
-        assert (env.session_dir / f"{SID}.pending-handoff").is_file()
+        # compact を警告の契機にしない（ADR-0003）: pending-handoff は書かない。観測ログは従来どおり記録する
+        assert not (env.session_dir / f"{SID}.pending-handoff").exists(), "observer must not write pending-handoff"
         assert (env.session_dir / "compact-events.jsonl").is_file()
         # observer が書いたマーカーを reread Hook がそのまま消費して差し込む
         assert injected(env.hook(FIXTURE_POST_TOOL_USE_PARENT))
@@ -702,7 +702,7 @@ def test_observer_writes_marker_without_usage_percent() -> None:
         payload = {k: v for k, v in FIXTURE_PRE_COMPACT_PARENT.items() if k != "context_usage_percent"}
         run_observer(env, payload)
         assert env.pending.is_file(), "reread does not use the usage percent; the marker must be written"
-        assert not (env.session_dir / f"{SID}.pending-handoff").exists(), "pending-handoff keeps its behavior"
+        assert not (env.session_dir / f"{SID}.pending-handoff").exists(), "pending-handoff is never written"
 
 
 def test_observer_skips_without_campaign_id() -> None:
@@ -729,9 +729,9 @@ def test_observer_skips_subagent_and_foreign_session() -> None:
         foreign = tool_event(FIXTURE_PRE_COMPACT_PARENT, session_id=SUB_SID, conversation_id=SUB_SID)
         run_observer(env, foreign)
         assert not env.pending.exists(), "foreign session must skip"
-        # 既存の観測は従来どおり記録される
+        # 既存の観測は従来どおり記録される（pending-handoff は書かない）
         assert (env.session_dir / "compact-events.jsonl").is_file()
-        assert (env.session_dir / f"{SID}.pending-handoff").is_file()
+        assert not (env.session_dir / f"{SID}.pending-handoff").exists()
 
 
 def test_observer_records_superseded_for_reserved_retry() -> None:
@@ -766,11 +766,17 @@ def test_static_registration_contract() -> None:
         commands = [entry["command"] for entry in hooks[event]]
         assert command in commands, f"{event} must register {command}"
         assert all(entry["timeout"] == 5 for entry in hooks[event] if entry["command"] == command)
+    # ADR-0003: stop には compact-reread だけを登録する（evaluator は廃止）
+    assert_equal([entry["command"] for entry in hooks["stop"]], [command], "stop registers only compact-reread")
+    nudge = ".cursor/hooks/session-tracker-nudge.sh"
     assert_equal(
-        [entry["command"] for entry in hooks["stop"]],
-        [".cursor/hooks/session-budget-evaluator.sh", command],
-        "stop order (evaluator first)",
+        [entry["command"] for entry in hooks["postToolUse"]],
+        [command, nudge],
+        "postToolUse registers compact-reread then tracker-nudge",
     )
+    assert all(entry["timeout"] == 5 for entry in hooks["postToolUse"]), "postToolUse timeouts"
+    assert "session-budget-evaluator" not in HOOKS_JSON_TEMPLATE.read_text(encoding="utf-8")
+    assert not (TEMPLATE_DIR / "hooks" / "session-budget-evaluator.sh.template").exists(), "evaluator template is removed"
 
     manifest = MANIFEST.read_text(encoding="utf-8")
     hook_events = manifest.split("hook_events:", 1)[1].split("exit_codes:", 1)[0]
@@ -1146,6 +1152,56 @@ def test_restore_lib_is_identical_in_reread_and_observer() -> None:
     assert_equal(reread.group(0), observer.group(0), "restore-lib must be identical in both templates")
 
 
+def test_update_instruction_is_appended_and_survives_truncation() -> None:
+    """注入文の末尾に更新指示（ADR-0003）が付く。合計上限での切り詰めの後に付けるため、消えない。"""
+    instruction = "「## 現在の状況」が実際の作業内容と食い違っていれば更新し、updated_at を書き換えよ"
+    with tempfile.TemporaryDirectory(prefix="restore-update-instruction-") as tmp:
+        env = Env(tmp)
+        env.write_tracker(status_tracker())
+        env.write_marker(env.pending, compacted_at=UPDATED_EPOCH)
+        context = env.hook(FIXTURE_POST_TOOL_USE_PARENT)["additional_context"]
+        assert context.rstrip().endswith("updated_at を書き換えよ。"), "the update instruction must end the restore context"
+        assert "確認したら、追跡ドキュメントの" in context
+        assert_equal(context.count("updated_at を書き換えよ"), 1, "the update instruction appears once")
+        del instruction
+    # 上限いっぱいの本文（状況ブロック 4096 bytes + 直近のやり取り 3072 bytes + 参照）でも、指示は残り、合計は 8192 bytes 以内
+    with tempfile.TemporaryDirectory(prefix="restore-update-instruction-big-") as tmp:
+        env = Env(tmp)
+        big = "".join(f"- 発見 {i}: " + ("あ" * 60) + "\n" for i in range(80))
+        env.write_tracker(status_tracker(extra=big))
+        env.artifacts_dir.mkdir(parents=True, exist_ok=True)
+        for i in range(3):
+            # 長い名前で参照部分を膨らませ、合計 8192 bytes を超えさせる（本文の切り詰めを起こす）
+            (env.artifacts_dir / f"{'c' * 120}-{i}--step{i}.md").write_text("x\n", encoding="utf-8")
+        rows = []
+        for i in range(5):
+            rows.append(prog("prompt", f"入力{i} " + ("い" * 140), f"2026-12-05T03:0{i}:00Z"))
+        for i in range(3):
+            rows.append(prog("response", f"応答{i} " + ("う" * 140), f"2026-12-05T03:1{i}:00Z"))
+        env.write_progress(rows)
+        env.write_marker(env.pending, compacted_at=UPDATED_EPOCH)
+        result = env.hook(FIXTURE_POST_TOOL_USE_PARENT)
+        context = result["additional_context"]
+        assert 8000 < context_bytes(result) <= 8192, f"the body must have been clamped to the limit: {context_bytes(result)}"
+        assert context.rstrip().endswith("updated_at を書き換えよ。"), "the update instruction must survive truncation"
+        assert "要約と食い違う場合は、時刻が新しい方を正とする" in context, "the priority rule must survive truncation"
+    # 後退（旧形式の tracker）にも、「現在の状況」の節を追加する指示が付く
+    with tempfile.TemporaryDirectory(prefix="restore-update-instruction-fallback-") as tmp:
+        env = Env(tmp)
+        env.write_tracker("# tracker\n## 目的と完了条件\n旧形式\n")
+        env.write_marker(env.pending, compacted_at=UPDATED_EPOCH)
+        context = env.hook(FIXTURE_POST_TOOL_USE_PARENT)["additional_context"]
+        assert "[CONTEXT_REREAD]" in context
+        assert "「## 現在の状況」の節が無ければ追加し" in context and "updated_at を書き換えよ" in context
+    # tracker が読めない経路（直近のやり取りだけ）には付けない
+    with tempfile.TemporaryDirectory(prefix="restore-update-instruction-unreadable-") as tmp:
+        env = Env(tmp)
+        env.write_progress([prog("prompt", "入力", "2026-12-05T03:00:00Z")])
+        env.write_marker(env.pending, compacted_at=UPDATED_EPOCH, tracker=str(Path(tmp) / "missing-tracker.md"))
+        context = env.hook(FIXTURE_POST_TOOL_USE_PARENT)["additional_context"]
+        assert "updated_at を書き換えよ" not in context, "the exchanges-only path carries no update instruction"
+
+
 def main() -> int:
     tests = (
         test_fast_path_and_fail_open,
@@ -1186,6 +1242,7 @@ def main() -> int:
         test_parallel_restore_injects_once,
         test_observer_skeleton_is_generated_from_manifest_sections,
         test_observer_snapshot_carries_status_block_and_exchanges,
+        test_update_instruction_is_appended_and_survives_truncation,
         test_restore_lib_is_identical_in_reread_and_observer,
         test_static_registration_contract,
         test_templates_render_and_are_valid_bash,

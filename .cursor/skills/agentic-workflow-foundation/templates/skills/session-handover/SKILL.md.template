@@ -1,9 +1,9 @@
 ---
 name: session-handover
 description: >-
-  セッション終了・中断・Context Budget Yellow/Red 到達時に、検証ゲートを実行し
-  handover を作成/更新する。stop / session-budget 系 Hook と Session Protocol が
-  終了・中断を検知したとき、または追跡ドキュメントの全 Phase 完了時に発火する。
+  セッション終了・中断・手動で新規チャットへ移るときに、検証ゲートを実行し
+  handover を作成/更新する。Session Protocol が終了・中断を検知したとき、
+  または追跡ドキュメントの全 Phase 完了時に発火する。
   再開時に作業状態・未解決事項・次アクションを復元できるようにする。
   Do NOT use for: セッション途中の軽微なメモ、追跡ドキュメントの通常更新。
 disable-model-invocation: true
@@ -22,8 +22,7 @@ campaign_id は創設 session_id と同値のまま再開後も変更しない�
 以下のいずれかを検知したとき、本スキルの手順に従ってセッション終了処理を行う。
 
 - **Session Protocol 上の終了**: AGENTS.md Session Protocol「セッション終了」の手順に到達した
-- **Context Budget Yellow**: `session-budget-evaluator.sh` が `[CONTEXT_BUDGET=YELLOW]` を通知した（区切り準備）
-- **Context Budget Red**: `session-budget-evaluator.sh` が `[CONTEXT_BUDGET=RED]` を通知した（handoff manifest 書き出し＋新規チャット誘導）
+- **手動で新規チャットへ移る**: ユーザーが新規チャットへの移行を指示した（handoff manifest を書き出す。自動の警告（YELLOW / RED）は ADR-0003 で廃止した。compact が起きても同じチャットで続ける）
 - **明示的な中断要求**: ユーザーが「一旦ここまで」「終わり」等の中断を指示した
 
 ## 検証ゲート

@@ -169,7 +169,7 @@ scan_directory() {
           :
         elif [[ "$base" =~ ^[A-Za-z0-9._-]+\.(turns|progress)\.jsonl$ ]]; then
           :
-        elif [[ "$base" =~ ^[A-Za-z0-9._-]+\.(lock|checkpoint|pending-handoff|pending-reread|reread-inflight)$ ]]; then
+        elif [[ "$base" =~ ^[A-Za-z0-9._-]+\.(lock|checkpoint|pending-handoff|pending-reread|reread-inflight|tracker-nudge)$ ]]; then
           :
         else
           fatal "session runtime の allowlist 外ファイルです: $(display_path "$path")"
@@ -390,7 +390,7 @@ session_file_belongs_to_current() {
   if (( ${#PROTECTED_SESSIONS[@]} > 0 )); then
     for session_id in "${PROTECTED_SESSIONS[@]}"; do
       case "$base" in
-        "$session_id".json|"$session_id".turns.jsonl|"$session_id".progress.jsonl|"$session_id".lock|"$session_id".checkpoint|"$session_id".pending-handoff|"$session_id".pending-reread|"$session_id".reread-inflight)
+        "$session_id".json|"$session_id".turns.jsonl|"$session_id".progress.jsonl|"$session_id".lock|"$session_id".checkpoint|"$session_id".pending-handoff|"$session_id".pending-reread|"$session_id".reread-inflight|"$session_id".tracker-nudge)
           return 0
           ;;
         "pre-compact-$session_id.md"|"handoff-$session_id.md")

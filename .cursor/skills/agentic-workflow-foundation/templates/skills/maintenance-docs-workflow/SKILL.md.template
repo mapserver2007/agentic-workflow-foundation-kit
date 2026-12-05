@@ -192,8 +192,8 @@ Step ⑥の report archive はこのスキャンより先に完了している�
 
 `AGENTS.md > Context Budget Protocol` に従う。
 
-- **Yellow**: 現 Phase を区切りまで完了 → 追跡ドキュメントに処理対象ファイルと進行 Phase を記録 → 次セッション引き継ぎ準備
-- **Red**: 即時中断 → 追跡ドキュメントに中断ポイントを記録 → handoff manifest 書き出し。新 Phase に進まない
+- **compact 発生時 / [CONTEXT_TRACKER_NUDGE]**: 同じチャットで継続する。追跡ドキュメントの「現在の状況」に処理対象ファイルと進行 Phase を記録し、再注入された内容と食い違えば更新する（自動の Yellow / Red 警告は ADR-0003 で廃止）
+- **手動で新規チャットへ移るとき**: 追跡ドキュメントに中断ポイントを記録 → handoff manifest 書き出し
 - **中断時**: docs 更新途中の変更がある場合は diff を追跡ドキュメントに記録し、未コミットの変更を保全する
 
 ### セッション再開時の Phase 判定

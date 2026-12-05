@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """project.context_budget.min_context_window_tokens から budget_thresholds を算出する（Phase 1.55）。
 
-tier テーブル:
-  ≤200K → 保守的（red_pct=78, prompt_y=35 等）
-  ≤300K → 標準（red_pct=80, prompt_y=45 等）
-  >300K → headroom 式でスケール
+ADR-0003 により、compact / proxy / thrashing の警告閾値（tier テーブル・headroom 式）は撤去した。
+残るのは次の値で、いずれもウィンドウサイズに依存しない固定値である。
+  - min_context_window_tokens（入力値の写し。検証のみ行う）
+  - max_injection_bytes / max_snapshot_bytes（bootstrap / observer が参照）
+  - checkpoint_interval_prompts（session-start-gate の G-SESSION-TRACKER-001 が参照）
+  - tracker_nudge_stale_minutes / tracker_nudge_interval_minutes（session-tracker-nudge が参照する暫定値）
 
 exit code:
   0 — 正常（budget_thresholds を root manifest に書き込み済み）
-  1 — WARN: project.context_budget 未設定。seed default（200K tier）で fallback
+  1 — WARN: project.context_budget 未設定。seed default（200000）で fallback
   2 — 致命的エラー（manifest 破損等）
 """
 from __future__ import annotations
@@ -28,59 +30,15 @@ import genlib  # noqa: E402
 
 DEFAULT_MANIFEST = os.path.join(ROOT, "manifest.yaml")
 
-# ---- tier テーブル ----
-TIER_200K = {
-    "min_context_window_tokens": 200000,
-    "compact_yellow_percent": 60,
-    "compact_red_percent": 78,
-    "yellow_prompt_count": 35,
-    "red_prompt_count": 70,
-    "yellow_shell_bytes": 768000,
-    "red_shell_bytes": 4194304,
-}
-
-TIER_300K = {
-    "min_context_window_tokens": 300000,
-    "compact_yellow_percent": 60,
-    "compact_red_percent": 80,
-    "yellow_prompt_count": 45,
-    "red_prompt_count": 90,
-    "yellow_shell_bytes": 1048576,
-    "red_shell_bytes": 5242880,
-}
-
-# 固定値（全 tier 共通 — context サイズに非依存）
+# 固定値（context サイズに非依存）。
+# tracker_nudge_*: 暫定値。compact-reread-outcomes.jsonl の stale_minutes の実測で見直す（値の調整は ADR 不要）。
 FIXED = {
-    "compact_freshness_sec": 300,
-    "compact_thrashing_count": 3,
     "max_injection_bytes": 8192,
     "max_snapshot_bytes": 8192,
     "checkpoint_interval_prompts": 15,
+    "tracker_nudge_stale_minutes": 15,
+    "tracker_nudge_interval_minutes": 15,
 }
-
-# headroom 式のベース・クランプ
-BASE_WINDOW = 300000
-BASE_YELLOW_PCT = 60
-BASE_RED_PCT = 80
-BASE_PROMPT_Y = 45
-BASE_PROMPT_R = 90
-YELLOW_PCT_FLOOR = 55
-YELLOW_PCT_CEIL = 60
-RED_PCT_FLOOR = 75
-RED_PCT_CEIL = 80
-
-
-def format_shell_bytes_label(n: int) -> str:
-    """shell_bytes を二進 KiB/MiB の人間可読表記に変換する（1024 基数）。"""
-    mib = 1024 * 1024
-    kib = 1024
-    if n >= mib and n % mib == 0:
-        return f"{n // mib} MiB"
-    if n >= kib and n % kib == 0:
-        return f"{n // kib} KiB"
-    if n >= mib:
-        return f"{n / mib:.2f} MiB"
-    return f"{n / kib:.1f} KiB"
 
 
 def _out(level: str, msg: str) -> None:
@@ -89,52 +47,13 @@ def _out(level: str, msg: str) -> None:
 
 def resolve(min_window: int) -> dict:
     """min_context_window_tokens から全 budget_thresholds を算出する。"""
-    if min_window == 200000:
-        tier = TIER_200K
-    elif min_window == 300000:
-        tier = TIER_300K
-    else:
-        # headroom 式: プリセット以外は 300K ベースで比例スケール + clamp
-        ratio = min_window / BASE_WINDOW
-        if min_window < 200000:
-            base_yellow = TIER_200K["compact_yellow_percent"]
-            base_red = TIER_200K["compact_red_percent"]
-            shell_y = TIER_200K["yellow_shell_bytes"]
-            shell_r = TIER_200K["red_shell_bytes"]
-        else:
-            base_yellow = BASE_YELLOW_PCT
-            base_red = BASE_RED_PCT
-            shell_y = 1048576
-            shell_r = 5242880
-        tier = {
-            "min_context_window_tokens": min_window,
-            "compact_yellow_percent": max(YELLOW_PCT_FLOOR, min(YELLOW_PCT_CEIL, base_yellow)),
-            "compact_red_percent": max(RED_PCT_FLOOR, min(RED_PCT_CEIL, base_red)),
-            "yellow_prompt_count": max(15, round(BASE_PROMPT_Y * ratio)),
-            "red_prompt_count": max(30, round(BASE_PROMPT_R * ratio)),
-            "yellow_shell_bytes": shell_y,
-            "red_shell_bytes": shell_r,
-        }
-
     return {
-        "min_context_window_tokens": tier["min_context_window_tokens"],
-        "compact_yellow_percent": tier["compact_yellow_percent"],
-        "compact_red_percent": tier["compact_red_percent"],
-        "compact_freshness_sec": FIXED["compact_freshness_sec"],
-        "compact_thrashing_count": FIXED["compact_thrashing_count"],
+        "min_context_window_tokens": min_window,
         "max_injection_bytes": FIXED["max_injection_bytes"],
         "max_snapshot_bytes": FIXED["max_snapshot_bytes"],
-        "yellow": {
-            "prompt_count": tier["yellow_prompt_count"],
-            "shell_bytes": tier["yellow_shell_bytes"],
-            "shell_bytes_label": format_shell_bytes_label(tier["yellow_shell_bytes"]),
-        },
-        "red": {
-            "prompt_count": tier["red_prompt_count"],
-            "shell_bytes": tier["red_shell_bytes"],
-            "shell_bytes_label": format_shell_bytes_label(tier["red_shell_bytes"]),
-        },
         "checkpoint_interval_prompts": FIXED["checkpoint_interval_prompts"],
+        "tracker_nudge_stale_minutes": FIXED["tracker_nudge_stale_minutes"],
+        "tracker_nudge_interval_minutes": FIXED["tracker_nudge_interval_minutes"],
     }
 
 
@@ -190,24 +109,14 @@ def _render_budget_block(resolved: dict) -> list[str]:
     """budget_thresholds ブロックの YAML 行を生成する。"""
     return [
         "  budget_thresholds:",
-        f"    # resolve_budget_thresholds.py が project.context_budget.min_context_window_tokens から算出。",
-        f"    # 以下は {resolved['min_context_window_tokens'] // 1000}K tier のデフォルト。Phase 1.55 resolver が上書きする。",
+        "    # resolve_budget_thresholds.py が project.context_budget.min_context_window_tokens を検証して出力する。",
+        "    # 警告閾値（compact / proxy / thrashing）は ADR-0003 で撤去した。以下は固定値。Phase 1.55 resolver が上書きする。",
         f"    min_context_window_tokens: {resolved['min_context_window_tokens']}",
-        f"    compact_yellow_percent: {resolved['compact_yellow_percent']}",
-        f"    compact_red_percent: {resolved['compact_red_percent']}",
-        f"    compact_freshness_sec: {resolved['compact_freshness_sec']}",
-        f"    compact_thrashing_count: {resolved['compact_thrashing_count']}",
         f"    max_injection_bytes: {resolved['max_injection_bytes']}",
         f"    max_snapshot_bytes: {resolved['max_snapshot_bytes']}",
-        "    yellow:",
-        f"      prompt_count: {resolved['yellow']['prompt_count']}",
-        f"      shell_bytes: {resolved['yellow']['shell_bytes']}",
-        f"      shell_bytes_label: \"{resolved['yellow']['shell_bytes_label']}\"",
-        "    red:",
-        f"      prompt_count: {resolved['red']['prompt_count']}",
-        f"      shell_bytes: {resolved['red']['shell_bytes']}",
-        f"      shell_bytes_label: \"{resolved['red']['shell_bytes_label']}\"",
         f"    checkpoint_interval_prompts: {resolved['checkpoint_interval_prompts']}",
+        f"    tracker_nudge_stale_minutes: {resolved['tracker_nudge_stale_minutes']}",
+        f"    tracker_nudge_interval_minutes: {resolved['tracker_nudge_interval_minutes']}",
     ]
 
 
@@ -252,7 +161,7 @@ def main(argv=None) -> int:
     raw = ctx.get("min_context_window_tokens")
 
     if raw is None:
-        _out("WARN", "project.context_budget.min_context_window_tokens が未設定 → seed default（200K tier）で fallback")
+        _out("WARN", "project.context_budget.min_context_window_tokens が未設定 → seed default（200000）で fallback")
         min_window = 200000
         exit_code = 1
     else:
@@ -267,10 +176,8 @@ def main(argv=None) -> int:
         exit_code = 0
 
     resolved = resolve(min_window)
-    _out("INFO", f"min_window={min_window} → yellow_pct={resolved['compact_yellow_percent']}, "
-         f"red_pct={resolved['compact_red_percent']}, "
-         f"prompt_y={resolved['yellow']['prompt_count']}, "
-         f"prompt_r={resolved['red']['prompt_count']}")
+    _out("INFO", f"min_window={min_window} → nudge_stale_min={resolved['tracker_nudge_stale_minutes']}, "
+         f"nudge_interval_min={resolved['tracker_nudge_interval_minutes']}")
 
     if args.check:
         _out("INFO", f"--check モード。書き込みスキップ")
