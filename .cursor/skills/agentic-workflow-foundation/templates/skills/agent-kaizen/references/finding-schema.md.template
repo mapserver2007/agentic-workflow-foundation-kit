@@ -59,13 +59,13 @@ id: "G-KIT-SOT-001"
 perspective: "§5.1"
 track: "A"
 severity: "High"
-title: "budget_thresholds が root overlay で上書きされていない"
+title: "framework.accd_axes が root overlay で上書きされていない"
 evidence:
   - file: "manifest.yaml"
     line: 119
-    observation: "project.context_budget に budget_thresholds の overlay が定義されていない"
-fix_target: "manifest.yaml > project.context_budget"
-fix_description: "root manifest の project.context_budget に budget_thresholds のオーバーライド値を追加する"
+    observation: "framework.accd_axes に project 固有の overlay が定義されていない"
+fix_target: "manifest.yaml > framework.accd_axes"
+fix_description: "root manifest の framework.accd_axes に、project 固有のオーバーライド値を追加する"
 verification: "{{session.verification.gate_command}} 実行後に resolved manifest で上書き値を確認"
 adoption_gate:
   has_evidence: true

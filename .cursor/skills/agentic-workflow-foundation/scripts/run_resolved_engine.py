@@ -23,7 +23,6 @@ import genlib  # noqa: E402
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 from yaml_emitter import dump_yaml_text  # noqa: E402
-from resolve_budget_thresholds import resolve as resolve_budget_thresholds  # noqa: E402
 
 ROOT_OVERLAY_KEYS = (
     "project",
@@ -592,52 +591,9 @@ def _warn_disabled_feature_leftovers(
         print(f"  - {out['path']} (feature: {label})")
 
 
-def _apply_derived_budget_thresholds(merged: dict) -> dict:
-    """ウィンドウサイズから budget_thresholds を再導出する。
-
-    入力 SoT は project.context_budget.min_context_window_tokens のみ。
-    root の framework.budget_thresholds は読まない。未設定時は 200K tier。
-    結果は merged だけを更新し、manifest ファイルへは書き戻さない。
-    """
-    project = merged.get("project")
-    ctx = project.get("context_budget") if isinstance(project, dict) else None
-    raw = ctx.get("min_context_window_tokens") if isinstance(ctx, dict) else None
-    if raw is None:
-        min_window = 200000
-    else:
-        if isinstance(raw, bool) or not isinstance(raw, (int, str)):
-            print(
-                "FATAL: project.context_budget.min_context_window_tokens は整数必須です: "
-                f"{raw!r}",
-                file=sys.stderr,
-            )
-            sys.exit(2)
-        try:
-            min_window = int(raw)
-        except ValueError:
-            print(
-                "FATAL: project.context_budget.min_context_window_tokens は整数必須です: "
-                f"{raw!r}",
-                file=sys.stderr,
-            )
-            sys.exit(2)
-        if min_window <= 0:
-            print(
-                "FATAL: project.context_budget.min_context_window_tokens は正の整数必須です: "
-                f"{raw!r}",
-                file=sys.stderr,
-            )
-            sys.exit(2)
-    framework = dict(merged.get("framework") or {})
-    framework["budget_thresholds"] = resolve_budget_thresholds(min_window)
-    merged["framework"] = framework
-    return merged
-
-
 def resolved_manifest(seed_manifest_path: str, root_manifest_path: str) -> dict:
     manifest = genlib.load_manifest(seed_manifest_path)
     if not os.path.isfile(root_manifest_path):
-        manifest = _apply_derived_budget_thresholds(manifest)
         _validate_project_gate_command(manifest)
         _validate_report_id_contract(manifest)
         return _filter_outputs_by_features(_apply_upstream_design_inputs(manifest))
@@ -657,7 +613,6 @@ def resolved_manifest(seed_manifest_path: str, root_manifest_path: str) -> dict:
         else:
             merged[key] = overlay[key]
     merged = _apply_framework_overlay(merged, overlay)
-    merged = _apply_derived_budget_thresholds(merged)
     merged = _apply_upstream_design_inputs(merged)
     _validate_project_gate_command(merged)
     _validate_report_id_contract(merged)

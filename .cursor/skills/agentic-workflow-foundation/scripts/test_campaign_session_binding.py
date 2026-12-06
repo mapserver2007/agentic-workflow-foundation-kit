@@ -31,7 +31,7 @@ MANIFEST = SKILL_DIR / "manifest.yaml"
 RENDER_VALUES = {
     "{{framework.budget_thresholds.max_injection_bytes}}": "8192",
     "{{framework.budget_thresholds.max_snapshot_bytes}}": "8192",
-    "{{framework.budget_thresholds.checkpoint_interval_prompts}}": "15",
+    "{{framework.budget_thresholds.tracker_stale_prompt_count}}": "15",
     "{{framework.budget_thresholds.tracker_nudge_stale_minutes}}": "15",
     "{{framework.budget_thresholds.tracker_nudge_interval_minutes}}": "15",
     "{{project.tracking_artifact}}": ".cursor/.tracking/tracker-{campaign_id}.md",

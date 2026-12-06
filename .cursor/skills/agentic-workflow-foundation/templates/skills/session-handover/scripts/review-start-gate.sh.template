@@ -145,16 +145,6 @@ def parse_at(value: object) -> dt.datetime:
 
 
 def session_retired(session_dir: Path, session_id: str) -> bool:
-    state_path = session_dir / f"{session_id}.json"
-    if state_path.exists():
-        if state_path.is_symlink() or not state_path.is_file():
-            stop(2, G_SESSION, f"session state が不正です: {state_path.name}")
-        try:
-            state = json.loads(state_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
-            stop(2, G_SESSION, f"session state を解析できません: {state_path.name}: {exc}")
-        if state.get("last_warning_level") == "red":
-            return True
     handoff = session_dir / f"handoff-{session_id}.md"
     if handoff.exists():
         if handoff.is_symlink() or not handoff.is_file():

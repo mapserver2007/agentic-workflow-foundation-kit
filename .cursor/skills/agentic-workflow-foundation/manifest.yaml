@@ -126,13 +126,12 @@ framework:
     - id: Selective
       rule: 出力の自己レビュー。提出前に「文脈のない読み手が正しく理解・判断できるか」を検証する
   budget_thresholds:
-    # resolve_budget_thresholds.py が project.context_budget.min_context_window_tokens を検証して出力する。
-    # 警告閾値（compact / proxy / thrashing）は ADR-0003 で撤去した。以下は固定値。Phase 1.55 resolver が上書きする。
+    # 警告閾値（compact / proxy / thrashing）は ADR-0003 で撤去した。以下は固定値で、この seed が単一 SoT（生成時の再導出は無い）。
     # tracker_nudge_*: session-tracker-nudge.sh の暫定値（分）。stale_minutes の実測で見直す（値の調整は ADR 不要）。
-    min_context_window_tokens: 200000
+    # tracker_stale_prompt_count: session-start-gate の G-SESSION-TRACKER-001（tracker 未更新の検出）が参照する prompt 数。
     max_injection_bytes: 8192
     max_snapshot_bytes: 8192
-    checkpoint_interval_prompts: 15
+    tracker_stale_prompt_count: 15
     tracker_nudge_stale_minutes: 15
     tracker_nudge_interval_minutes: 15
   # workflow-orchestrator Mode A の初回 Step⑤で使用する review-start 境界。
@@ -172,7 +171,7 @@ framework:
         role: "compact イベントの観測データログ（警告の判定には使わない）"
         lifecycle: "session-compact-observer.sh が preCompact 発火時に追記する"
       - path: ".cursor/.session/{session_id}.tracker-nudge"
-        role: "tracker 書き込み催促の「次に判定してよい時刻（UNIX 秒）」を 1 行で持つマーカー（速い経路用。旧版の checkpoint / pending-handoff マーカーは書き手を廃止した）"
+        role: "tracker 書き込み催促の「次に判定してよい時刻（UNIX 秒）」を 1 行で持つマーカー（速い経路用）"
         lifecycle: "session-tracker-nudge.sh が判定のたびに書き直す。campaign-cleanup が削除する"
       - path: ".cursor/.session/{session_id}.pending-reread"
         role: "compact 直後の状況注入（tracker の「現在の状況」と直近のやり取りの本文差し込み）のトリガー（one-shot marker。JSON: compacted_at / tracker / retry）"
@@ -2071,9 +2070,6 @@ project:
   # 下流注記: トレーサビリティ要件がある業務プロジェクトでは SoT §6 準拠
   #   （ルート直下 plan.md + archive/ 保管 + git 管理）に戻すことを推奨する。
   tracking_artifact: ".cursor/.tracking/tracker-{campaign_id}.md"
-  # resolve_budget_thresholds.py（Phase 1.55）が確定する。以下は seed default。
-  context_budget:
-    min_context_window_tokens: 200000
   # 固定値（本基盤が表す機能の説明。PO には問わない）。
   agent_role: "自己完結 SoT（manifest + templates）から Agentic Workflow 基盤ファイル群を決定論的に生成・監査・メンテナンスするエージェント"
   # 固定値（PO には問わない）。

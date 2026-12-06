@@ -25,7 +25,6 @@ TEMPLATE_DIR = SKILL_DIR / "templates"
 NUDGE_TEMPLATE = TEMPLATE_DIR / "hooks" / "session-tracker-nudge.sh.template"
 HOOKS_JSON_TEMPLATE = TEMPLATE_DIR / "hooks.json.template"
 MANIFEST = SKILL_DIR / "manifest.yaml"
-RESOLVER = HERE / "resolve_budget_thresholds.py"
 BASH = "/bin/bash"
 
 SID = "c5b1eca2-65b5-407d-87b7-e078cb62e77b"
@@ -354,13 +353,13 @@ def test_static_registration_contract() -> None:
         assert f'"{section}"' in output_block, f"outputs[] required_sections must include {section}"
     assert '".cursor/.session/{session_id}.tracker-nudge"' in manifest, "state_files must list the marker"
 
-    # 催促の既定値: resolver が出力する値、manifest の seed default、このテストの固定値が一致する
-    sys.path.insert(0, str(HERE))
-    from resolve_budget_thresholds import resolve  # noqa: E402
+    # 催促の既定値: seed manifest（framework.budget_thresholds が単一 SoT）とこのテストの固定値が一致する
+    sys.path.insert(0, str(SKILL_DIR.parent / "agentic-workflow-engine" / "scripts"))
+    import genlib  # noqa: E402
 
-    resolved = resolve(200000)
-    assert_equal(resolved["tracker_nudge_stale_minutes"], STALE_MINUTES, "resolver stale minutes")
-    assert_equal(resolved["tracker_nudge_interval_minutes"], INTERVAL_MINUTES, "resolver interval minutes")
+    thresholds = genlib.load_manifest(str(MANIFEST))["framework"]["budget_thresholds"]
+    assert_equal(thresholds["tracker_nudge_stale_minutes"], STALE_MINUTES, "seed stale minutes")
+    assert_equal(thresholds["tracker_nudge_interval_minutes"], INTERVAL_MINUTES, "seed interval minutes")
     assert f"    tracker_nudge_stale_minutes: {STALE_MINUTES}\n" in manifest
     assert f"    tracker_nudge_interval_minutes: {INTERVAL_MINUTES}\n" in manifest
 

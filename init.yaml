@@ -77,14 +77,6 @@ github_access:
     service: agentic-workflow-github-api
     account: agent-github-access
 
-context_budget:
-  # 使用する全モデルのうち、最小のコンテキストウィンドウを token 単位で指定する。
-  # 複数モデルを使う場合は最大値ではなく最小値を設定する。
-  # この値から Yellow / Red の handoff 閾値を自動算出する。
-  # 例: 200K モデルを含む場合は 200000、300K モデルのみなら 300000。
-  # 省略時の既定値・推奨値は 200000。
-  min_context_window_tokens: 256000
-
 # 生成ファイルの制御。現在のキーは skills のみ。
 gen:
   # 生成する skills の選択（PO 明示の設定）。キーは生成される skill のディレクトリ名。

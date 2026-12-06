@@ -77,7 +77,7 @@ for f in "${tracked[@]}"; do
         started="$(jq -r '.started_at_unix // empty' "$state_f" 2>/dev/null)" || started=""
         state_campaign_id="$(jq -r '.campaign_id // empty' "$state_f" 2>/dev/null)" || state_campaign_id=""
         prompts="$(jq -r '.prompt_count // 0' "$state_f" 2>/dev/null)" || prompts=0
-        if [[ "$state_campaign_id" == "$tracker_campaign_id" ]] && [[ -n "$started" ]] && [[ "$prompts" =~ ^[0-9]+$ ]] && (( prompts >= {{framework.budget_thresholds.checkpoint_interval_prompts}} )); then
+        if [[ "$state_campaign_id" == "$tracker_campaign_id" ]] && [[ -n "$started" ]] && [[ "$prompts" =~ ^[0-9]+$ ]] && (( prompts >= {{framework.budget_thresholds.tracker_stale_prompt_count}} )); then
           if (( mtime < started )); then
             echo "[WARN] prompt を重ねたが tracker が session 開始前から未更新 (G-SESSION-TRACKER-001): $f"
             break

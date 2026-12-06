@@ -14,7 +14,7 @@ Cursor の [Hooks](https://cursor.com/docs/hooks) 機能で利用するスクリ
 |---|---|---|---|---|
 | [guard-git-write.sh](guard-git-write.sh) | `beforeShellExecution` | Git の不可逆操作を deny、履歴書き換えを ask、**`gh` CLI 全般を deny**（選択 provider の境界を迂回するため wrapper を案内） | Enforcement | deny対象はfail_closed / それ以外はfail_open |
 | [session-bootstrap.sh](session-bootstrap.sh) | `sessionStart` | state に `campaign_id` を必ず設定（bind / mint 条件は「仕組みの全体像」末尾の bootstrap 分岐）し、`handoff-{session_id}.md`（0/1/2+ 分岐）と pre-compact snapshot をスキャンして `additional_context` 注入（サイズ上限 {{framework.budget_thresholds.max_injection_bytes}} bytes）・アーカイブ | Observation / Handoff | fail_open |
-| [session-budget-tracker.sh](session-budget-tracker.sh) | `beforeSubmitPrompt` | `prompt_count` / `weighted_prompt_score` をインクリメントする（観測用。警告や催促の発火には使わない）。prompt テキスト先頭 1000 bytes を `turns.jsonl` に追記 | Observation | fail_open |
+| [session-budget-tracker.sh](session-budget-tracker.sh) | `beforeSubmitPrompt` | `prompt_count` をインクリメントする（観測用。警告や催促の発火には使わない）。prompt テキスト先頭 1000 bytes を `turns.jsonl` に追記 | Observation | fail_open |
 | [session-shell-tracker.sh](session-shell-tracker.sh) | `afterShellExecution` | `shell_bytes` に直近シェル出力長を加算 | Observation | fail_open |
 | [session-response-tracker.sh](session-response-tracker.sh) | `afterAgentResponse` / `afterAgentThought` | AI 応答 / thinking テキストの先頭 1000 bytes を `{session_id}.turns.jsonl` に追記するゼロコスト会話ログ | Observation | fail_open |
 | [session-progress-emitter.sh](session-progress-emitter.sh) | `beforeSubmitPrompt` / `afterAgentThought` / `afterAgentResponse` / `afterShellExecution` / `subagentStart` / `subagentStop` | 構造化されたセッション観測イベントを `{session_id}.progress.jsonl` に追記する | Observation | fail_open |
@@ -97,7 +97,7 @@ Context Budget の byte フィールドはすべて UTF-8 byte-count で記録�
 
 `turns.jsonl` の `bytes` は切り詰め前の入力全体、`progress.jsonl` の `bytes` は保存された `summary` の UTF-8 byte 数を表す。両者は異なるログ契約のフィールドであり、入力サイズとして横断比較する共通指標ではない。 <!-- contract: hooks-readme-byte-fields-semantics -->
 
-`summary` は 1 イベントあたり最大 1000 UTF-8 bytes の暫定運用値である。これは Context Budget の閾値・最小コンテキストウィンドウ・snapshot 全体の容量から算出した値ではない。compact snapshot は tracker の「現在の状況」ブロック（旧形式は先頭）を最大 4096 bytes、progress.jsonl の直近のやり取りを最大 3072 bytes、全体を最大 {{framework.budget_thresholds.max_snapshot_bytes}} bytes として保持し、turns.jsonl の末尾 20 行は含めない。復旧情報の SoT は `tracker-{campaign_id}.md` と `handoff-{session_id}.md` であり、turns の summary は直近イベントの識別・補助復旧情報である。`prompt_count` は byte 数ではなく送信回数のまま維持する。 <!-- contract: hooks-readme-summary-limit-and-turns-tail -->
+`summary` は 1 イベントあたり最大 1000 UTF-8 bytes の暫定運用値である。これは Context Budget の閾値や snapshot 全体の容量から算出した値ではない。compact snapshot は tracker の「現在の状況」ブロック（旧形式は先頭）を最大 4096 bytes、progress.jsonl の直近のやり取りを最大 3072 bytes、全体を最大 {{framework.budget_thresholds.max_snapshot_bytes}} bytes として保持し、turns.jsonl の末尾 20 行は含めない。復旧情報の SoT は `tracker-{campaign_id}.md` と `handoff-{session_id}.md` であり、turns の summary は直近イベントの識別・補助復旧情報である。`prompt_count` は byte 数ではなく送信回数のまま維持する。 <!-- contract: hooks-readme-summary-limit-and-turns-tail -->
 
 ## tracker 書き込み催促
 
@@ -154,7 +154,6 @@ RED / YELLOW / CHECKPOINT の判定と、stop の `followup_message` による�
 | `prompt_count` | budget-tracker | ユーザープロンプト送信回数 |
 | `shell_bytes` | shell-tracker | シェル実行出力長の累積バイト数 |
 | `edit_count` | （将来拡張用） | 0 初期化のみ |
-| `last_warning_level` | （書き手なし） | 旧版の evaluator が書いた `none` / `yellow` / `red`。互換のため初期値 `none` を残す（`review-start-gate.sh` が旧 state の `red` を退役判定に使う） |
 | `last_compact_usage_percent` | compact-observer | 直近コンパクション時の使用率（%）。null = 未取得 |
 | `last_compact_at` | compact-observer | 直近コンパクション時刻（Unix epoch）。null = 未取得 |
 | `compact_trigger` | compact-observer | `auto` / `manual` / null |
@@ -167,7 +166,7 @@ RED / YELLOW / CHECKPOINT の判定と、stop の `followup_message` による�
 | ファイル | 書き込み元 | 読み取り元 | ライフサイクル |
 |---|---|---|---|
 | `.cursor/.session/{session_id}.pending-reread` | compact-observer / compact-reread | compact-reread | observer が preCompact 発火時に作成する one-shot marker（JSON: `compacted_at` / `tracker` / `retry`）。subagent や別セッションの compact では書かない。compact-reread が最初の親ツール呼び出しで消費する（rename に成功したプロセスだけが差し込む）。stop Hook は消さないため、ツールを呼ばずにターンが終わっても次ターンの最初の親ツールで差し込まれる |
-| `.cursor/.session/{session_id}.tracker-nudge` | tracker-nudge | tracker-nudge | 「次に判定してよい時刻（UNIX 秒）」を 1 行で持つマーカー（速い経路用）。判定のたびに書き直す。旧版が作った `checkpoint` / `pending-handoff` マーカーが更新前の repo に残る場合があるが、どの Hook も読まない（campaign-cleanup が削除する） |
+| `.cursor/.session/{session_id}.tracker-nudge` | tracker-nudge | tracker-nudge | 「次に判定してよい時刻（UNIX 秒）」を 1 行で持つマーカー（速い経路用）。判定のたびに書き直す。旧版が作った `checkpoint` / `pending-handoff` マーカーは、どの Hook も読まず、campaign-cleanup も allowlist 外として停止する（更新前の repo に残っていれば手動で削除する） |
 | `.cursor/.session/{session_id}.reread-inflight` | compact-reread | compact-reread | 後退経路（旧形式の tracker）だけで、Read 指示を差し込み済みで tracker の Read を確認中の状態（JSON は `pending-reread` と同形）。本文を差し込んだ場合は作らない（作っても直ちに削除する）。tracker の Read で削除（verified）、stop で削除（`retry: false` なら再差し込みのため `pending-reread` を書き直し、`retry: true` なら unverified を記録）。回数や状態は state JSON ではなくこのファイルだけで持つ |
 | `.cursor/.session/compact-events.jsonl` | compact-observer | （分析用） | compact イベントの観測データログ（使用率・prompt_count・shell_bytes）。警告の判定には使わない |
 | `.cursor/.session/compact-reread-outcomes.jsonl` | compact-reread / compact-observer | （分析用） | compact 後の状況注入と読み直しの結果ログ。共通のキーは `session_id` / `campaign_id` / `compacted_at` / `outcome` / `reason` / `retried` / `observed_at`。差し込み時の行は `outcome` が `delivered`（本文を差し込んだ）/ `delivered_fallback`（旧形式・tracker 不在で後退した）で、`injected_at` / `block_bytes` / `exchanges`（件数）/ `truncated` / `stale_minutes`（鮮度。不明なら null）を持つ。後退経路の確認結果は `outcome`（`verified` / `unverified`）と `reason`（`tracker_read` / `turn_ended` / `superseded`）。`compact-events.jsonl` とは構造も用途も異なる共有ログで、campaign-cleanup は常に削除する（集計は cleanup の前に転記する） |
@@ -193,12 +192,11 @@ RED / YELLOW / CHECKPOINT の判定と、stop の `followup_message` による�
 
 ## 設定値（Context Budget Protocol）
 
+`framework.budget_thresholds` は kit 本体の seed `manifest.yaml` が単一 SoT の固定値で、生成時の再導出は無い（root manifest の同名ブロックは生成に使わない）。
 {{#if foundation.enabled}}
-`project.context_budget.min_context_window_tokens` は `resolve_budget_thresholds.py`（Phase 1.55）が検証する入力値である（50000 以上の正の整数）。`framework.budget_thresholds` は generate 時に `resolve()` が出力する固定値で、root manifest の同名ブロックは生成に使わない。
-変更は `run_resolved_engine.py generate` で再生成する（スクリプト直接編集は audit で drift 検出される）。
+変更は seed `manifest.yaml` を編集し、`run_resolved_engine.py generate` で再生成する（スクリプト直接編集は audit で drift 検出される）。
 {{else}}
-`project.context_budget.min_context_window_tokens` は root `manifest.yaml` の入力値で、kit は更新のたびに `resolve()` で `framework.budget_thresholds` を出力し直す（root の同名ブロックは生成に使わない）。
-変更は overlay を更新し、kit updater（`agentic-workflow-update`）の plan → 計画全体承認 → apply で再生成する。Hook スクリプトを直接編集しない。
+変更は kit 本体の seed を更新し、kit updater（`agentic-workflow-update`）の plan → 計画全体承認 → apply で再生成する。Hook スクリプトを直接編集しない。
 {{/if}}
 
 警告閾値（compact の token% / proxy / thrashing）は ADR-0003 で撤去した。現行の固定値は次のとおり。
@@ -207,7 +205,7 @@ RED / YELLOW / CHECKPOINT の判定と、stop の `followup_message` による�
 |---|---|---|
 | `max_injection_bytes` | {{framework.budget_thresholds.max_injection_bytes}} | session-bootstrap（新規チャット開始時の注入上限） |
 | `max_snapshot_bytes` | {{framework.budget_thresholds.max_snapshot_bytes}} | session-compact-observer（snapshot の上限） |
-| `checkpoint_interval_prompts` | {{framework.budget_thresholds.checkpoint_interval_prompts}} | session-start-gate の `G-SESSION-TRACKER-001`（tracker 未更新の検出） |
+| `tracker_stale_prompt_count` | {{framework.budget_thresholds.tracker_stale_prompt_count}} | session-start-gate の `G-SESSION-TRACKER-001`（tracker 未更新の検出） |
 | `tracker_nudge_stale_minutes` | {{framework.budget_thresholds.tracker_nudge_stale_minutes}} | session-tracker-nudge（催促までの分数。暫定値） |
 | `tracker_nudge_interval_minutes` | {{framework.budget_thresholds.tracker_nudge_interval_minutes}} | session-tracker-nudge（再催促の間隔。暫定値） |
 
@@ -309,6 +307,6 @@ Hook が Cursor IDE で正しく認識されているかの確認手順。
 |---|---|
 | [`AGENTS.md > Context Budget Protocol`](../../AGENTS.md) | Layer 1 のコンテキスト予算ポリシー（同一チャット継続と tracker 書き込みの AI 行動規範） |
 | [`docs/QUALITY_GATE.md §2.1`](../../docs/QUALITY_GATE.md) | Hook 強制範囲の SoT（guard-git-write.sh の deny/ask 対象定義） |
-| [`docs/CONTEXT_BUDGET.md`](../../docs/CONTEXT_BUDGET.md) | Context Budget Auto-Handoff の利用者ガイド（ユーザー操作・失敗モード・パス規約） |
+| [`docs/CONTEXT_BUDGET.md`](../../docs/CONTEXT_BUDGET.md) | セッション継続ガイド（Context Budget）の利用者ガイド（ユーザー操作・失敗モード・パス規約） |
 | [`docs/DECISIONS.md`](../../docs/DECISIONS.md) | Hook 設計に関する ADR 記録 |
 | [`.cursor/hooks.json`](../hooks.json) | Hook 登録設定本体（version / イベント / timeout / loop_limit） |

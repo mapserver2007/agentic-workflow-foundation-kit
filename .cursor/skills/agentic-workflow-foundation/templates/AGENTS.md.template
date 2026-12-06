@@ -204,7 +204,7 @@ RED / YELLOW / CHECKPOINT の自動警告と、新規チャットへの誘導は
 - **docs/QUALITY_GATE.md**: 必須ゲート / 例外承認フロー / フェーズ境界
 - **docs/GOTCHAS.md**: 失敗事例記録
 - **docs/AGENT_RUNBOOK.md**: AI エージェント運用フレームワーク（起動/停止/復旧/観測）
-- **docs/CONTEXT_BUDGET.md**: Context Budget Auto-Handoff の使い方 / handoff manifest パス規約の SoT
+- **docs/CONTEXT_BUDGET.md**: セッション継続ガイド（Context Budget）の使い方 / handoff manifest パス規約の SoT
 
 {{#if agent_workflow.enabled}}
 ### タスク実行ワークフロー（agent_workflow 有効時）

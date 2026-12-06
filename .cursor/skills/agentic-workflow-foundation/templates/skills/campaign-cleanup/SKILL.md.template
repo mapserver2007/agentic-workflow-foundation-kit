@@ -21,7 +21,7 @@ description: >-
 - `.cursor/.session/` — state / turns / progress / lock / tracker-nudge / pending-reread /
   reread-inflight / handoff / consumed handoff / pre-compact / `compact-events.jsonl` /
   `compact-reread-outcomes.jsonl`
-  （旧版の kit が作った `checkpoint` / `pending-handoff` マーカーも、更新前の repo に残る場合があるため allowlist に含める）
+  （旧版の kit が作った `checkpoint` / `pending-handoff` マーカーは allowlist に含めない。更新前の repo に残っていると停止するため、該当ファイルを手動で削除する）
 
 次は絶対に変更しない。
 

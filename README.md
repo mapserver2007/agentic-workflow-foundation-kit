@@ -140,7 +140,6 @@ agentic-workflow-foundation-kit/
         │   └── scripts/
         │       ├── run_resolved_engine.py
         │       ├── apply_kit_init.py
-        │       ├── resolve_budget_thresholds.py
         │       ├── resolve_quality_gate.py
         │       ├── resolve_coderabbit.py
         │       ├── resolve_domain_docs.py
@@ -249,8 +248,8 @@ Cursor では対象プロジェクトで「Agentic 基盤を生成して」「�
 
 1. **Phase 1**: seed manifest / templates / resolver を変更する必要がある場合だけ更新する
 2. **Phase 1.45**: `run_resolved_engine.py bootstrap` で root `manifest.yaml` を作成、または `framework:` ブロックを seed から同期する
-3. **Phase 1.5**: `init.yaml` → `apply_kit_init.py` で project / context budget / `github_access`（API と AI HTTPS Git の単一 credential provider）を確定する
-4. **Phase 1.55**: `resolve_budget_thresholds.py` で `min_context_window_tokens` から Context Budget 閾値を算出する
+3. **Phase 1.5**: `init.yaml` → `apply_kit_init.py` で project / `github_access`（API と AI HTTPS Git の単一 credential provider）を確定する
+4. **Phase 1.55**: 廃止。`min_context_window_tokens` は警告閾値の撤去後に使い道が無くなったため、入力（`init.yaml > context_budget`）ごと削除した。`framework.budget_thresholds` は seed manifest の固定値
 5. **Phase 1.6**: 廃止。技術ブループリントは Phase 2 の `mode: split` の出力（`docs/tech-stack/` と索引 `docs/tech-stack.md`）に置き換えた
 6. **Contract lifecycle**: SoT fingerprint 不一致時だけ対話 SKILL が draft を起案し、schema・安全性検証と PO 承認後に root `manifest.yaml > tech_contract` へ pinする
 7. **Phase 1.65**: 承認済み `tech_contract.quality_gate` を G-* と package script contract へ投影する
@@ -365,11 +364,8 @@ preimage 不一致、生成・監査・`check`・quality gate の失敗は自動
 # root manifest.yaml を seed から作成 / framework ブロックを同期
 python3 .cursor/skills/agentic-workflow-foundation/scripts/run_resolved_engine.py bootstrap
 
-# init.yaml → root manifest.yaml の project.* / context_budget を適用
+# init.yaml → root manifest.yaml の project.* を適用（旧版の project.context_budget は除去）
 python3 .cursor/skills/agentic-workflow-foundation/scripts/apply_kit_init.py
-
-# Context Budget 閾値を min_context_window_tokens から導出
-python3 .cursor/skills/agentic-workflow-foundation/scripts/resolve_budget_thresholds.py
 
 # 承認済み tech_contract から quality gate / package script contract を投影
 python3 .cursor/skills/agentic-workflow-foundation/scripts/resolve_quality_gate.py
@@ -480,7 +476,7 @@ Meta 層 / Domain 層はドキュメント命名上の 2 層モデルです。La
 
 ### root manifest の責務を分ける
 
-root `manifest.yaml` は対象プロジェクトの正式 project manifest です。ただし `framework:` ブロックの SoT は seed manifest で、root 側は同期された複製です。`framework.budget_thresholds` は Phase 1.55 の `resolve_budget_thresholds.py` が `project.context_budget.min_context_window_tokens` から算出して上書きします。`outputs` / `quality_gate_contract` は root に保持せず seed / 承認済み `tech_contract` から一時展開します。`tech_contract` は手編集せず、対話 SKILL の draft → validate → PO 承認 → apply で pin します。
+root `manifest.yaml` は対象プロジェクトの正式 project manifest です。ただし `framework:` ブロックの SoT は seed manifest で、root 側は同期された複製です。`framework.budget_thresholds` は seed manifest の固定値が単一 SoT で、生成時の再導出はありません。`outputs` / `quality_gate_contract` は root に保持せず seed / 承認済み `tech_contract` から一時展開します。`tech_contract` は手編集せず、対話 SKILL の draft → validate → PO 承認 → apply で pin します。
 
 ### upstream docs は immutable input
 

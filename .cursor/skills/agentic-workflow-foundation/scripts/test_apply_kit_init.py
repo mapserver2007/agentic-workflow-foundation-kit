@@ -17,6 +17,7 @@ project:
   slug: "[要確認]"
   workflow_pattern: "[要確認]"
   one_liner: "test"
+  # 旧版が書いたブロック（apply が取り除くことを検査する）
   context_budget:
     min_context_window_tokens: 200000
 session:
@@ -29,8 +30,6 @@ project:
   name: my-test-project
 tech_stack_design:
   filename: APP_DESIGN_BESTPRACTICE.md
-context_budget:
-  min_context_window_tokens: 200000
 """
 
 INIT_NULL_NAME = """version: 1
@@ -38,8 +37,6 @@ project:
   name: null
 tech_stack_design:
   filename: APP_DESIGN_BESTPRACTICE.md
-context_budget:
-  min_context_window_tokens: 300000
 """
 
 INIT_MINIMAL = """version: 1
@@ -70,11 +67,11 @@ project:
   name: ""
 """
 
-INIT_SMALL_WINDOW = """version: 1
+INIT_CONTEXT_BUDGET_REMOVED = """version: 1
 tech_stack_design:
   filename: APP_DESIGN_BESTPRACTICE.md
 context_budget:
-  min_context_window_tokens: 10000
+  min_context_window_tokens: 200000
 """
 
 INIT_UNKNOWN_KEY = """version: 1
@@ -116,8 +113,6 @@ project:
   name: custom-stack-project
 tech_stack_design:
   filename: MY_CUSTOM_TECH_STACK.md
-context_budget:
-  min_context_window_tokens: 200000
 """
 
 INIT_AUTO_APPROVE_TRUE = """version: 1
@@ -647,6 +642,9 @@ def main() -> int:
                     'tech_stack_design_filename: "APP_DESIGN_BESTPRACTICE.md"']:
         if needle not in out:
             errors.append(f"valid init: missing {needle!r} in manifest")
+    for needle in ("context_budget", "min_context_window_tokens"):
+        if needle in out:
+            errors.append(f"valid init: legacy {needle!r} remains in manifest")
 
     # 2. null name → ディレクトリ名から導出
     rc, out, log = _run(MANIFEST_FIXTURE, INIT_NULL_NAME)
@@ -654,24 +652,37 @@ def main() -> int:
         errors.append(f"null name: expected exit 0, got {rc}\n{log}")
     if 'workflow_pattern: "開発型"' not in out:
         errors.append("null name: missing workflow_pattern")
-    if "min_context_window_tokens: 300000" not in out:
-        errors.append("null name: missing min_context_window_tokens 300000")
 
-    # 3. Minimal init (name/context_budget 省略) → デフォルトで通過
+    # 3. Minimal init (name 省略) → デフォルトで通過
     rc, out, log = _run(MANIFEST_FIXTURE, INIT_MINIMAL)
     if rc != 0:
         errors.append(f"minimal init: expected exit 0, got {rc}\n{log}")
     if 'workflow_pattern: "開発型"' not in out:
         errors.append("minimal: missing workflow_pattern")
 
-    # 4-8. bad version / forbidden key (features) / empty name / small window (< 50000) / unknown project key → exit 2
+    # 4-8. bad version / forbidden key (features) / empty name / 廃止済み context_budget / unknown project key → exit 2
     _expect_exit2(errors, (
         ("bad version", INIT_BAD_VERSION),
         ("forbidden key", INIT_FORBIDDEN_KEY),
         ("empty name", INIT_EMPTY_NAME),
-        ("small window", INIT_SMALL_WINDOW),
+        ("context_budget removed", INIT_CONTEXT_BUDGET_REMOVED),
         ("unknown key", INIT_UNKNOWN_KEY),
     ))
+
+    # 8b. 廃止済み context_budget のエラーは、削除手順を案内する
+    rc, _, log = _run(MANIFEST_FIXTURE, INIT_CONTEXT_BUDGET_REMOVED)
+    if "context_budget は廃止" not in log or "削除してください" not in log:
+        errors.append(f"context_budget removed: error message lacks guidance\n{log}")
+
+    # 8c. 旧形式のトップレベル context_budget も取り除く（他のブロックは壊さない）
+    legacy_top = MANIFEST_FIXTURE + "context_budget:\n  min_context_window_tokens: 200000\n"
+    rc, out, log = _run(legacy_top, INIT_VALID)
+    if rc != 0:
+        errors.append(f"legacy top-level context_budget: expected exit 0, got {rc}\n{log}")
+    if "context_budget" in out or "min_context_window_tokens" in out:
+        errors.append("legacy top-level context_budget: remains in manifest")
+    if 'gate_command: "[要確認]"' not in out:
+        errors.append("legacy top-level context_budget: neighbouring block was damaged")
 
     # 9. --check → exit 0, manifest unchanged
     rc, out, log = _run(MANIFEST_FIXTURE, INIT_VALID, ["--check"])
