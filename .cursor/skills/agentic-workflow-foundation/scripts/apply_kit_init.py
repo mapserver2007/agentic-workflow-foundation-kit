@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""init.yaml から root manifest.yaml の project.*、context_budget、github_access、
+"""init.yaml から root manifest.yaml の project.*、github_access、
 生成 skill の feature フラグ（gen.skills）を適用する（Phase 1.5）。
 
 init.yaml は生成物ではなく、初回実行前から存在する初期入力 SoT。
 workflow_pattern は "開発型" 固定。
 feature フラグは gen.skills を書いた場合だけ書き換える（省略時は root manifest に触れない）。
 tech_stack_design.filename は必須で、project.tech_stack_design_filename に書き込む。
+旧版が書いた root manifest の project.context_budget（および旧形式のトップレベル context_budget）は、
+apply のたびに取り除く（無ければ何もしない）。init.yaml の context_budget は廃止済みで、残っていればエラーにする。
 
 exit code:
   0 — 正常（apply 完了）
@@ -32,12 +34,11 @@ DEFAULT_MANIFEST = os.path.join(ROOT, "manifest.yaml")
 DEFAULT_INIT = os.path.join(ROOT, "init.yaml")
 
 ALLOWED_TOP_KEYS = {
-    "version", "project", "context_budget", "tech_stack_design",
+    "version", "project", "tech_stack_design",
     "tech_contract", "provisioning", "github_access", "gen",
 }
 ALLOWED_GEN_KEYS = {"skills"}
 ALLOWED_PROJECT_KEYS = {"name"}
-ALLOWED_CONTEXT_BUDGET_KEYS = {"min_context_window_tokens"}
 ALLOWED_TECH_STACK_DESIGN_KEYS = {"filename"}
 ALLOWED_TECH_CONTRACT_KEYS = {"auto_approve"}
 ALLOWED_PROVISIONING_KEYS = {"auto_approve"}
@@ -78,8 +79,6 @@ AGENT_WORKFLOW_CHILD_SKILLS = (
 )
 
 FIXED_WORKFLOW_PATTERN = "開発型"
-MIN_CONTEXT_WINDOW = 50000
-DEFAULT_CONTEXT_WINDOW = 200000
 DEFAULT_TECH_CONTRACT_AUTO_APPROVE = False
 DEFAULT_PROVISIONING_AUTO_APPROVE = False
 DEFAULT_GITHUB_CREDENTIAL_PROVIDER = "github_app"
@@ -115,7 +114,12 @@ def _validate_init(init: dict) -> list[str]:
         errors.append(f"version は 1 必須（実際: {version!r}）")
 
     for key in init:
-        if key in FORBIDDEN_TOP_KEY_HINTS:
+        if key == "context_budget":
+            errors.append(
+                "context_budget は廃止された（警告閾値の撤去に伴い使い道が無い）。"
+                "init.yaml から context_budget ブロックを削除してください"
+            )
+        elif key in FORBIDDEN_TOP_KEY_HINTS:
             errors.append(f"禁止キー: {key}（{FORBIDDEN_TOP_KEY_HINTS[key]}）")
         elif key in FORBIDDEN_TOP_KEYS:
             errors.append(f"禁止キー: {key}（init.yaml では設定不可）")
@@ -136,24 +140,6 @@ def _validate_init(init: dict) -> list[str]:
                     errors.append(f"project.name は文字列または null 必須（実際: {type(name).__name__}）")
                 elif name == "":
                     errors.append("project.name に空文字は不可（null を使うこと）")
-
-    ctx = init.get("context_budget")
-    if ctx is not None:
-        if not isinstance(ctx, dict):
-            errors.append(f"context_budget はマッピング必須（実際: {type(ctx).__name__}）")
-        else:
-            for key in ctx:
-                if key not in ALLOWED_CONTEXT_BUDGET_KEYS:
-                    errors.append(f"未知キー context_budget.{key}")
-            raw = ctx.get("min_context_window_tokens")
-            if raw is not None:
-                try:
-                    val = int(raw)
-                except (ValueError, TypeError):
-                    errors.append(f"min_context_window_tokens は正の整数必須（実際: {raw!r}）")
-                else:
-                    if val < MIN_CONTEXT_WINDOW:
-                        errors.append(f"min_context_window_tokens が小さすぎる（< {MIN_CONTEXT_WINDOW}）: {val}")
 
     tsd = init.get("tech_stack_design")
     if tsd is None:
@@ -331,7 +317,6 @@ def _derive_agent_workflow(skills: dict) -> tuple[bool, list[str]]:
 def _resolve_values(init: dict, manifest_dir: str) -> dict:
     """init.yaml + 自動導出から apply する値を解決する。"""
     project = init.get("project") or {}
-    ctx = init.get("context_budget") or {}
     tsd = init.get("tech_stack_design") or {}
     tc = init.get("tech_contract") or {}
     provisioning = init.get("provisioning") or {}
@@ -344,12 +329,6 @@ def _resolve_values(init: dict, manifest_dir: str) -> dict:
     slug = _slugify(name)
     if not slug:
         raise ValueError(f"slug が空になる name: {name!r}")
-
-    min_tokens = ctx.get("min_context_window_tokens")
-    if min_tokens is None:
-        min_tokens = DEFAULT_CONTEXT_WINDOW
-    else:
-        min_tokens = int(min_tokens)
 
     tech_stack_design_filename = tsd.get("filename")
     if not tech_stack_design_filename:
@@ -388,7 +367,6 @@ def _resolve_values(init: dict, manifest_dir: str) -> dict:
         "name": name,
         "slug": slug,
         "workflow_pattern": FIXED_WORKFLOW_PATTERN,
-        "min_context_window_tokens": min_tokens,
         "tech_stack_design_filename": tech_stack_design_filename,
         "tech_contract_auto_approve": auto_approve,
         "provisioning_auto_approve": provisioning_auto_approve,
@@ -449,44 +427,6 @@ def _set_scalar(lines: list[str], parent: str, key: str, value: str) -> list[str
     return lines
 
 
-def _set_nested_scalar(lines: list[str], parent: str, child: str, key: str, value: str) -> list[str]:
-    """parent > child ブロック内の key: value を更新する。"""
-    p_start, p_last = _find_top_block(lines, parent)
-    if p_start is None:
-        return lines
-
-    child_pattern = re.compile(rf"^(\s+){re.escape(child)}:")
-    c_start = None
-    for idx in range(p_start + 1, p_last + 1):
-        if child_pattern.match(lines[idx]):
-            c_start = idx
-            break
-    if c_start is None:
-        return lines
-
-    c_indent = _indent_of(lines[c_start])
-    c_last = c_start
-    j = c_start + 1
-    while j <= p_last:
-        if lines[j].strip() == "":
-            j += 1
-            continue
-        if _indent_of(lines[j]) > c_indent:
-            c_last = j
-            j += 1
-            continue
-        break
-
-    key_pattern = re.compile(rf"^(\s+){re.escape(key)}:\s")
-    for idx in range(c_start + 1, c_last + 1):
-        m = key_pattern.match(lines[idx])
-        if m:
-            indent = m.group(1)
-            lines[idx] = f"{indent}{key}: {value}"
-            return lines
-    return lines
-
-
 def _set_or_insert_scalar(lines: list[str], parent: str, key: str, value: str,
                           after_key: str | None = None) -> list[str]:
     """parent ブロック内の key: value を更新する。キーが存在しなければ挿入する。"""
@@ -526,9 +466,6 @@ def _set_github_access(lines: list[str], values: dict) -> list[str]:
         return lines[:start] + block + lines[last + 1:]
 
     insert_at = len(lines)
-    context_start, _ = _find_top_block(lines, "context_budget")
-    if context_start is not None:
-        insert_at = context_start
     prefix = [] if insert_at == 0 or lines[insert_at - 1].strip() == "" else [""]
     suffix = [] if insert_at >= len(lines) or lines[insert_at].strip() == "" else [""]
     return lines[:insert_at] + prefix + block + suffix + lines[insert_at:]
@@ -630,6 +567,66 @@ def _set_skill_features(lines: list[str], values: dict) -> list[str]:
     return lines
 
 
+def _strip_preceding_comments(lines: list[str], start: int, indent: int) -> int:
+    """start 行の直前に連続する、同じインデントのコメント行の先頭位置を返す（その行の説明コメントとして一緒に削除する）。"""
+    first = start
+    while first > 0:
+        prev = lines[first - 1]
+        if prev.strip().startswith("#") and _indent_of(prev) == indent:
+            first -= 1
+        else:
+            break
+    return first
+
+
+def _remove_legacy_context_budget(lines: list[str]) -> list[str]:
+    """旧版が書いた project.context_budget と、旧形式のトップレベル context_budget を取り除く。無ければ何もしない。"""
+    p_start, p_last = _find_top_block(lines, "project")
+    if p_start is not None:
+        child_indent = _direct_child_indent(lines, p_start, p_last)
+        child = None
+        if child_indent is not None:
+            pattern = re.compile(rf"^{' ' * child_indent}context_budget:(\s+#.*)?$")
+            for idx in range(p_start + 1, p_last + 1):
+                if pattern.match(lines[idx].rstrip()):
+                    child = idx
+                    break
+        if child is not None:
+            c_last = child
+            j = child + 1
+            while j <= p_last:
+                stripped = lines[j].strip()
+                if stripped == "":
+                    j += 1
+                    continue
+                if _indent_of(lines[j]) > child_indent:
+                    c_last = j
+                    j += 1
+                    continue
+                if stripped.startswith("#"):
+                    # 子キーより浅い（同じ）インデントのコメント行が、ブロックの途中に挟まることがある。
+                    # 後ろに子ブロックの行が続くときだけ、ブロックの一部として消す。
+                    # 続かないコメントは次のキーの説明なので残す。
+                    k = j + 1
+                    while k <= p_last and (
+                        lines[k].strip() == "" or lines[k].strip().startswith("#")
+                    ):
+                        k += 1
+                    if k <= p_last and _indent_of(lines[k]) > child_indent:
+                        c_last = k
+                        j = k + 1
+                        continue
+                break
+            first = _strip_preceding_comments(lines, child, child_indent)
+            lines = lines[:first] + lines[c_last + 1:]
+
+    top_start, top_last = _find_top_block(lines, "context_budget")
+    if top_start is not None:
+        first = _strip_preceding_comments(lines, top_start, 0)
+        lines = lines[:first] + lines[top_last + 1:]
+    return lines
+
+
 def _render_manifest(content: str, values: dict) -> str:
     newline = "\r\n" if "\r\n" in content else "\n"
     lines = [ln.rstrip("\r") for ln in content.split("\n")]
@@ -652,10 +649,7 @@ def _render_manifest(content: str, values: dict) -> str:
         "true" if values["provisioning_auto_approve"] else "false",
         after_key="tech_contract_auto_approve",
     )
-    lines = _set_nested_scalar(
-        lines, "project", "context_budget",
-        "min_context_window_tokens", str(values["min_context_window_tokens"])
-    )
+    lines = _remove_legacy_context_budget(lines)
     lines = _set_github_access(lines, values)
     lines = _set_skill_features(lines, values)
 
@@ -689,11 +683,6 @@ def _verify_owned_keys(manifest: dict, expected: dict | None = None) -> list[str
         issues.append(
             f"project.provisioning_auto_approve は bool 必須: {provisioning_auto!r}"
         )
-
-    ctx = project.get("context_budget") or {}
-    raw = ctx.get("min_context_window_tokens")
-    if raw is None or str(raw) == "[要確認]":
-        issues.append(f"project.context_budget.min_context_window_tokens が未確定: {raw!r}")
 
     github_access = manifest.get("github_access") or {}
     keychain = github_access.get("keychain") or {}
@@ -823,8 +812,7 @@ def main(argv=None) -> int:
          f"provisioning_auto_approve={values['provisioning_auto_approve']} "
          f"github_provider={values['github_credential_provider']!r} "
          f"github_keychain_service={values['github_keychain_service']!r} "
-         f"github_keychain_account={values['github_keychain_account']!r} "
-         f"min_context_window_tokens={values['min_context_window_tokens']}")
+         f"github_keychain_account={values['github_keychain_account']!r}")
     _report_skills(values)
 
     if args.check:

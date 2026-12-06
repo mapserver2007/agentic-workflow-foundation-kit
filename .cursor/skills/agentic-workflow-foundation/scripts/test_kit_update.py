@@ -1036,25 +1036,34 @@ def test_transaction_host_lock_failure_is_update_error() -> None:
         assert _text(app, "AGENTS.md") == "generated-v1\n"
 
 
-def test_min_context_window_rejects_truncated_numbers() -> None:
-    for raw in (250000.5, True, "200000.7"):
-        merged = {
-            "project": {"context_budget": {"min_context_window_tokens": raw}},
-            "framework": {},
-        }
-        try:
-            RUNNER._apply_derived_budget_thresholds(merged)
-        except SystemExit as exc:
-            assert exc.code == 2, raw
-        else:
-            raise AssertionError(f"非整数が受理された: {raw!r}")
+def test_budget_thresholds_come_from_seed_only() -> None:
+    """framework.budget_thresholds は seed が単一 SoT。root の旧キー・旧 project.context_budget は生成に影響しない。"""
+    seed_path = str(HERE.parent / "manifest.yaml")
+    seed = RUNNER.genlib.load_manifest(seed_path)
+    expected = seed["framework"]["budget_thresholds"]
+    assert "min_context_window_tokens" not in expected, expected
 
-    merged = {
-        "project": {"context_budget": {"min_context_window_tokens": "250000"}},
-        "framework": {},
-    }
-    result = RUNNER._apply_derived_budget_thresholds(merged)
-    assert result["framework"]["budget_thresholds"]["min_context_window_tokens"] == 250000
+    # root manifest が無いとき
+    assert RUNNER.resolved_manifest(seed_path, "/nonexistent/manifest.yaml")["framework"]["budget_thresholds"] == expected
+
+    # root に旧版の project.context_budget と古い framework.budget_thresholds が残っていても、seed の値が使われる
+    with tempfile.TemporaryDirectory(prefix="kit-update-budget-") as tmp:
+        root_manifest = Path(tmp) / "manifest.yaml"
+        root_manifest.write_text(
+            "version: 1\n"
+            "project:\n"
+            "  name: \"legacy\"\n"
+            "  context_budget:\n"
+            "    min_context_window_tokens: 250000\n"
+            "framework:\n"
+            "  budget_thresholds:\n"
+            "    min_context_window_tokens: 1\n"
+            "    checkpoint_interval_prompts: 99\n",
+            encoding="utf-8",
+        )
+        with patch.object(RUNNER, "_inject_approved_tech_contract", side_effect=lambda manifest, _path: manifest):
+            resolved = RUNNER.resolved_manifest(seed_path, str(root_manifest))
+    assert resolved["framework"]["budget_thresholds"] == expected, resolved["framework"]["budget_thresholds"]
 
 
 def test_transaction_host_stage_failure_restores_app_and_host() -> None:
@@ -1798,7 +1807,7 @@ def main() -> int:
         ("transaction gate failure", test_transaction_gate_failure_restores_app_and_leaves_host),
         ("transaction host failure", test_transaction_host_stage_failure_restores_app_and_host),
         ("transaction host lock failure", test_transaction_host_lock_failure_is_update_error),
-        ("min context window integers", test_min_context_window_rejects_truncated_numbers),
+        ("budget thresholds from seed", test_budget_thresholds_come_from_seed_only),
         ("transaction success", test_transaction_success_commits_app_and_host),
         ("missing manifest reaches fetch", test_missing_manifest_reaches_fetch_as_kit_body_only),
         ("explicit or unusable overlay", test_explicit_or_unusable_overlay_still_stops_before_fetch),

@@ -363,6 +363,93 @@ def test_invalid_arguments_and_allowlist_are_rejected() -> None:
         assert unknown.is_file()
 
 
+def test_reread_markers_are_protected_for_current_and_deleted_for_others() -> None:
+    with tempfile.TemporaryDirectory(prefix="campaign-cleanup-reread-") as tmp:
+        root = Path(tmp)
+        state(root, "S1", "C1")
+        state(root, "S3", "C2")
+        touch(root, ".cursor/.tracking/tracker-C1.md")
+        touch(root, ".cursor/.tracking/tracker-C2.md")
+        touch(root, ".cursor/.session/S1.pending-reread", '{"retry":false}\n')
+        touch(root, ".cursor/.session/S1.reread-inflight", '{"retry":false}\n')
+        touch(root, ".cursor/.session/S3.pending-reread", '{"retry":false}\n')
+        touch(root, ".cursor/.session/S3.reread-inflight", '{"retry":true}\n')
+        # 共有ログ（compact-events.jsonl と同じく常に削除対象で、allowlist 外として exit 2 にならない）
+        touch(root, ".cursor/.session/compact-reread-outcomes.jsonl", '{"outcome":"verified"}\n')
+
+        script = write_script(root)
+        inventory = run(script, root, "inventory", "--current-session-id", "S1")
+        assert inventory.returncode == 0, inventory.stderr
+        protected, delete_section = inventory.stdout.split("--- delete candidates ---", 1)
+        assert ".cursor/.session/S1.pending-reread" in protected
+        assert ".cursor/.session/S1.reread-inflight" in protected
+        for relative in (
+            ".cursor/.session/S3.pending-reread",
+            ".cursor/.session/S3.reread-inflight",
+            ".cursor/.session/compact-reread-outcomes.jsonl",
+        ):
+            assert relative in delete_section, f"not a delete candidate: {relative}"
+            assert relative not in protected, f"unexpectedly protected: {relative}"
+
+        applied = run(script, root, "apply", "--current-session-id", "S1")
+        assert applied.returncode == 0, applied.stderr
+        assert (root / ".cursor/.session/S1.pending-reread").is_file()
+        assert (root / ".cursor/.session/S1.reread-inflight").is_file()
+        for relative in (
+            ".cursor/.session/S3.pending-reread",
+            ".cursor/.session/S3.reread-inflight",
+            ".cursor/.session/compact-reread-outcomes.jsonl",
+        ):
+            assert not (root / relative).exists(), f"other runtime remains: {relative}"
+
+
+def test_tracker_nudge_marker() -> None:
+    """tracker-nudge マーカー（ADR-0003）は current campaign では保護し、他では削除する。"""
+    with tempfile.TemporaryDirectory(prefix="campaign-cleanup-nudge-") as tmp:
+        root = Path(tmp)
+        state(root, "S1", "C1")
+        state(root, "S3", "C2")
+        touch(root, ".cursor/.tracking/tracker-C1.md")
+        touch(root, ".cursor/.tracking/tracker-C2.md")
+        touch(root, ".cursor/.session/S1.tracker-nudge", "1796476890\n")
+        touch(root, ".cursor/.session/S3.tracker-nudge", "1796476890\n")
+
+        script = write_script(root)
+        inventory = run(script, root, "inventory", "--current-session-id", "S1")
+        assert inventory.returncode == 0, inventory.stderr
+        protected, delete_section = inventory.stdout.split("--- delete candidates ---", 1)
+        assert ".cursor/.session/S1.tracker-nudge" in protected, "current marker is not protected"
+        assert ".cursor/.session/S3.tracker-nudge" in delete_section, "not a delete candidate"
+
+        applied = run(script, root, "apply", "--current-session-id", "S1")
+        assert applied.returncode == 0, applied.stderr
+        assert (root / ".cursor/.session/S1.tracker-nudge").is_file()
+        assert not (root / ".cursor/.session/S3.tracker-nudge").exists(), "other runtime remains"
+
+
+def test_legacy_markers_stop_with_guidance() -> None:
+    """旧版の checkpoint / pending-handoff マーカーは allowlist に含めない。残っていれば何も削除せず停止し、手動削除を案内する。"""
+    for legacy in ("S3.checkpoint", "S3.pending-handoff", "S1.checkpoint", "S1.pending-handoff"):
+        with tempfile.TemporaryDirectory(prefix="campaign-cleanup-legacy-") as tmp:
+            root = Path(tmp)
+            state(root, "S1", "C1")
+            state(root, "S3", "C2")
+            touch(root, ".cursor/.tracking/tracker-C1.md")
+            touch(root, ".cursor/.tracking/tracker-C2.md")
+            touch(root, ".cursor/.session/S3.tracker-nudge", "1796476890\n")
+            touch(root, f".cursor/.session/{legacy}", "15\n")
+
+            script = write_script(root)
+            for command in ("inventory", "apply"):
+                result = run(script, root, command, "--current-session-id", "S1")
+                assert result.returncode != 0, f"{command} must stop for {legacy}: {result.stdout}"
+                message = result.stdout + result.stderr
+                assert f".cursor/.session/{legacy}" in message, (legacy, message)
+                assert "手動で削除" in message, (legacy, message)
+            assert (root / ".cursor/.session/S3.tracker-nudge").exists(), "apply must not delete anything when stopping"
+            assert (root / f".cursor/.session/{legacy}").exists(), "legacy marker must stay for manual removal"
+
+
 def test_generated_script_uses_skill_owned_path() -> None:
     assert GENERATED_SCRIPT.is_file(), f"generated script is missing: {GENERATED_SCRIPT}"
     assert not LEGACY_GENERATED_SCRIPT.exists(), f"legacy script remains: {LEGACY_GENERATED_SCRIPT}"
@@ -381,6 +468,9 @@ def main() -> int:
         test_tracked_file_is_rejected_before_delete,
         test_empty_runtime_directories_do_not_abort_under_set_u,
         test_invalid_arguments_and_allowlist_are_rejected,
+        test_reread_markers_are_protected_for_current_and_deleted_for_others,
+        test_tracker_nudge_marker,
+        test_legacy_markers_stop_with_guidance,
         test_generated_script_uses_skill_owned_path,
     )
     for test in tests:

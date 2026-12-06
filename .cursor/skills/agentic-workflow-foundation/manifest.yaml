@@ -54,6 +54,8 @@ framework:
     - afterAgentThought
     - subagentStart
     - subagentStop
+    - postToolUse
+    - postToolUseFailure
   exit_codes:
     - code: 0
       meaning: 全検査PASS。次フェーズへ進む
@@ -64,7 +66,10 @@ framework:
   # 追跡ドキュメント（.cursor/.tracking/tracker-{campaign_id}.md）が満たすべき必須セクションの SoT。
   # session-planning テンプレ（追跡ドキュメント作成ガイド）と plan-gate.sh（機械検査）が同一リストを参照する。
   # handoff.manifest_required_sections と同じ単一 SoT 方式。重量機構（Finding Code 79 / 数値判定）は採用しない。
+  # tracker 形式 v2（ADR-0002）: 先頭に「現在の状況」（上書きで最新に保つ。updated_at を持つ。compact 後に本文が注入される）、
+  # 末尾に「判断履歴」（撤回・置換した判断）を置く。並び順は observer が生成する骨格の見出し順になる。
   plan_required_sections:
+    - "現在の状況"
     - "目的と完了条件"
     - "スコープ"
     - "タスク分解"
@@ -72,6 +77,7 @@ framework:
     - "完了チェック"
     - "レビュー完了承認"
     - "例外承認記録"
+    - "判断履歴"
   design_dimensions:
     - id: D-BOUNDARY
       desc: Boundaries（Always/Ask First/Never）の追加・変更
@@ -120,34 +126,24 @@ framework:
     - id: Selective
       rule: 出力の自己レビュー。提出前に「文脈のない読み手が正しく理解・判断できるか」を検証する
   budget_thresholds:
-    # resolve_budget_thresholds.py が project.context_budget.min_context_window_tokens から算出。
-    # 以下は 200K tier のデフォルト。Phase 1.55 resolver が上書きする。
-    min_context_window_tokens: 200000
-    compact_yellow_percent: 60
-    compact_red_percent: 78
-    compact_freshness_sec: 300
-    compact_thrashing_count: 3
+    # 警告閾値（compact / proxy / thrashing）は ADR-0003 で撤去した。以下は固定値で、この seed が単一 SoT（生成時の再導出は無い）。
+    # tracker_nudge_*: session-tracker-nudge.sh の暫定値（分）。stale_minutes の実測で見直す（値の調整は ADR 不要）。
+    # tracker_stale_prompt_count: session-start-gate の G-SESSION-TRACKER-001（tracker 未更新の検出）が参照する prompt 数。
     max_injection_bytes: 8192
     max_snapshot_bytes: 8192
-    yellow:
-      prompt_count: 35
-      shell_bytes: 768000
-      shell_bytes_label: "750 KiB"
-    red:
-      prompt_count: 70
-      shell_bytes: 4194304
-      shell_bytes_label: "4 MiB"
-    checkpoint_interval_prompts: 15
+    tracker_stale_prompt_count: 15
+    tracker_nudge_stale_minutes: 15
+    tracker_nudge_interval_minutes: 15
   # workflow-orchestrator Mode A の初回 Step⑤で使用する review-start 境界。
   # prompt event の最大鮮度だけを設定値とし、session 選択は時刻順へ fallback しない。
   review_start:
     prompt_max_age_seconds: 600
   handoff:
     source_policy: "統一設計書を immutable upstream SoT として読み取り、seed default と root manifest を合成した一時 resolved manifest に展開する"
-    purpose: "長時間セッションによる Lost in the Middle とコンテキストドリフトを防ぎ、新規チャットで作業状態を再構築する"
+    purpose: "長時間セッションや compact をまたいでも、tracker の「現在の状況」で作業状態を保って同じチャットで作業を続け、手動で新規チャットへ移る場合も作業状態を再構築できるようにする"
     # 劣化の自覚を促す根拠論文と具体例。論文は移植性のため汎用引用のみ（プロジェクト固有チケットは含めない）。
     paper_citation: "根拠: Liu et al. (2023) 『Lost in the Middle: How Language Models Use Long Contexts』 (TACL)。長い文脈では入力の中央付近にある情報の利用率が相対的に下がることを実証した。"
-    degradation_example: "具体例: 序盤で「この更新処理は必ずトランザクション境界内で実行する」と決めたのに、終盤では境界外に実装してしまう。序盤の制約が AI の注意から落ちるのが典型的な劣化症状で、早期に気づけると handoff のタイミングを逃しにくい。"
+    degradation_example: "具体例: 序盤で「この更新処理は必ずトランザクション境界内で実行する」と決めたのに、終盤では境界外に実装してしまう。序盤の制約が AI の注意から落ちるのが典型的な劣化症状で、判断や制約を tracker の「現在の状況」に書き残しておくと、compact 後も再注入で復元できる。"
     user_invisible: "`.cursor/.session/` のファイルや session_id をユーザーが通常意識する必要はない"
     # campaign_id は親 campaign の安定 ID。創設 session_id と同値で、再開時も変えない。
     # campaign_slug（report / envelope 用）とは別の識別子である。
@@ -164,21 +160,30 @@ framework:
     state_files:
       - path: ".cursor/.session/{session_id}.json"
         role: "セッションごとの累積指標"
-        lifecycle: "session-bootstrap.sh が新規作成し、tracker / evaluator が更新する"
+        lifecycle: "session-bootstrap.sh が新規作成し、budget-tracker / shell-tracker / compact-observer が更新する"
       - path: ".cursor/.session/handoff-{session_id}.md"
         role: "セッションごとの active handoff manifest（並行セッション対応）"
-        lifecycle: "AI が Yellow / Red 受信時に書き出し、session-bootstrap.sh が次セッションで消費する。並行セッションは独立した handoff ファイルを持つ"
+        lifecycle: "手動で新規チャットへ移るとき、AI が書き出し（自動の警告による書き出しは ADR-0003 で廃止）、session-bootstrap.sh が次セッションで消費する。並行セッションは独立した handoff ファイルを持つ"
       - path: ".cursor/.session/handoff-consumed-{orig_sid}-{unix}.md"
         role: "消費済み handoff manifest のアーカイブ（元セッション ID 付きでトレーサビリティ確保）"
         lifecycle: "session-bootstrap.sh が active manifest をリネームして作成する"
       - path: ".cursor/.session/compact-events.jsonl"
-        role: "compact イベントの校正データログ"
+        role: "compact イベントの観測データログ（警告の判定には使わない）"
         lifecycle: "session-compact-observer.sh が preCompact 発火時に追記する"
-      - path: ".cursor/.session/{session_id}.pending-handoff"
-        role: "compact 直後の handoff 発火トリガー（one-shot marker）"
-        lifecycle: "compact-observer が書き、budget-evaluator が検出後に削除する"
+      - path: ".cursor/.session/{session_id}.tracker-nudge"
+        role: "tracker 書き込み催促の「次に判定してよい時刻（UNIX 秒）」を 1 行で持つマーカー（速い経路用）"
+        lifecycle: "session-tracker-nudge.sh が判定のたびに書き直す。campaign-cleanup が削除する"
+      - path: ".cursor/.session/{session_id}.pending-reread"
+        role: "compact 直後の状況注入（tracker の「現在の状況」と直近のやり取りの本文差し込み）のトリガー（one-shot marker。JSON: compacted_at / tracker / retry）"
+        lifecycle: "compact-observer が preCompact で書き（subagent / 別セッションでは書かない）、compact-reread が最初の親ツール呼び出しで消費する（rename に成功したプロセスだけが差し込む）。ツールを呼ばずにターンが終わっても stop Hook は消さず、次ターンの最初の親ツールで差し込まれる。後退経路（旧形式の tracker）で stop 時に未確認の inflight が retry: false なら、再差し込みのために再び書かれる"
+      - path: ".cursor/.session/{session_id}.reread-inflight"
+        role: "後退経路（tracker に「現在の状況」が無い旧形式・プレースホルダのみ）で、Read 指示を差し込み済みで tracker の Read を確認中の読み直し（JSON は pending-reread と同形）。本文を差し込んだ場合は作らない"
+        lifecycle: "compact-reread が pending-reread の rename で作る。本文を差し込む経路ではその場で削除する。後退経路では tracker の Read（verified）または stop（再差し込みの予約 / unverified）で削除する。回数や状態は state JSON ではなくこのファイルだけで持つ"
+      - path: ".cursor/.session/compact-reread-outcomes.jsonl"
+        role: "compact 後の状況注入と読み直しの結果ログ（session_id / campaign_id / compacted_at / outcome / reason / retried / observed_at。差し込み時の行は outcome が delivered / delivered_fallback で、injected_at / block_bytes / exchanges / truncated / stale_minutes を持つ）。compact-events.jsonl とは別の共有ログ"
+        lifecycle: "compact-reread が差し込み時に delivered / delivered_fallback を、後退経路の確認結果として verified / unverified を追記し、observer が予約中の retry を上書きするときに superseded（unverified の理由）を追記する。campaign-cleanup は compact-events.jsonl と同じく常に削除するため、集計は cleanup の前に転記する"
       - path: ".cursor/.session/pre-compact-{session_id}.md"
-        role: "preCompact 時の包括的構造化スナップショット（追跡ドキュメント + turns.jsonl 末尾 + state を統合した復旧用退避）"
+        role: "preCompact 時の包括的構造化スナップショット（追跡ドキュメントの「現在の状況」ブロック（旧形式は先頭 4096 bytes）+ progress.jsonl の直近のやり取り + state を統合した復旧用退避）"
         lifecycle: "compact-observer が preCompact 発火時に生成する。session-bootstrap.sh が次セッションで突合・注入に使用する"
       - path: ".cursor/.session/{session_id}.turns.jsonl"
         role: "全ターンの prompt + AI 応答 + thinking をゼロコストで記録する会話ログ"
@@ -189,20 +194,21 @@ framework:
       - path: ".cursor/.session/{session_id}.progress.jsonl"
         role: "構造化されたセッション観測イベントの追記ログ"
         lifecycle: "session-progress-emitter.sh が Hook イベントごとに追記する。初回 Step⑤ Mode A では review-start gate が検証後に session-progress-append.sh を呼び kind=review_start を追記・readbackする"
+    # ADR-0003: 警告（YELLOW / RED / CHECKPOINT）は出さない。通常の操作は不要で、手動で新規チャットへ移る場合だけ手順がある。
     user_actions:
-      - warning: "[CONTEXT_BUDGET=YELLOW]"
-        action: "現在の作業の区切りを意識し、区切りが見えたタイミングで Cmd+N を開く"
-      - warning: "[CONTEXT_BUDGET=RED]"
-        action: "すぐに Cmd+N で新規チャットを開き、同セッションで新規実装を続行しない"
+      - warning: "compact の通知（user_message）"
+        action: "操作は不要。同じチャットで作業が続き、次のツール呼び出しで compact 前の状況が自動的に再注入される"
+      - warning: "[CONTEXT_TRACKER_NUDGE]（AI への催促）"
+        action: "操作は不要。AI が追跡ドキュメントの「現在の状況」を更新して作業を続ける"
+      - warning: "劣化を感じたとき（任意・手動）"
+        action: "AI に「現在の状況」の更新と必要なら handoff の書き出しを依頼し、Cmd+N で新規チャットを開いて短文を 1 通送る"
     # action だけでなく理由を併記する。理由を読むことで「なぜ禁止か」が腑に落ち、
-    # 引き継ぎ失敗（mis-consume / history-reopen）と劣化ゾーンでの継続を防ぐ。
-    forbidden_after_red:
+    # 引き継ぎ失敗（mis-consume / history-reopen）を防ぐ。
+    forbidden_when_handing_off:
       - action: "別の新規チャットを途中で開く"
         reason: "意図しない handoff manifest が選択され、本来の再開チャットに正しい文脈が引き継がれない（mis-consume）"
       - action: "Cursor の過去チャット履歴を開き直して再開したつもりになる"
         reason: "sessionStart Hook が期待通り再発火せず、handoff manifest が注入されない（history-reopen）"
-      - action: "同セッションで「もう少しだけ」と続行する"
-        reason: "Lost in the Middle の劣化ゾーンで実装を続けることになり、品質劣化の主要失敗モードに陥る"
     failure_modes:
       - id: "mis-consume"
         symptom: "複数の handoff manifest が存在する場合に意図しないものが選択され、本来の文脈が再開チャットに注入されない"
@@ -210,12 +216,9 @@ framework:
       - id: "history-reopen"
         symptom: "過去チャット履歴を開き直しても sessionStart Hook が期待通り再発火しない場合がある"
         mitigation: "Cmd+N で新規チャットを開き、短文を1通送って bootstrap に注入させる"
-      - id: "heavy-short-session"
-        symptom: "短時間でも大量ログや重い議論でコンテキスト劣化が先に進む"
-        mitigation: "shell_bytes と prompt_count の OR 判定で早期検知する。必要なら手動で handoff を作る"
-      - id: "compact-thrashing"
-        symptom: "同一セッション内で compact が 3 回以上発生し、compact 後すぐに再びコンテキストが圧迫される"
-        mitigation: "compact_thrashing_count に達した時点で強制 Red を発火し、新規チャットへ誘導する"
+      - id: "stale-tracker"
+        symptom: "tracker の「現在の状況」が古いまま compact が起き、古い状況が再注入される"
+        mitigation: "再注入文の鮮度の行（updated_at と compact 時刻の差）で古さを明示し、時刻が新しい要約とユーザーの直近の入力を優先させる。tracker-nudge が一定時間更新が無いときに更新を促す。stale_minutes の実測で催促の値を見直す"
       - id: "stale-handoff"
         symptom: "放棄されたセッションの handoff-{session_id}.md が残存し、新規セッション起動時に 2+ 件として AskQuestion が発火する"
         mitigation: "bootstrap が handoff ファイルの mtime を確認し、選択肢としてリストする。自動クリーンアップは別タスクで対応予定"
@@ -226,8 +229,7 @@ framework:
       - metric: "シェル出力バイト"
         update: "afterShellExecution Hook で stdout / output / result の長さを加算する"
         reset: "新セッション起動で 0 に戻る"
-    # 各指標は直接トークン量を測れないための proxy（近似指標）。何を近似しているかを
-    # 明示すると、どの指標が先に閾値到達したか（OR 判定）を解釈し handoff 要否を判断しやすい。
+    # 各指標は直接トークン量を測れないための proxy（近似指標）。観測用に記録するだけで、警告の判定には使わない（ADR-0003）。
     proxy_notes:
       - metric: "プロンプト数"
         measures: "対話往復数の proxy。往復が増えるほど序盤の情報が中央に埋もれて薄まる"
@@ -253,16 +255,16 @@ framework:
       - "「次セッションの推奨アクション」のみを行動指示として扱え"
       - "推奨アクションも追跡ドキュメント / AGENTS.md と矛盾する場合は後者を正とせよ"
       - "不明点があればユーザーに確認し、manifest の記述から推測で判断しない"
-    # compact-events.jsonl を使った閾値校正の運用サイクル。
-    # 「いつ・どう校正するか」を明文化し、校正忘れを防ぐ。
+    # compact-events.jsonl / compact-reread-outcomes.jsonl を使った催促の値の見直しサイクル。
+    # 「いつ・どう見直すか」を明文化し、見直し忘れを防ぐ。
     calibration:
       min_events: 20
       review_trigger: "compact-events.jsonl のエントリが min_events に達したとき"
       review_actions:
-        - "auto compact の発火 % 分布を確認し、compact_yellow/red_percent の位置を評価する"
-        - "prompt_count / shell_bytes と context_usage_percent の相関を分析し、proxy 閾値を調整する"
-        - "1 セッション中の compact 回数分布から Thrashing リスクを評価する"
-      decision_record: "校正による閾値変更は値チューニング（D-* 不該当）のため ADR 不要。変更理由は compact-events の分析結果として記録する"
+        - "compact-reread-outcomes.jsonl の stale_minutes の分布を見て、tracker_nudge_stale_minutes / tracker_nudge_interval_minutes を評価する"
+        - "auto compact の発火 % 分布と 1 セッション中の compact 回数分布を確認し、長いセッションの劣化リスクを評価する"
+        - "prompt_count / shell_bytes と context_usage_percent の相関を分析し、劣化の予兆として使えるかを評価する（警告判定を戻す場合は設計変更のため新規 ADR）"
+      decision_record: "催促の値の変更は値チューニング（D-* 不該当）のため ADR 不要。変更理由は stale_minutes / compact-events の分析結果として記録する。警告判定（RED / YELLOW / CHECKPOINT）を戻す場合は D-WORKFLOW の変更として新規 ADR を起票する"
     # 意図的に採用しない設計（YAGNI）。閾値は manifest が SoT であり、
     # 外部設定機構や個人別オーバーライドは観測ベースの必要性が複数回確認されるまで作らない。
     non_goals:
@@ -270,9 +272,9 @@ framework:
       - "個人別オーバーライド（.session-budget.local.json 等の階層化設定）"
     # 将来拡張候補。proxy 指標の誤検知を補完する方向の設計メモ。
     future_notes:
-      - "Phase 2: stop / beforeSubmitPrompt に context_window フィールドが追加されれば、毎ターン token% 判定が可能になり proxy を完全 fallback に降格できる"
-      - "Phase 2: preCompact に followup_message / additional_context が追加されれば、compact 直前に AI が自律的に handoff 作業を完了できる"
-      - "Phase 2 の Cursor Forum 機能要望は compact-events.jsonl の校正データが 20 件以上蓄積してから起票する（データに基づいた要望の方が説得力がある）"
+      - "stop / beforeSubmitPrompt に context_window フィールドが追加されても、警告は戻さない（ADR-0003）。使うなら compact-events の観測の補完に限る"
+      - "preCompact に additional_context が追加されれば、compact 直前に tracker の更新を促せる。postToolUse の催促（session-tracker-nudge）の補完候補"
+      - "Cursor Forum の機能要望は compact-events.jsonl の観測データが 20 件以上蓄積してから起票する（データに基づいた要望の方が説得力がある）"
     # 参考リンク。リポ内の安定リンクのみを焼き込み、プロジェクト固有チケットや
     # 未検証の外部引用は含めない（移植性とトレーサビリティの両立）。
     references:
@@ -837,21 +839,38 @@ outputs:
     required_sections:
       - "preCompact"
       - "compact-events.jsonl"
-      - "pending-handoff"
-  - path: .cursor/hooks/session-budget-evaluator.sh
-    template: hooks/session-budget-evaluator.sh.template
+      - "pending-reread"
+      - "parent_agent_id"
+      - "REQUIRED_SECTIONS"
+  - path: .cursor/hooks/session-compact-reread.sh
+    template: hooks/session-compact-reread.sh.template
     mode: render
     executable: true
     required_sections:
-      - "CONTEXT_BUDGET"
-      - "followup_message"
-      - "pending-handoff"
+      - "postToolUse"
+      - "postToolUseFailure"
+      - "pending-reread"
+      - "reread-inflight"
+      - "additional_context"
+      - "parent_agent_id"
+      - "compact-reread-outcomes.jsonl"
+      - "CONTEXT_RESTORE"
+      - "delivered_fallback"
+  - path: .cursor/hooks/session-tracker-nudge.sh
+    template: hooks/session-tracker-nudge.sh.template
+    mode: render
+    executable: true
+    required_sections:
+      - "postToolUse"
+      - "additional_context"
+      - "parent_agent_id"
+      - "tracker-nudge"
   - path: .cursor/hooks/README.md
     template: hooks/README.md.template
     mode: render
     required_sections:
       - "fail_open"
-      - "判定優先順位"
+      - "tracker 書き込み催促"
       - "仕組みの全体像"
       - "review_start"
       - "find-generic-password|find-internet-password|dump-keychain"
@@ -862,6 +881,8 @@ outputs:
     required_sections:
       - '"version": 1'
       - "sessionStart"
+      - "postToolUse"
+      - "postToolUseFailure"
       - "stop"
   - path: docs/AGENT_RUNBOOK.md
     template: docs/AGENT_RUNBOOK.md.template
@@ -944,11 +965,11 @@ outputs:
     required_sections:
       - "preCompact"
       - "compact-events.jsonl"
-      - "校正サイクル"
+      - "催促の値の見直しサイクル"
       - "MemPalace"
       - "将来拡張候補"
       - "意図的に採用しない設計"
-      - "閾値の決定根拠"
+      - "固定値の位置づけ"
       - "tracker と handoff manifest"
       - "campaign_id"
   # 技術ブループリント（project.tech_stack_design_filename が指す .cursor/docs/ の正本）を、
@@ -2049,9 +2070,6 @@ project:
   # 下流注記: トレーサビリティ要件がある業務プロジェクトでは SoT §6 準拠
   #   （ルート直下 plan.md + archive/ 保管 + git 管理）に戻すことを推奨する。
   tracking_artifact: ".cursor/.tracking/tracker-{campaign_id}.md"
-  # resolve_budget_thresholds.py（Phase 1.55）が確定する。以下は seed default。
-  context_budget:
-    min_context_window_tokens: 200000
   # 固定値（本基盤が表す機能の説明。PO には問わない）。
   agent_role: "自己完結 SoT（manifest + templates）から Agentic Workflow 基盤ファイル群を決定論的に生成・監査・メンテナンスするエージェント"
   # 固定値（PO には問わない）。

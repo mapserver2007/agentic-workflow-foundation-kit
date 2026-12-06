@@ -240,13 +240,6 @@ def test_prompt_and_session_failures() -> None:
         _write_progress(root, "s1", [_prompt_event("s1")])
         (root / ".cursor" / ".session" / "handoff-s1.md").write_text("# retired\n", encoding="utf-8")
 
-    def red_state(root: Path) -> None:
-        _write_progress(root, "s1", [_prompt_event("s1")])
-        (root / ".cursor" / ".session" / "s1.json").write_text(
-            '{"session_id":"s1","last_warning_level":"red"}\n',
-            encoding="utf-8",
-        )
-
     def filename_mismatch(root: Path) -> None:
         _write_progress(root, "s1", [_prompt_event("other")])
 
@@ -276,7 +269,6 @@ def test_prompt_and_session_failures() -> None:
         ("multiple", multiple),
         ("expired", expired),
         ("retired", retired),
-        ("red-state", red_state),
         ("filename-mismatch", filename_mismatch),
         ("old-review-only", old_review_only),
     ])
@@ -298,6 +290,20 @@ def test_prompt_and_session_failures() -> None:
                 for row in _rows(path)
             )
             assert after_review_count == before_review_count, label
+
+
+def test_legacy_red_state_does_not_retire_session() -> None:
+    """旧版の evaluator が書いた last_warning_level=red の state があっても、退役扱いにしない（ADR-0003 後の互換処理の削除）。"""
+    temporary, root, report = _setup()
+    with temporary:
+        progress = _write_progress(root, "s1", [_prompt_event("s1")])
+        (root / ".cursor" / ".session" / "s1.json").write_text(
+            '{"session_id":"s1","last_warning_level":"red"}\n',
+            encoding="utf-8",
+        )
+        result = _run(root, report)
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert len([row for row in _rows(progress) if row["kind"] == "review_start"]) == 1
 
 
 def test_unrelated_legacy_prompt_does_not_block_target_session() -> None:
@@ -697,6 +703,7 @@ def main() -> int:
     tests = (
         test_success_without_agent_shell_session_and_idempotency,
         test_prompt_and_session_failures,
+        test_legacy_red_state_does_not_retire_session,
         test_unrelated_legacy_prompt_does_not_block_target_session,
         test_unrelated_corrupt_progress_does_not_block_target_session,
         test_target_corrupt_progress_is_rejected,

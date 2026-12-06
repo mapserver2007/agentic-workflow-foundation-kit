@@ -14,12 +14,13 @@ Cursor の [Hooks](https://cursor.com/docs/hooks) 機能で利用するスクリ
 |---|---|---|---|---|
 | [guard-git-write.sh](guard-git-write.sh) | `beforeShellExecution` | Git の不可逆操作を deny、履歴書き換えを ask、**`gh` CLI 全般を deny**（選択 provider の境界を迂回するため wrapper を案内） | Enforcement | deny対象はfail_closed / それ以外はfail_open |
 | [session-bootstrap.sh](session-bootstrap.sh) | `sessionStart` | state に `campaign_id` を必ず設定（bind / mint 条件は「仕組みの全体像」末尾の bootstrap 分岐）し、`handoff-{session_id}.md`（0/1/2+ 分岐）と pre-compact snapshot をスキャンして `additional_context` 注入（サイズ上限 {{framework.budget_thresholds.max_injection_bytes}} bytes）・アーカイブ | Observation / Handoff | fail_open |
-| [session-budget-tracker.sh](session-budget-tracker.sh) | `beforeSubmitPrompt` | `prompt_count` をインクリメントし、{{framework.budget_thresholds.checkpoint_interval_prompts}} prompts 間隔で checkpoint marker を書く。prompt テキスト先頭 1000 bytes を `turns.jsonl` に追記 | Observation | fail_open |
+| [session-budget-tracker.sh](session-budget-tracker.sh) | `beforeSubmitPrompt` | `prompt_count` をインクリメントする（観測用。警告や催促の発火には使わない）。prompt テキスト先頭 1000 bytes を `turns.jsonl` に追記 | Observation | fail_open |
 | [session-shell-tracker.sh](session-shell-tracker.sh) | `afterShellExecution` | `shell_bytes` に直近シェル出力長を加算 | Observation | fail_open |
 | [session-response-tracker.sh](session-response-tracker.sh) | `afterAgentResponse` / `afterAgentThought` | AI 応答 / thinking テキストの先頭 1000 bytes を `{session_id}.turns.jsonl` に追記するゼロコスト会話ログ | Observation | fail_open |
 | [session-progress-emitter.sh](session-progress-emitter.sh) | `beforeSubmitPrompt` / `afterAgentThought` / `afterAgentResponse` / `afterShellExecution` / `subagentStart` / `subagentStop` | 構造化されたセッション観測イベントを `{session_id}.progress.jsonl` に追記する | Observation | fail_open |
-| [session-compact-observer.sh](session-compact-observer.sh) | `preCompact` | compact 直前の token% を state に記録し、state.campaign_id の tracker を参照して `compact-events.jsonl` に校正データを追記し、`pending-handoff` マーカーを書き、包括的構造化スナップショット（campaign tracker + turns.jsonl 末尾 + state）を自動退避する | Observation | fail_open |
-| [session-budget-evaluator.sh](session-budget-evaluator.sh) | `stop` | token%（あれば優先）または proxy 指標で Yellow/Red 判定し、昇格時のみ `followup_message` で AI に Context Budget Protocol を促す。`pending-handoff` マーカー検出時は即座に compact 連動 handoff を発火する。state.campaign_id と tracker_path を含む handoff manifest の骨格を機械生成する。checkpoint marker 検出時は判断構造の外部化を促す | Advisory (followup) | fail_open |
+| [session-compact-observer.sh](session-compact-observer.sh) | `preCompact` | compact 直前の token% を state に記録し、state.campaign_id の tracker を参照して `compact-events.jsonl` に観測データを追記し、`pending-reread` マーカー（親セッションの compact のときだけ）を書き、包括的構造化スナップショット（tracker の「現在の状況」ブロック + progress.jsonl の直近のやり取り + state）を自動退避する。tracker が無ければ、manifest の `framework.plan_required_sections` から必須節の骨格を生成する | Observation | fail_open |
+| [session-compact-reread.sh](session-compact-reread.sh) | `postToolUse` / `postToolUseFailure` / `stop` | compact 直後の最初の親ツール呼び出しで `additional_context` により、tracker の「現在の状況」ブロックと `progress.jsonl` の直近のやり取り（ユーザー入力 5 件・応答 3 件、合計 8KB まで）を本文として AI に渡す（`pending-reread` を rename して消費。鮮度は `updated_at` と compact 時刻の差で 1 行にして示す）。tracker が旧形式（「現在の状況」が無い・プレースホルダのみ）なら、従来どおり tracker の Read を指示する後退経路に入り、Read を確認して `compact-reread-outcomes.jsonl` に結果を記録し、`stop` で未確認の分を確定する（初回は次ターンへ 1 回だけ再差し込みを予約）。subagent 内のイベントは対象外。注入文の末尾には「「## 現在の状況」が実際の作業と食い違っていれば更新し `updated_at` を書き換えよ」の更新指示を付ける（合計上限での切り詰めの後に付けるため消えない）。compact を警告や新規チャット誘導の契機にしない（ADR-0003） | Advisory (additional_context) | fail_open |
+| [session-tracker-nudge.sh](session-tracker-nudge.sh) | `postToolUse` | 親のツール呼び出しで、tracker の `## 現在の状況` の `updated_at`（取れなければ mtime）が {{framework.budget_thresholds.tracker_nudge_stale_minutes}} 分以上前なら、`additional_context` で更新を促す（再催促の間隔 {{framework.budget_thresholds.tracker_nudge_interval_minutes}} 分）。`{session_id}.tracker-nudge` マーカーに「次に判定してよい時刻」を持ち、時刻前は `jq` を起動せずに `{}` を返す。compact 直後の状況注入が進行中（`pending-reread` / `reread-inflight`）のときは重ねない。画面に見える新しいターンは作らない（ADR-0003） | Advisory (additional_context) | fail_open |
 
 ## 明示実行 helper（Hook ではない）
 
@@ -32,7 +33,7 @@ Cursor の [Hooks](https://cursor.com/docs/hooks) 機能で利用するスクリ
 
 `session-byte-count.sh` は `hooks.json` に登録しない。source 時に stdin を消費せず、出力・`exit`・shell option 変更を行わない。`session_byte_count TEXT` は byte 数を stdout へ返し、`session_byte_prefix MAX_BYTES TEXT` / `session_byte_suffix MAX_BYTES TEXT` は UTF-8 code point の途中で切断せず上限以下の文字列を返す。成功は return 0、引数不正または不正 UTF-8 は return 2、実行時依存の欠落は return 127 とする。観測 Hook は helper の失敗時に fail-open、`session-progress-append.sh` は fail-closed で停止する。
 
-> `stop` Hook は `loop_limit`（hooks.json 側で 5）に従い同一セッション内で再発火可能。重複通知は `last_warning_level` で抑止する。
+> `stop` Hook に登録されるのは `session-compact-reread.sh`（後退経路の inflight 確定）だけである。RED / YELLOW / CHECKPOINT の判定を行う stop Hook は廃止した（ADR-0003）。同一チャットで作業を続け、新規チャットへの移行はユーザーが手動で行う場合だけとする。
 
 ## 仕組みの全体像
 
@@ -40,7 +41,6 @@ Cursor の [Hooks](https://cursor.com/docs/hooks) 機能で利用するスクリ
 [ユーザー: プロンプト送信]
   → beforeSubmitPrompt Hook → session-budget-tracker.sh
     → prompt_count +1 + prompt テキスト先頭 1000B を turns.jsonl に追記
-  → {{framework.budget_thresholds.checkpoint_interval_prompts}} の倍数なら checkpoint marker を書く
 [AI 応答 / thinking]
   → afterAgentResponse Hook → session-response-tracker.sh
     → AI 応答テキスト先頭 1000B を turns.jsonl に追記
@@ -66,16 +66,22 @@ Cursor の [Hooks](https://cursor.com/docs/hooks) 機能で利用するスクリ
   → afterShellExecution Hook → session-shell-tracker.sh (shell_bytes 加算)
 [Cursor: コンパクション直前]
   → preCompact Hook → session-compact-observer.sh
-  → token% を state に記録 + compact-events.jsonl に追記 + pending-handoff マーカー作成
+  → token% を state に記録 + compact-events.jsonl に追記
+  → 親セッションの compact なら pending-reread マーカー作成（使用率が取れない compact でも書く）
   → 包括的構造化スナップショットを .cursor/.session/pre-compact-{session_id}.md に自動退避
-    （追跡ドキュメント + turns.jsonl 末尾 20 行 + state を統合）
+    （tracker の「現在の状況」ブロック + progress.jsonl の直近のやり取り + state を統合。turns.jsonl の末尾 20 行は含めない）
   → user_message でユーザーに compact 発生を通知
+[compact 後の最初の親ツール呼び出し（subagent 内は対象外）]
+  → postToolUse / postToolUseFailure Hook → session-compact-reread.sh
+  → pending-reread を原子的に rename して消費し、additional_context で「現在の状況」ブロックと直近のやり取りを本文として渡す（旧形式の tracker は reread-inflight を残して tracker の Read を指示する）
+  → 差し込みの記録（delivered / delivered_fallback）を compact-reread-outcomes.jsonl に残す。後退経路だけ、tracker の Read（パスは実体に正規化して照合）を検出したら inflight を削除し verified を記録
 [AI 応答完了]
-  → stop Hook → session-budget-evaluator.sh (判定優先順位に従い閾値判定: pending-handoff → token% → proxy OR)
-  → Yellow/Red 発火時: handoff manifest の骨格（必須見出し）を機械生成し followup_message を返却（checkpoint より優先）
-  → checkpoint marker あり（Yellow/Red 未到達時）→ [CONTEXT_CHECKPOINT] で判断構造の外部化を促す
-  → AI が裏で追跡ドキュメント / manifest 更新 + ユーザーに Cmd+N を促す
-[ユーザー: Cmd+N で新規チャット]
+  → stop Hook → session-compact-reread.sh（後退経路の未確認の inflight を確定: 初回は次ターンへ再差し込みを予約、再差し込み後は unverified を記録。{} を返し警告には影響しない）
+[AI の親ツール呼び出し（subagent 内は対象外）]
+  → postToolUse Hook → session-tracker-nudge.sh
+  → 次回判定時刻（tracker-nudge マーカー）前なら jq を起動せず終了
+  → tracker の「現在の状況」の updated_at が古ければ additional_context で更新を促し、次回判定時刻を書き直す（新ターンは作らない）
+[ユーザー: 手動で新規チャットを開く（作る handoff がある場合だけ）]
   → sessionStart Hook → session-bootstrap.sh
   → handoff-{session_id}.md をスキャン（0/1/2+ 分岐）
   → 1 件: campaign_id を state に bind → auto-inject + consumed リネーム（サイズ上限 {{framework.budget_thresholds.max_injection_bytes}} bytes）→ 注入成功時だけ origin session に一致する snapshot と突合
@@ -87,35 +93,47 @@ Cursor の [Hooks](https://cursor.com/docs/hooks) 機能で利用するスクリ
 
 ### UTF-8 byte-count の共通契約
 
-Context Budget の byte フィールドはすべて UTF-8 byte-count で記録・比較する。`session-budget-tracker.sh` の prompt byte、`session-shell-tracker.sh` の `shell_bytes`、response / progress の `bytes`、bootstrap の注入サイズ、compact snapshot の tracker サイズ、progress の `output_tail` は同じ `session-byte-count.sh` を使う。`session-budget-evaluator.sh` は Hook が記録した byte 値の読取・比較だけを行い、計測単位を再解釈しない。
+Context Budget の byte フィールドはすべて UTF-8 byte-count で記録・比較する。`session-budget-tracker.sh` の prompt byte、`session-shell-tracker.sh` の `shell_bytes`、response / progress の `bytes`、bootstrap の注入サイズ、compact snapshot の tracker サイズ、progress の `output_tail` は同じ `session-byte-count.sh` を使う。
 
 `turns.jsonl` の `bytes` は切り詰め前の入力全体、`progress.jsonl` の `bytes` は保存された `summary` の UTF-8 byte 数を表す。両者は異なるログ契約のフィールドであり、入力サイズとして横断比較する共通指標ではない。 <!-- contract: hooks-readme-byte-fields-semantics -->
 
-`summary` は 1 イベントあたり最大 1000 UTF-8 bytes の暫定運用値である。これは Context Budget の閾値・最小コンテキストウィンドウ・snapshot 全体の容量から算出した値ではない。compact snapshot は tracker を先頭最大 4096 bytes、全体を最大 {{framework.budget_thresholds.max_snapshot_bytes}} bytes、turns は直近最大 20 行として保持するが、全体 byte 制限により 20 行すべての保持を保証しない。復旧情報の SoT は `tracker-{campaign_id}.md` と `handoff-{session_id}.md` であり、turns の summary は直近イベントの識別・補助復旧情報である。`prompt_count` は byte 数ではなく送信回数のまま維持する。 <!-- contract: hooks-readme-summary-limit-and-turns-tail -->
+`summary` は 1 イベントあたり最大 1000 UTF-8 bytes の暫定運用値である。これは Context Budget の閾値や snapshot 全体の容量から算出した値ではない。compact snapshot は tracker の「現在の状況」ブロック（旧形式は先頭）を最大 4096 bytes、progress.jsonl の直近のやり取りを最大 3072 bytes、全体を最大 {{framework.budget_thresholds.max_snapshot_bytes}} bytes として保持し、turns.jsonl の末尾 20 行は含めない。復旧情報の SoT は `tracker-{campaign_id}.md` と `handoff-{session_id}.md` であり、turns の summary は直近イベントの識別・補助復旧情報である。`prompt_count` は byte 数ではなく送信回数のまま維持する。 <!-- contract: hooks-readme-summary-limit-and-turns-tail -->
 
-## 判定優先順位
+## tracker 書き込み催促
 
-evaluator は以下の優先順位で判定する。上位の判定が適用された場合、下位は評価しない。
+RED / YELLOW / CHECKPOINT の判定と、stop の `followup_message` による新規チャットへの誘導は行わない（ADR-0003）。`prompt_count` / `shell_bytes` / `compact_count` は compact でリセットされないため、一部を残すと長い同一チャットでいずれ「新規チャットへ」が戻るからである。劣化の観測は `compact-events.jsonl` と `compact-reread-outcomes.jsonl` で続ける。
 
-| 優先度 | 条件 | 判定方式 | should_emit |
-|---|---|---|---|
-| 1 | `pending-handoff` マーカーあり（compact 直後） | token% で Yellow/Red → 追跡ドキュメント再読 + handoff 指示 | **bypass**（即発火） |
-| 2 | state に `last_compact_usage_percent` あり + 鮮度 OK | token% で Yellow/Red（proxy より優先） | 通常遷移制御 |
-| 3 | token% なし or 鮮度切れ | proxy OR 判定（prompt_count / shell_bytes） | 通常遷移制御 |
-| 4 | いずれの閾値にも未到達 | checkpoint marker → CHECKPOINT followup / なければ素通り | — |
+代わりに、追跡ドキュメント（tracker）の `## 現在の状況` をモデルが更新し続けるよう、`postToolUse` の `additional_context`（進行中ターンへの差し込み。画面に見える新ターンを作らない）で催促する。
 
-### コンパクション連動 handoff（pending-handoff パターン）
+| 契機 | 担当 Hook | 内容 |
+|---|---|---|
+| tracker の `updated_at` が {{framework.budget_thresholds.tracker_nudge_stale_minutes}} 分以上前（再催促は {{framework.budget_thresholds.tracker_nudge_interval_minutes}} 分間隔） | `session-tracker-nudge.sh` | `## 現在の状況` を更新し `updated_at` を書き換える指示（現在地と次の一手 / 有効な判断 / ユーザーの回答と承認 / 追加の制約 / 作業中の発見。撤回・置換した判断は「判断履歴」へ） |
+| compact 直後の最初の親ツール呼び出し | `session-compact-reread.sh` | 状況ブロックと直近のやり取りの注入。末尾に同じ更新指示を付ける |
 
-`preCompact` Hook は `followup_message` を返せないため、MemPalace と同じ「pending マーカーパターン」を採用する。
+催促の値（{{framework.budget_thresholds.tracker_nudge_stale_minutes}} 分 / {{framework.budget_thresholds.tracker_nudge_interval_minutes}} 分）は暫定で、`stale_minutes` の実測で見直す（値の調整は ADR 不要）。
 
-1. `session-compact-observer.sh` が preCompact 発火時に `.cursor/.session/{session_id}.pending-handoff` マーカーを書く
-2. compact 後の最初のターンで `session-budget-evaluator.sh`（stop hook）がマーカーを検出し、マーカー内の token% で Yellow/Red を判定して should_emit を bypass し即座に handoff followup を発火する
-3. compact 直後の followup には **追跡ドキュメントの再読** を明示的に指示する（compact で in-context が要約されたため）
+`session-tracker-nudge.sh` は全ツール呼び出しで走るため、速い経路を持つ。`{session_id}.tracker-nudge` マーカーに「次に判定してよい時刻（UNIX 秒）」を 1 行で書き、時刻前なら `jq` を起動せずに `{}` を返す。催促したときは「現在 + 再催促間隔」、tracker が新しいときは「更新時刻 + 催促までの分数」、campaign や tracker が無い・compact 直後の注入が進行中のときは「現在 + 60 秒」を書く。subagent 内のイベントと別セッションのイベントは対象外。
+
+### compact 直後の状況注入（pending-reread パターン）
+
+ターンの途中で compact 前の状況を本文として差し込み、同じチャットで作業を続けさせる（ADR-0002 / ADR-0003）。compact は警告や新規チャット誘導の契機にしない。
+
+1. `session-compact-observer.sh` が preCompact 発火時に `{session_id}.pending-reread` を書く（`parent_agent_id` がある subagent の compact、または入力の `session_id` が `CTX_BUDGET_SESSION_ID` と異なる場合は書かない。使用率は使わない）
+2. `session-compact-reread.sh`（postToolUse / postToolUseFailure）が最初の**親**ツール呼び出しで、`additional_context` に次を渡す。親かどうかは `parent_agent_id` / `parent_tool_call_id` が空であることだけで判定する
+   - 見出し `[CONTEXT_RESTORE]` と、鮮度の 1 行（tracker の `updated_at` と compact 時刻の差。`updated_at` が無ければ「鮮度は不明」）
+   - tracker の `## 現在の状況` から次の `## ` までのブロック（上限 4096 bytes。超えたら切り詰めたことを明記）
+   - `progress.jsonl` の直近のやり取り（ユーザー入力 5 件・応答 3 件、各 400 bytes・合計 3072 bytes まで。思考とシェルは含めない。壊れた行は飛ばす）
+   - 参照先（tracker 全文のパス、step envelope 候補 3 件）と、優先順位のルール（時刻が新しい方を正とし、ユーザーの直近の入力は常に優先）
+   - 末尾の固定文: 優先順位のルールと、更新指示（「## 現在の状況」が実際の作業と食い違っていれば更新し `updated_at` を書き換える）。合計上限での切り詰めは本文だけにかけ、この固定文は切り詰めの後に付ける
+   合計の上限は 8192 bytes（固定文を含む）。応答は 1 ターンの終了時に記録されるため、ターンの途中で compact した場合、進行中ターンの応答は含まれない
+3. tracker が旧形式（「現在の状況」が無い、またはプレースホルダだけ）の場合は後退する。従来どおり `[CONTEXT_REREAD]` で tracker の Read を指示し（直近のやり取りは付ける）、`reread-inflight` で Read を確認する。tracker の Read を検出したら `verified`、ターンが終わっても読まれなければ（初回は）次ターンの最初の親ツールで 1 回だけ再差し込みし、それでも読まれなければ `unverified` を記録する。tracker が読めない場合は直近のやり取りだけを差し込む
+4. 差し込みの結果は `compact-reread-outcomes.jsonl` に `delivered` / `delivered_fallback` として記録する。差し込み文がユーザーに表示されるかは未確認で、ユーザーへの通知は observer の `user_message` が担う
+5. マーカーが無いときは `jq` を起動せずに `{}` を返す（全ツール呼び出しで発火するため）。並列の postToolUse は、差し込みは `mv` の rename、記録は `rm` の成功を勝者の条件にして二重実行を避ける
 
 ## 設計原則
 
 - **Enforcement**: `guard-git-write.sh` は Git の危険操作を deny / ask し、`gh` CLI 全般を deny する。AI の GitHub API / Git network operation は `bin/*-safe` wrapper 経由に限定する。ユーザー直接 SSH は対象外で、raw AI SSH は論理禁止に留める。
-- **観測 + 助言**: `session-*` 系は AI をブロックせず、state を蓄積してしきい値超過時のみ助言を返す。
+- **観測 + 助言**: `session-*` 系は AI をブロックせず、state と会話ログを蓄積し、tracker の書き込みを `additional_context`（画面に新ターンを作らない）で促す。
 - **認証モデル**: `init.yaml > github_access.api_credential_provider` が API と AI HTTPS Git の単一 SoT。`github_app` は対象 repo の installation token、`keychain` は専用 service/account の PAT を wrapper 内部だけで取得する。`gh` CLI は認証状態にかかわらず provider 境界を迂回するため deny。
 - **Hook 境界**: Cursor が Hook へ渡すのは AI の直接 shell command。許可済み `bin/*-safe` wrapper が内部で起動する `security` / `git` / `curl` subprocess は `beforeShellExecution` の直接入力ではない。
 - **素通し（ローカル操作）**: `git add` / `git commit`（amend 無し）/ network を伴わない git 読み取り系。AI の fetch/push/clone/pull は専用 wrapper を使う。
@@ -136,7 +154,6 @@ evaluator は以下の優先順位で判定する。上位の判定が適用さ�
 | `prompt_count` | budget-tracker | ユーザープロンプト送信回数 |
 | `shell_bytes` | shell-tracker | シェル実行出力長の累積バイト数 |
 | `edit_count` | （将来拡張用） | 0 初期化のみ |
-| `last_warning_level` | budget-evaluator | `none` / `yellow` / `red`（重複通知抑止） |
 | `last_compact_usage_percent` | compact-observer | 直近コンパクション時の使用率（%）。null = 未取得 |
 | `last_compact_at` | compact-observer | 直近コンパクション時刻（Unix epoch）。null = 未取得 |
 | `compact_trigger` | compact-observer | `auto` / `manual` / null |
@@ -144,14 +161,16 @@ evaluator は以下の優先順位で判定する。上位の判定が適用さ�
 
 `CTX_BUDGET_SESSION_ID` 環境変数を bootstrap が後続 Hook に伝搬する。
 
-### チェックポイント marker（一時ファイル）
+### marker とログ（一時ファイル）
 
 | ファイル | 書き込み元 | 読み取り元 | ライフサイクル |
 |---|---|---|---|
-| `.cursor/.session/{session_id}.checkpoint` | budget-tracker | budget-evaluator | tracker が {{framework.budget_thresholds.checkpoint_interval_prompts}} prompts 間隔で作成。evaluator が検出後に削除（one-shot） |
-| `.cursor/.session/{session_id}.pending-handoff` | compact-observer | budget-evaluator | compact-observer が preCompact 発火時に作成（token% を記載）。evaluator が検出後に削除し即座に compact 連動 handoff を発火 |
-| `.cursor/.session/compact-events.jsonl` | compact-observer | （分析用） | compact イベントの校正データログ。proxy 閾値チューニングと Phase 2 設計の根拠データ |
-| `.cursor/.session/pre-compact-{session_id}.md` | compact-observer | session-bootstrap | preCompact 発火時に生成する包括的構造化スナップショット（追跡ドキュメント + turns.jsonl 末尾 + state、最大 {{framework.budget_thresholds.max_snapshot_bytes}} bytes）。突合・fallback 注入・選択の条件は「仕組みの全体像」の bootstrap 分岐 |
+| `.cursor/.session/{session_id}.pending-reread` | compact-observer / compact-reread | compact-reread | observer が preCompact 発火時に作成する one-shot marker（JSON: `compacted_at` / `tracker` / `retry`）。subagent や別セッションの compact では書かない。compact-reread が最初の親ツール呼び出しで消費する（rename に成功したプロセスだけが差し込む）。stop Hook は消さないため、ツールを呼ばずにターンが終わっても次ターンの最初の親ツールで差し込まれる |
+| `.cursor/.session/{session_id}.tracker-nudge` | tracker-nudge | tracker-nudge | 「次に判定してよい時刻（UNIX 秒）」を 1 行で持つマーカー（速い経路用）。判定のたびに書き直す。旧版が作った `checkpoint` / `pending-handoff` マーカーは、どの Hook も読まず、campaign-cleanup も allowlist 外として停止する（更新前の repo に残っていれば手動で削除する） |
+| `.cursor/.session/{session_id}.reread-inflight` | compact-reread | compact-reread | 後退経路（旧形式の tracker）だけで、Read 指示を差し込み済みで tracker の Read を確認中の状態（JSON は `pending-reread` と同形）。本文を差し込んだ場合は作らない（作っても直ちに削除する）。tracker の Read で削除（verified）、stop で削除（`retry: false` なら再差し込みのため `pending-reread` を書き直し、`retry: true` なら unverified を記録）。回数や状態は state JSON ではなくこのファイルだけで持つ |
+| `.cursor/.session/compact-events.jsonl` | compact-observer | （分析用） | compact イベントの観測データログ（使用率・prompt_count・shell_bytes）。警告の判定には使わない |
+| `.cursor/.session/compact-reread-outcomes.jsonl` | compact-reread / compact-observer | （分析用） | compact 後の状況注入と読み直しの結果ログ。共通のキーは `session_id` / `campaign_id` / `compacted_at` / `outcome` / `reason` / `retried` / `observed_at`。差し込み時の行は `outcome` が `delivered`（本文を差し込んだ）/ `delivered_fallback`（旧形式・tracker 不在で後退した）で、`injected_at` / `block_bytes` / `exchanges`（件数）/ `truncated` / `stale_minutes`（鮮度。不明なら null）を持つ。後退経路の確認結果は `outcome`（`verified` / `unverified`）と `reason`（`tracker_read` / `turn_ended` / `superseded`）。`compact-events.jsonl` とは構造も用途も異なる共有ログで、campaign-cleanup は常に削除する（集計は cleanup の前に転記する） |
+| `.cursor/.session/pre-compact-{session_id}.md` | compact-observer | session-bootstrap | preCompact 発火時に生成する包括的構造化スナップショット（追跡ドキュメントの「現在の状況」ブロック（旧形式は先頭 4096 bytes）+ progress.jsonl の直近のやり取り + state、最大 {{framework.budget_thresholds.max_snapshot_bytes}} bytes）。突合・fallback 注入・選択の条件は「仕組みの全体像」の bootstrap 分岐 |
 | `.cursor/.session/{session_id}.turns.jsonl` | budget-tracker / response-tracker | compact-observer / session-bootstrap | 全ターンの prompt + AI 応答 + thinking をゼロコストで記録する会話ログ。preCompact で snapshot に含まれる |
 | `.cursor/.session/{session_id}.progress.jsonl` | progress-emitter / session-progress-append.sh | 後続の観測者 | prompt / thought / response / shell / subagent lifecycle / `review_start` の構造化イベントログ。セッション中に追記される |
 
@@ -171,63 +190,34 @@ evaluator は以下の優先順位で判定する。上位の判定が適用さ�
 
 明示実行 helper（`session-progress-append.sh`）は Hook ではなく、公開手順から直接呼ばない。`kind=review_start` のみを受け付け、`CTX_BUDGET_SESSION_ID` 以外の session ID 入力は使わない。正規経路では `review-start-gate.sh` が検証済み ID を writer の子プロセス環境だけへ注入する。不正 schema / ID 欠落 / lock / 書込み / readback 失敗は非0を返す（fail_closed）。
 
-## しきい値設定（Context Budget Protocol）
+## 設定値（Context Budget Protocol）
 
+`framework.budget_thresholds` は kit 本体の seed `manifest.yaml` が単一 SoT の固定値で、生成時の再導出は無い（root manifest の同名ブロックは生成に使わない）。
 {{#if foundation.enabled}}
-しきい値の入力 SoT は `project.context_budget.min_context_window_tokens` である。`framework.budget_thresholds` は generate 時に `resolve()` が再導出する派生値であり、root manifest の同名ブロックは生成に使わない。
-変更はウィンドウサイズを編集して `python3 .cursor/skills/agentic-workflow-foundation/scripts/run_resolved_engine.py generate` で再生成する（スクリプト直接編集は audit で drift 検出される）。
+変更は seed `manifest.yaml` を編集し、`run_resolved_engine.py generate` で再生成する（スクリプト直接編集は audit で drift 検出される）。
 {{else}}
-しきい値の入力 SoT は root `manifest.yaml` の `project.context_budget.min_context_window_tokens` である。kit は更新のたびに `resolve()` で `framework.budget_thresholds` を再導出し、root の同名ブロックは生成に使わない。
-変更は overlay のウィンドウサイズを更新し、kit updater（`agentic-workflow-update`）の plan → 計画全体承認 → apply で再生成する。Hook スクリプトを直接編集しない。
+変更は kit 本体の seed を更新し、kit updater（`agentic-workflow-update`）の plan → 計画全体承認 → apply で再生成する。Hook スクリプトを直接編集しない。
 {{/if}}
 
-決定根拠: `min_context_window = {{project.context_budget.min_context_window_tokens}}` tokens（Phase 1.5 で選択）。`resolve_budget_thresholds.py`（Phase 1.55）がこの値から全閾値を決定論的に算出。
+警告閾値（compact の token% / proxy / thrashing）は ADR-0003 で撤去した。現行の固定値は次のとおり。
 
-現行値:
-
-| レベル | prompt_count | shell_bytes | shell (可読) |
-|---|---|---|---|
-| Yellow | {{framework.budget_thresholds.yellow.prompt_count}} | {{framework.budget_thresholds.yellow.shell_bytes}} | {{framework.budget_thresholds.yellow.shell_bytes_label}} |
-| Red | {{framework.budget_thresholds.red.prompt_count}} | {{framework.budget_thresholds.red.shell_bytes}} | {{framework.budget_thresholds.red.shell_bytes_label}} |
-
-> `shell (可読)` は `shell_bytes` を 1024 基数（KiB/MiB）で表記したもの。`resolve_budget_thresholds.py` が tier 算出時に `shell_bytes_label` として manifest へ書き込む。
-
-#### compact 由来の token% 閾値（主指標 — preCompact 経由で取得）
-
-| レベル | token% | 鮮度 |
+| キー | 値 | 参照元 |
 |---|---|---|
-| Yellow | {{framework.budget_thresholds.compact_yellow_percent}}% | {{framework.budget_thresholds.compact_freshness_sec}} 秒以内 |
-| Red | {{framework.budget_thresholds.compact_red_percent}}% | {{framework.budget_thresholds.compact_freshness_sec}} 秒以内 |
+| `max_injection_bytes` | {{framework.budget_thresholds.max_injection_bytes}} | session-bootstrap（新規チャット開始時の注入上限） |
+| `max_snapshot_bytes` | {{framework.budget_thresholds.max_snapshot_bytes}} | session-compact-observer（snapshot の上限） |
+| `tracker_stale_prompt_count` | {{framework.budget_thresholds.tracker_stale_prompt_count}} | session-start-gate の `G-SESSION-TRACKER-001`（tracker 未更新の検出） |
+| `tracker_nudge_stale_minutes` | {{framework.budget_thresholds.tracker_nudge_stale_minutes}} | session-tracker-nudge（催促までの分数。暫定値） |
+| `tracker_nudge_interval_minutes` | {{framework.budget_thresholds.tracker_nudge_interval_minutes}} | session-tracker-nudge（再催促の間隔。暫定値） |
 
-token% は preCompact 発火時の実測値で、取得済みかつ鮮度内なら proxy より優先される（判定優先順位 2）。pending-handoff マーカーがある場合は should_emit を bypass して即座に発火する（同 1）。
+### 観測指標の意味
 
-#### Thrashing 検出（compact 頻発時の強制 Red）
-
-| 条件 | アクション |
-|---|---|
-| 同一セッション内の compact 回数 >= {{framework.budget_thresholds.compact_thrashing_count}} | pending-handoff 検出時に強制 Red に昇格 |
-
-compact 後も急速に再圧迫される状態のため、強制 Red で新規チャットへ誘導する。
-
-### Checkpoint / Yellow / Red 到達時の挙動
-
-| レベル | AI への通知 | AI が取るべきアクション |
-|---|---|---|
-| **Checkpoint** | `[CONTEXT_CHECKPOINT]` を `followup_message` で通知（{{framework.budget_thresholds.checkpoint_interval_prompts}} prompts 間隔） | 追跡ドキュメントに現在フェーズ・採用/却下した判断・ブロッカーを追記する。セッション切り替えは不要 |
-| **Yellow** | `[CONTEXT_BUDGET=YELLOW]` を `followup_message` で通知 | 追跡ドキュメントの「次セッション TODO / 追加調査が必要な項目」を更新し、作業の区切りを準備する |
-| **Red** | `[CONTEXT_BUDGET=RED]` を `followup_message` で通知 | `.cursor/.session/handoff-{session_id}.md` に handoff manifest を書き出し、同セッションで新規実装を続けず新規チャットへ誘導する |
-
-Yellow/Red が checkpoint と同時に発火する場合は Yellow/Red が優先され、checkpoint marker は消去される。重複通知は `last_warning_level` フィールドで抑止される（`none` → `yellow` → `red` の昇格時のみ通知）。
-
-### 各指標が近似するもの（proxy の意味）
-
-2 指標はいずれもトークン量を直接測れないための proxy（近似指標）。
+2 指標はいずれもトークン量を直接測れないための proxy（近似指標）で、観測用に記録するだけである（警告の判定には使わない）。
 
 {{#each framework.handoff.proxy_notes}}
 - **{{this.metric}}**: {{this.measures}}
 {{/each}}
 
-### 各指標の更新タイミング
+### 観測指標の更新タイミング
 
 | 指標 | 更新方式 | リセット |
 |---|---|---|
@@ -246,6 +236,8 @@ Hook の deny / ask / allow、fail-open / fail-closed を含む回帰は、手�
 python3 .cursor/skills/agentic-workflow-foundation/scripts/test_github_auth_runtime.py
 python3 .cursor/skills/agentic-workflow-foundation/scripts/test_session_progress_emitter.py
 python3 .cursor/skills/agentic-workflow-foundation/scripts/test_session_progress_append.py
+python3 .cursor/skills/agentic-workflow-foundation/scripts/test_session_compact_reread.py
+python3 .cursor/skills/agentic-workflow-foundation/scripts/test_session_tracker_nudge.py
 ```
 {{else}}
 Hook の deny / ask / allow、fail-open / fail-closed を含む回帰は kit 側の `bin/foundation-gate scripts` が機械テストする。本リポジトリは `foundation.enabled: false` で基盤保守ゲートを持たないため、ローカルでは Cursor Settings > Hooks の発火確認に留める（kit 本体は kit updater が同期する）。
@@ -313,8 +305,8 @@ Hook が Cursor IDE で正しく認識されているかの確認手順。
 
 | ドキュメント | 内容 |
 |---|---|
-| [`AGENTS.md > Context Budget Protocol`](../../AGENTS.md) | Layer 1 のコンテキスト予算ポリシー（Yellow/Red の AI 行動規範） |
+| [`AGENTS.md > Context Budget Protocol`](../../AGENTS.md) | Layer 1 のコンテキスト予算ポリシー（同一チャット継続と tracker 書き込みの AI 行動規範） |
 | [`docs/QUALITY_GATE.md §2.1`](../../docs/QUALITY_GATE.md) | Hook 強制範囲の SoT（guard-git-write.sh の deny/ask 対象定義） |
-| [`docs/CONTEXT_BUDGET.md`](../../docs/CONTEXT_BUDGET.md) | Context Budget Auto-Handoff の利用者ガイド（ユーザー操作・失敗モード・パス規約） |
+| [`docs/CONTEXT_BUDGET.md`](../../docs/CONTEXT_BUDGET.md) | セッション継続ガイド（Context Budget）の利用者ガイド（ユーザー操作・失敗モード・パス規約） |
 | [`docs/DECISIONS.md`](../../docs/DECISIONS.md) | Hook 設計に関する ADR 記録 |
 | [`.cursor/hooks.json`](../hooks.json) | Hook 登録設定本体（version / イベント / timeout / loop_limit） |

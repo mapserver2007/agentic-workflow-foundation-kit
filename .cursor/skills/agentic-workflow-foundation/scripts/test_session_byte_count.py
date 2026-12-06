@@ -199,7 +199,7 @@ def test_budget_shell_and_response_byte_measurement() -> None:
         assert_equal(budget.returncode, 0, "budget hook")
         state = json.loads((session_dir / "budget-001.json").read_text(encoding="utf-8"))
         assert_equal(state["prompt_count"], 1, "prompt count")
-        assert_equal(state["weighted_prompt_score"], 7, "weighted prompt score")
+        assert "weighted_prompt_score" not in state, "weighted_prompt_score is no longer recorded"
         turn = read_jsonl(session_dir / "budget-001.turns.jsonl")[0]
         assert_equal(turn["bytes"], 3000, "budget prompt bytes")
         assert len(turn["summary"].encode("utf-8")) <= 1000

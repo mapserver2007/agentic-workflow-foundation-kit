@@ -61,9 +61,11 @@ for f in "${tracked[@]}"; do
   echo "--- $f ---"
 
   # --- G-PLAN-SECTION-001: 必須セクション充足 (FAIL) ---
+  # 見出し行（「## <節名>」。末尾の空白・CR は許容）の完全一致で判定する。
+  # 本文中の言及や、節名を接頭辞に持つ別の見出し（例: 「## スコープ外」）では満たさない。
   missing=()
   for sec in "${REQUIRED_SECTIONS[@]}"; do
-    if ! grep -qF "$sec" "$f" 2>/dev/null; then
+    if ! awk -v want="## $sec" '{ sub(/[[:space:]]+$/, ""); if ($0 == want) found = 1 } END { exit !found }' "$f" 2>/dev/null; then
       missing+=("$sec")
     fi
   done
@@ -77,6 +79,24 @@ for f in "${tracked[@]}"; do
   # --- G-PLAN-PLACEHOLDER-001: 未充足プレースホルダ残存 (WARN) ---
   if grep -qE '\[要確認\]|TODO' "$f" 2>/dev/null; then
     echo "[WARN] 未充足プレースホルダ残存（要確認 / TODO マーカー） (G-PLAN-PLACEHOLDER-001)"
+  fi
+
+  # --- G-PLAN-STATUS-001: 「## 現在の状況」の更新時刻と大きさ (WARN) ---
+  # 節スコープ抽出: 「## 現在の状況」から次の「## 」見出しまで（「### 」の小節は節の内側）。
+  # 節そのものの欠落は G-PLAN-SECTION-001（FAIL）が検出するため、ここでは節がある場合だけ判定する。
+  if grep -qE '^## 現在の状況' "$f" 2>/dev/null; then
+    status_section="$(awk '/^## / { if (inblock) exit; if ($0 ~ /^## 現在の状況/) inblock = 1; next } inblock { print }' "$f" 2>/dev/null)"
+    status_reason=""
+    if ! grep -qE '^updated_at:[[:space:]]*[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z' <<<"$status_section" 2>/dev/null; then
+      status_reason+="updated_at が無い（UTC・ISO 8601 の 1 行で書く） "
+    fi
+    status_bytes="$(printf '%s' "$status_section" | LC_ALL=C wc -c | tr -d '[:space:]')"
+    if [[ "$status_bytes" =~ ^[0-9]+$ ]] && (( status_bytes > 3072 )); then
+      status_reason+="「現在の状況」が ${status_bytes} bytes で 3KB を超えている（撤回・置換した判断は「判断履歴」へ移す）"
+    fi
+    if [[ -n "$status_reason" ]]; then
+      echo "[WARN] 「現在の状況」の更新時刻または大きさ (G-PLAN-STATUS-001): ${status_reason}"
+    fi
   fi
 
   # --- G-PLAN-EXCEPTION-001: ゲートスキップ言及時の例外承認記録 (WARN) ---

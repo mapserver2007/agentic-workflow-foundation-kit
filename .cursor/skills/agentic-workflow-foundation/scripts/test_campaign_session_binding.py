@@ -16,7 +16,8 @@ BASH_EXECUTABLE = "/bin/bash"
 
 BOOTSTRAP_TEMPLATE = TEMPLATE_DIR / "hooks" / "session-bootstrap.sh.template"
 BYTE_HELPER_TEMPLATE = TEMPLATE_DIR / "hooks" / "session-byte-count.sh.template"
-EVALUATOR_TEMPLATE = TEMPLATE_DIR / "hooks" / "session-budget-evaluator.sh.template"
+NUDGE_TEMPLATE = TEMPLATE_DIR / "hooks" / "session-tracker-nudge.sh.template"
+BUDGET_TRACKER_TEMPLATE = TEMPLATE_DIR / "hooks" / "session-budget-tracker.sh.template"
 OBSERVER_TEMPLATE = TEMPLATE_DIR / "hooks" / "session-compact-observer.sh.template"
 START_GATE_TEMPLATE = (
     TEMPLATE_DIR / "skills" / "session-handover" / "scripts" / "session-start-gate.sh.template"
@@ -31,21 +32,29 @@ MANIFEST = SKILL_DIR / "manifest.yaml"
 RENDER_VALUES = {
     "{{framework.budget_thresholds.max_injection_bytes}}": "8192",
     "{{framework.budget_thresholds.max_snapshot_bytes}}": "8192",
-    "{{framework.budget_thresholds.checkpoint_interval_prompts}}": "15",
-    "{{framework.budget_thresholds.yellow.prompt_count}}": "35",
-    "{{framework.budget_thresholds.yellow.shell_bytes}}": "768000",
-    "{{framework.budget_thresholds.red.prompt_count}}": "70",
-    "{{framework.budget_thresholds.red.shell_bytes}}": "4194304",
-    "{{framework.budget_thresholds.compact_yellow_percent}}": "60",
-    "{{framework.budget_thresholds.compact_red_percent}}": "78",
-    "{{framework.budget_thresholds.compact_freshness_sec}}": "300",
-    "{{framework.budget_thresholds.compact_thrashing_count}}": "3",
+    "{{framework.budget_thresholds.tracker_stale_prompt_count}}": "15",
+    "{{framework.budget_thresholds.tracker_nudge_stale_minutes}}": "15",
+    "{{framework.budget_thresholds.tracker_nudge_interval_minutes}}": "15",
     "{{project.tracking_artifact}}": ".cursor/.tracking/tracker-{campaign_id}.md",
 }
 
 
+def plan_required_sections() -> list[str]:
+    """manifest の framework.plan_required_sections（observer の骨格の見出しの SoT）を読む。"""
+    manifest = (SKILL_DIR / "manifest.yaml").read_text(encoding="utf-8")
+    block = manifest.split("  plan_required_sections:\n", 1)[1].split("  design_dimensions:", 1)[0]
+    return re.findall(r'^    - "(.+)"$', block, flags=re.MULTILINE)
+
+
 def render_template(template: Path) -> str:
     text = template.read_text(encoding="utf-8")
+    sections = plan_required_sections()
+    text = re.sub(
+        r"\{\{#each framework\.plan_required_sections\}\}\n(.*?)\{\{/each\}\}\n",
+        lambda m: "".join(m.group(1).replace("{{this}}", section) for section in sections),
+        text,
+        flags=re.DOTALL,
+    )
     text = re.sub(
         r"\{\{#each framework\.handoff\.recovery_constraints\}\}.*?\{\{/each\}\}",
         "- recovery constraint",
@@ -138,7 +147,6 @@ def test_runtime_mint_bind_and_tracker_lookup() -> None:
         tracking_dir.mkdir(parents=True)
 
         bootstrap = write_script(BOOTSTRAP_TEMPLATE, root, "session-bootstrap.sh")
-        evaluator = write_script(EVALUATOR_TEMPLATE, root, "session-budget-evaluator.sh")
         observer = write_script(OBSERVER_TEMPLATE, root, "session-compact-observer.sh")
 
         run_hook(bootstrap, root, "S1", {"session_id": "S1"})
@@ -146,18 +154,14 @@ def test_runtime_mint_bind_and_tracker_lookup() -> None:
         assert read_state(root, "S1")["campaign_id_source"] == "session_start"
         assert not (tracking_dir / "tracker-S1.md").exists(), "bootstrap は tracker を作成しない"
 
-        write_state(root, "S1", prompt_count=70)
-        evaluator_output = run_hook(evaluator, root, "S1", {})
-        assert "followup_message" in evaluator_output, "Red followup が発火しない"
-        followup = evaluator_output["followup_message"]
-        assert "[CONTEXT_BUDGET=RED]" in followup, "followup の Red レベルがない"
-        assert ".cursor/.session/handoff-S1.md" in followup, "followup の handoff パスが不正"
+        # 自動の handoff 骨格生成（旧 evaluator）は ADR-0003 で廃止した。手動で書く handoff が bind される経路を検査する
+        # （自動生成されないことの検査は test_hooks_never_write_handoff_automatically）。
         expected_tracker_path = str(tracking_dir / "tracker-S1.md")
         handoff_s1 = session_dir / "handoff-S1.md"
-        assert handoff_s1.is_file(), "Red が handoff manifest を作成しない"
-        handoff_text = handoff_s1.read_text(encoding="utf-8")
-        assert "campaign_id: S1" in handoff_text, "handoff に campaign_id が転記されない"
-        assert f"tracker_path: {expected_tracker_path}" in handoff_text, "handoff の tracker_path が不正"
+        handoff_s1.write_text(
+            f"# Handoff Manifest\n\ncampaign_id: S1\ntracker_path: {expected_tracker_path}\n\n## ポインタ\ntracker-S1.md\n",
+            encoding="utf-8",
+        )
 
         (tracking_dir / "tracker-S1.md").write_text(
             "# campaign S1\n## 完了チェック\n- [ ] keep\n",
@@ -187,6 +191,32 @@ def test_runtime_mint_bind_and_tracker_lookup() -> None:
         assert snapshot.is_file(), "S2 snapshot が作成されない"
         assert "tracker-S1.md" in snapshot.read_text(encoding="utf-8"), "snapshot が campaign tracker を参照しない"
         assert not (tracking_dir / "tracker-S2.md").exists(), "observer が SESSION_ID tracker を作成した"
+
+
+def test_hooks_never_write_handoff_automatically() -> None:
+    """ADR-0003: 旧しきい値を超えた state でも、hook は handoff / pending-handoff / checkpoint を自動生成しない。"""
+    with tempfile.TemporaryDirectory(prefix="campaign-session-no-auto-handoff-") as tmp:
+        root = Path(tmp)
+        session_dir = root / ".cursor" / ".session"
+        session_dir.mkdir(parents=True)
+
+        bootstrap = write_script(BOOTSTRAP_TEMPLATE, root, "session-bootstrap.sh")
+        budget_tracker = write_script(BUDGET_TRACKER_TEMPLATE, root, "session-budget-tracker.sh")
+        observer = write_script(OBSERVER_TEMPLATE, root, "session-compact-observer.sh")
+
+        run_hook(bootstrap, root, "S1", {"session_id": "S1"})
+        write_state(root, "S1", prompt_count=70, shell_bytes=4194304)
+        # 旧 RED 水準の state で、プロンプト送信（カウンタ更新）と compact（preCompact）を実際に走らせる。
+        run_hook(budget_tracker, root, "S1", {"prompt": "続けてください"})
+        run_hook(observer, root, "S1", {"context_usage_percent": 80, "trigger": "auto"})
+
+        auto_generated = sorted(
+            path.name
+            for path in session_dir.iterdir()
+            if path.name.startswith("handoff-") or path.name.endswith((".pending-handoff", ".checkpoint"))
+        )
+        assert auto_generated == [], f"hook が handoff 系ファイルを自動生成した: {auto_generated}"
+        assert (session_dir / "pre-compact-S1.md").is_file(), "observer が走っていない（検査が空振りしている）"
 
 
 def test_multi_handoff_select_binds_campaign() -> None:
@@ -597,7 +627,7 @@ def test_no_handoff_snapshot_matrix() -> None:
 def test_template_contracts() -> None:
     manifest = MANIFEST.read_text(encoding="utf-8")
     bootstrap = BOOTSTRAP_TEMPLATE.read_text(encoding="utf-8")
-    evaluator = EVALUATOR_TEMPLATE.read_text(encoding="utf-8")
+    nudge = NUDGE_TEMPLATE.read_text(encoding="utf-8")
     observer = OBSERVER_TEMPLATE.read_text(encoding="utf-8")
     start_gate = START_GATE_TEMPLATE.read_text(encoding="utf-8")
     plan_gate = PLAN_GATE_TEMPLATE.read_text(encoding="utf-8")
@@ -606,10 +636,10 @@ def test_template_contracts() -> None:
     assert 'tracking_artifact: ".cursor/.tracking/tracker-{campaign_id}.md"' in manifest
     assert "campaign_id_field: \"campaign_id\"" in manifest
     assert "tracker_path_pattern: \".cursor/.tracking/tracker-{campaign_id}.md\"" in manifest
-    assert "campaign_id" in bootstrap and "campaign_id" in evaluator and "campaign_id" in observer
-    for source in (bootstrap, evaluator, observer):
+    assert "campaign_id" in bootstrap and "campaign_id" in nudge and "campaign_id" in observer
+    for source in (bootstrap, nudge, observer):
         assert "tracker-${SESSION_ID}" not in source, "SESSION_ID から tracker を作る実装が残っている"
-    for source in (evaluator, observer):
+    for source in (nudge, observer):
         assert "{{project.tracking_artifact}}" in source
         assert 'tracker-${CAMPAIGN_ID}.md' not in source, "tracker パスが manifest を迂回して固定されている"
     assert "bind_campaign_from_handoff" in bootstrap
@@ -623,6 +653,7 @@ def test_template_contracts() -> None:
 def main() -> int:
     tests = (
         test_runtime_mint_bind_and_tracker_lookup,
+        test_hooks_never_write_handoff_automatically,
         test_multi_handoff_select_binds_campaign,
         test_no_handoff_mints_and_does_not_guess_existing_tracker,
         test_handoff_reconciliation_uses_matching_origin,

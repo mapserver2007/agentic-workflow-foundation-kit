@@ -40,7 +40,6 @@ immutable upstream SoT(.cursor/docs/AI_AGENT_UNIFIED_DESIGN.md / AI_BUSINESS_AGE
 seed schema/default(.cursor/skills/agentic-workflow-foundation/manifest.yaml + templates)
        │
        ├─ Phase 1.5: init.yaml → apply_kit_init.py → root manifest.yaml の project.*
-       ├─ Phase 1.55: min_context_window_tokens → budget_thresholds 算出
        │
        ├─ Phase 1.6: tech_contract status → (未承認/stale なら) draft-skeleton → 記入 → validate/apply で pin
        ├─ Phase 1.65–1.67: 承認済み tech_contract → quality_gate / coderabbit / domain_docs 投影
@@ -99,8 +98,7 @@ Phase は番号順に実行する。「不要」と自己判断してスキッ�
 ```text
 - [ ] Phase 1: unified design resolver / manifest / templates のフレームワーク変更（必要時のみ。PO 確定事項は再質問しない）
 - [ ] Phase 1.45: root manifest framework 同期（run_resolved_engine.py bootstrap。root 不在時は新規生成 / `framework.*` 変更時のみ再同期）
-- [ ] Phase 1.5: init.yaml 適用（apply_kit_init.py。開発型固定 / name・slug 導出 / context_budget 適用）
-- [ ] Phase 1.55: budget_thresholds 算出（resolve_budget_thresholds.py）
+- [ ] Phase 1.5: init.yaml 適用（apply_kit_init.py。開発型固定 / name・slug 導出。旧版の project.context_budget は除去）
 - [ ] Phase 1.6: tech_contract 起案・pin（tech_contract.py status が READY でないとき: draft-skeleton → 空欄を記入 → validate --check → apply。想定内の分岐であり中断しない）
 - [ ] Phase 1.65: G-* 投影（resolve_quality_gate.py — `tech_contract` のみ。段ごとの argv は実行時設定へ投影）
 - [ ] Phase 1.66: CodeRabbit 投影（resolve_coderabbit.py — `tech_contract.review.coderabbit` のみ）
@@ -150,11 +148,11 @@ python3 .cursor/skills/agentic-workflow-foundation/scripts/run_resolved_engine.p
 - root `manifest.yaml` が**不在**なら、seed manifest から `outputs` / `quality_gate_runtime` / `quality_gate_contract` を除去して root へ新規生成する（`project.*` は Phase 1.5、`quality_gate` は Phase 1.65 で確定する placeholder のまま）。
 - root が**存在**するなら、`framework:` ブロックを seed 由来に置換し、`outputs` / `quality_gate_runtime` / `quality_gate_contract` があれば除去する。root のファイルヘッダ・`project.*` / `session` の確定値は保持する。
 - 冪等。`framework.*` 未変更なら「更新なし=冪等」を出力する。`framework:` ブロックを特定できない場合は exit 2。
-- 実行順序: Phase 1（seed/templates 編集）→ **Phase 1.45（bootstrap で root へ同期）** → Phase 1.5（project 設定）→ **Phase 1.55（budget_thresholds 算出）** → Phase 1.65 以降（quality_gate 確定）→ Phase 2（generate）。
+- 実行順序: Phase 1（seed/templates 編集）→ **Phase 1.45（bootstrap で root へ同期）** → Phase 1.5（project 設定）→ Phase 1.65 以降（quality_gate 確定）→ Phase 2（generate）。
 
 #### `AGENTS.md > Context Budget Protocol` 節の取り扱い
 
-`AGENTS.md` には `## Context Budget Protocol` 独立節を持たせる。これは、複数の生成物（`docs/CONTEXT_BUDGET.md` / `.cursor/hooks/README.md` / `session-budget-evaluator.sh` / `session-bootstrap.sh` / `framework.handoff.references`）が `AGENTS.md > Context Budget Protocol` を参照しているのに、実体の `AGENTS.md` には独立節がなく Layer 1 のアンカーが欠けている drift を解消するためである。
+`AGENTS.md` には `## Context Budget Protocol` 独立節を持たせる。これは、複数の生成物（`docs/CONTEXT_BUDGET.md` / `.cursor/hooks/README.md` / `session-tracker-nudge.sh` / `session-bootstrap.sh` / `framework.handoff.references`）が `AGENTS.md > Context Budget Protocol` を参照しているのに、実体の `AGENTS.md` には独立節がなく Layer 1 のアンカーが欠けている drift を解消するためである。
 
 **名称の位置づけ（断定の根拠を必ず書く）**:
 
@@ -165,10 +163,10 @@ python3 .cursor/skills/agentic-workflow-foundation/scripts/run_resolved_engine.p
 
 **`AGENTS.md > Context Budget Protocol` 節が満たすべき最低要件**:
 
-- **目的**: LLM のコンテキストウィンドウは有限かつ揮発的であり、長時間セッションでは判断・進捗・制約が文脈から落ちる。これを防ぐため作業状態を外部化し、新規チャットで再構築する旨を書く。
+- **目的**: LLM のコンテキストウィンドウは有限かつ揮発的であり、長時間セッションでは判断・進捗・制約が文脈から落ちる。これを防ぐため作業状態を追跡ドキュメントの「現在の状況」へ外部化し、compact 後は同じチャットへ再注入する旨を書く（自動の警告と新規チャットへの誘導は行わない。ADR-0003）。
 - **根拠**: 上記の統一設計書概念から派生した運用名であることを1行で示す。
-- **発火条件**: `framework.budget_thresholds` の `prompt_count` / `shell_bytes` を proxy 指標とし、OR 判定で Yellow / Red を判定する旨を書く。
-- **AI の行動**: Yellow では追跡ドキュメントの「次セッションTODO / 追加調査が必要な項目」を更新し区切りを準備する。Red では `framework.handoff.active_manifest_path`（`.cursor/.session/handoff-{session_id}.md`）に handoff manifest を書き出し、同セッションで新規実装を続けず新規チャットへ誘導する。
+- **契機**: 警告（Yellow / Red / Checkpoint）の判定は行わない。compact 直後の再注入（`session-compact-reread.sh`）と、追跡ドキュメントの更新が止まったときの催促（`session-tracker-nudge.sh`。値は `framework.budget_thresholds.tracker_nudge_*`）を契機とする旨を書く。
+- **AI の行動**: 再注入・催促を受けたら、追跡ドキュメントの `## 現在の状況` を確認・更新する（`updated_at` も書き換える）。新規チャットへの移行は手動のときだけで、その場合に `framework.handoff.active_manifest_path`（`.cursor/.session/handoff-{session_id}.md`）へ handoff manifest を書き出す。
 - **詳細委譲**: 詳細手順・閾値・失敗モードは `docs/CONTEXT_BUDGET.md` を SoT とし、Hook 技術詳細は `.cursor/hooks/README.md` を参照する旨を書く（AGENTS には短い規範のみ置き、内容を二重管理しない）。
 
 > 重複防止: この節は新規 Meta doc（例: `docs/CONTEXT_BUDGET_PROTOCOL.md`）として切り出さない。詳細 doc の役割は既に `docs/CONTEXT_BUDGET.md` が担っており、`AGENTS.md` には Layer 1 の短い入口だけを置く方針とする。
@@ -188,8 +186,8 @@ python3 .cursor/skills/agentic-workflow-foundation/scripts/run_resolved_engine.p
 
 **`.cursor/hooks/README.md` テンプレートが満たすべき最低要件**:
 
-- **しきい値テーブルの人間可読表記**: `shell_bytes` 列に加え、`shell (可読)` 列を追加する。値は `resolve_budget_thresholds.py` が `shell_bytes_label`（1024 基数 KiB/MiB）として manifest に書き込み、テンプレートは `{{framework.budget_thresholds.*.shell_bytes_label}}` で展開する。バイト数だけでは運用者が直感的に把握できない。
-- **Yellow / Red 到達時の挙動**: 各レベルの通知メッセージ（`[CONTEXT_BUDGET=YELLOW]` / `[CONTEXT_BUDGET=RED]`）と AI が取るべきアクションをテーブルで明記する。`last_warning_level` による重複通知抑止（`none` → `yellow` → `red` の昇格時のみ通知）も説明する。
+- **固定値テーブル**: `framework.budget_thresholds` に残る固定値（`max_injection_bytes` / `max_snapshot_bytes` / `tracker_stale_prompt_count` / `tracker_nudge_*`）と参照元を表で示す。警告閾値（compact の token% / proxy / thrashing）は ADR-0003 で撤去した。
+- **tracker 書き込み催促**: 催促の契機（`updated_at` が古い / compact 直後）と AI が取るべきアクション、速い経路（`tracker-nudge` マーカー）を表で明記する。
 - **Hook 追加チェックリスト**: 新規 Hook 追加時に確認すべき項目をチェックリスト形式で記載する。最低限の項目: hooks.json 登録 / 実行ビット付与 / フェイル戦略決定 + README 一覧表追記 / テストケース追加 / `manifest.yaml > outputs[]` 追加 / Cursor Settings 確認 / 再生成 + audit PASS。
 - **Cursor 統合確認**: Cursor Settings > Features > Hooks での有効化確認手順を記載する。
 - **関連ドキュメントリンク集**: `AGENTS.md > Context Budget Protocol` / `docs/QUALITY_GATE.md §2.1` / `docs/CONTEXT_BUDGET.md` / `docs/DECISIONS.md` / `.cursor/hooks.json` へのリンクテーブルを設ける。
@@ -203,7 +201,7 @@ python3 .cursor/skills/agentic-workflow-foundation/scripts/run_resolved_engine.p
 
 ### Phase 1.5: init.yaml 適用（apply_kit_init.py）
 
-`init.yaml`（リポジトリ直下の初期入力 SoT）を読み込み、root `manifest.yaml` の `project.*` / `context_budget` / `github_access` と、生成する skill の feature フラグ（`gen.skills`）を適用する。
+`init.yaml`（リポジトリ直下の初期入力 SoT）を読み込み、root `manifest.yaml` の `project.*` / `github_access` と、生成する skill の feature フラグ（`gen.skills`）を適用する。
 
 ```bash
 python3 .cursor/skills/agentic-workflow-foundation/scripts/apply_kit_init.py
@@ -213,7 +211,7 @@ python3 .cursor/skills/agentic-workflow-foundation/scripts/apply_kit_init.py
 
 - 配置: リポジトリ直下 `init.yaml`。kit 導入時から存在し、初回スキル実行前に PO が設定する。
 - 生成物ではない。`outputs[]` に含めず、generator は作成・上書きしない。
-- SoT 境界: `project.name`、`tech_stack_design.filename`、`context_budget.min_context_window_tokens`、任意の `tech_contract.auto_approve` / `provisioning.auto_approve`、`github_access` の provider / Keychain locator、任意の `gen.skills`（生成する skill の選択）。token / PAT / JWT、`framework` / `quality_gate*` は書かない。feature フラグは `gen.skills` 経由でのみ書き、`features` などの直接キーは書かない。
+- SoT 境界: `project.name`、`tech_stack_design.filename`、任意の `tech_contract.auto_approve` / `provisioning.auto_approve`、`github_access` の provider / Keychain locator、任意の `gen.skills`（生成する skill の選択）。token / PAT / JWT、`framework` / `quality_gate*` は書かない。feature フラグは `gen.skills` 経由でのみ書き、`features` などの直接キーは書かない。
 
 **apply が書くもの**:
 
@@ -221,12 +219,13 @@ python3 .cursor/skills/agentic-workflow-foundation/scripts/apply_kit_init.py
 2. `project.slug`（name から自動導出）
 3. `project.workflow_pattern: "開発型"`（固定）
 4. `project.tech_stack_design_filename`（`init.yaml > tech_stack_design.filename` から。必須）
-5. `project.context_budget.min_context_window_tokens`
-6. `project.tech_contract_auto_approve`（`init.yaml > tech_contract.auto_approve`。省略時 `false`）
-7. `project.provisioning_auto_approve`（`init.yaml > provisioning.auto_approve`。省略時 `false`）
-8. `github_access.api_credential_provider`（`github_app | keychain`。省略時 `github_app`）
-9. `github_access.keychain.service` / `account`（service 既定 `agentic-workflow-github-api`。provider=`keychain` は account 非空必須）
-10. 生成する skill の feature フラグ 10 項目と、導出した `agent_workflow.enabled`（`init.yaml > gen.skills` を書いたときのみ。「`gen.skills`（生成 skill の選択）」を参照）
+5. `project.tech_contract_auto_approve`（`init.yaml > tech_contract.auto_approve`。省略時 `false`）
+6. `project.provisioning_auto_approve`（`init.yaml > provisioning.auto_approve`。省略時 `false`）
+7. `github_access.api_credential_provider`（`github_app | keychain`。省略時 `github_app`）
+8. `github_access.keychain.service` / `account`（service 既定 `agentic-workflow-github-api`。provider=`keychain` は account 非空必須）
+9. 生成する skill の feature フラグ 10 項目と、導出した `agent_workflow.enabled`（`init.yaml > gen.skills` を書いたときのみ。「`gen.skills`（生成 skill の選択）」を参照）
+
+**apply が取り除くもの**: 旧版が書いた root `manifest.yaml` の `project.context_budget`（旧形式のトップレベル `context_budget` を含む）。無ければ何もしない（冪等）。
 
 **apply が書かないもの**: `framework.accd_axes`（seed/bootstrap 固定値）、`gen.skills` の対象外の feature フラグ（`coderabbit` 等）と各 feature の `models` / `execution` などの子設定、`quality_gate*`、固定説明文（`one_liner` / `agent_role` / `priorities` / `boundaries` / `doc_navigation`）。sealed `tech_contract` ブロック本体も書かない（2つの `auto_approve` は project 側の対話承認ポリシー投影）。
 
@@ -285,7 +284,7 @@ gen:
 - `tech_stack_design` は必須。`tech_stack_design.filename` は basename のみ（`/` `\` `..` 禁止）、`.md` 末端、非空（省略時 exit 2）
 - `tech_contract` は任意。キーは `auto_approve` のみ。`auto_approve` は bool（省略時 false）
 - `provisioning` は任意。キーは `auto_approve` のみ。`auto_approve` は bool（省略時 false）
-- `context_budget.min_context_window_tokens` は正の整数かつ 50000 以上（省略時 200000）
+- `context_budget` は廃止（警告閾値の撤去に伴い使い道が無い）。init.yaml に残っていればエラーで止めるため、init.yaml から削除する
 - `github_access` は `api_credential_provider` / `keychain` のみ。provider は `github_app | keychain`、service/account は制御文字と shell 展開文字を含まない文字列。provider=`keychain` では account 非空必須
 - 未知キーは exit 2
 - apply 後に所有キーに `"開発型"` 以外の `workflow_pattern` や `[要確認]` が残存なら exit 1
@@ -322,18 +321,9 @@ gen:
 - **言語固有の記述表を持たない**: 言語・ツールごとの違いは、per-project の契約（executable 名、版照会、宣言ファイルの path）に入れる。この手順に言語名や版数を書かない。
 - 既存の封印済み契約は kit の更新では自動で直らない。版の数値を持つ契約は、再起案（`tech_contract.py validate --check` → 承認 → `apply`）で置き換える。
 
-### Phase 1.55: budget_thresholds 算出（resolve_budget_thresholds.py）
+### Phase 1.55: 廃止
 
-Phase 1.5 で確定した `project.context_budget.min_context_window_tokens` から `framework.budget_thresholds` を決定論的に算出し、root `manifest.yaml` に書き込む。
-
-```bash
-python3 .cursor/skills/agentic-workflow-foundation/scripts/resolve_budget_thresholds.py
-```
-
-- `project.context_budget` が未設定の場合は WARN（exit 1）で seed default（200K tier）にフォールバックする。
-- bootstrap（Phase 1.45）が seed から同期した `framework.budget_thresholds` を上書きするため、最終値は resolver 由来になる。
-- `--check` フラグで dry-run（書き込みなし）を実行可能。
-- exit 2 は致命的エラー（manifest 破損等）。
+`min_context_window_tokens` は ADR-0003 で警告閾値を撤去した後に使い道が無くなったため、入力（`init.yaml > context_budget`）ごと廃止した。`framework.budget_thresholds` は seed `manifest.yaml` が単一 SoT の固定値で、生成時の再導出は無い（`resolve_budget_thresholds.py` は削除済み）。既存 repo は init.yaml から `context_budget` を削除し、kit 更新の plan で削除された kit 本体ファイルには `retirement=delete` を選ぶ。
 
 ### Phase 1.6: tech_contract 起案・pin（`status` が READY でないとき）
 
@@ -583,7 +573,7 @@ python3 .cursor/skills/agentic-workflow-foundation/scripts/run_resolved_engine.p
 
 - **出力ファイルを直接編集しない**。変更は必ず immutable upstream docs / seed `manifest.yaml` / 生成済み root `manifest.yaml` / `templates/` / stateless resolver を編集して再生成する。
 - **Python template 追加時は `from __future__ import annotations` を先頭へ置き、Python 3.9 互換性チェックを追加・実行する**。
-- **root `manifest.yaml` の `framework:` ブロックを手編集しない**。framework の SoT は seed `manifest.yaml` であり、root へは Phase 1.45 の `run_resolved_engine.py bootstrap` で同期する。ただし `framework.budget_thresholds` は Phase 1.55 の `resolve_budget_thresholds.py` が `project.context_budget.min_context_window_tokens` から算出して上書きする（唯一の例外）。root を直接書き換えてよいのは Phase 1.5/1.55/1.65 が扱う `project.*` / `framework.budget_thresholds`（resolver 経由）/ `quality_gate*` / `session` の per-project 値（およびスクリプトによる自動反映）に限る。
+- **root `manifest.yaml` の `framework:` ブロックを手編集しない**。framework の SoT は seed `manifest.yaml` であり、root へは Phase 1.45 の `run_resolved_engine.py bootstrap` で同期する。root を直接書き換えてよいのは Phase 1.5/1.65 が扱う `project.*` / `quality_gate*` / `session` の per-project 値（およびスクリプトによる自動反映）に限る。
 - **unified/bas は immutable 実行時入力として扱う**。読み取り専用で、スキル内部に前回実行状態を保存しない。seed manifest/templates を実行結果で永続更新しない。
 - **技術ブループリントは、`.cursor/docs/` の正本を編集して再生成する**。生成物 `docs/tech-stack.md` と `docs/tech-stack/` を入力として扱わず、直接編集しない。
 - **unified design / root manifest overlay は foundation 側の `run_resolved_engine.py` で行う**。engine に foundation 固有の upstream / per-project 解決ロジックを追加しない。

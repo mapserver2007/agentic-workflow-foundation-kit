@@ -144,7 +144,7 @@ NORMS = [
     (
         "OPS-HOOKS-README",
         "hooks/README.md.template",
-        ("Yellow", "Red", "fail_open", "判定優先順位", "仕組みの全体像", "review_start"),
+        ("tracker-nudge", "fail_open", "tracker 書き込み催促", "仕組みの全体像", "review_start"),
     ),
     (
         "OPS-CONTEXT-BUDGET",

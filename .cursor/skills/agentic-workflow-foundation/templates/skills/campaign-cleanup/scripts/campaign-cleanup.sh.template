@@ -157,7 +157,7 @@ scan_directory() {
           fatal "artifact の allowlist 外ファイルです: $(display_path "$path")"
         ;;
       session)
-        if [[ "$base" == "compact-events.jsonl" ]]; then
+        if [[ "$base" == "compact-events.jsonl" || "$base" == "compact-reread-outcomes.jsonl" ]]; then
           :
         elif [[ "$base" =~ ^handoff-consumed-[A-Za-z0-9._-]+\.md$ ]]; then
           :
@@ -169,10 +169,10 @@ scan_directory() {
           :
         elif [[ "$base" =~ ^[A-Za-z0-9._-]+\.(turns|progress)\.jsonl$ ]]; then
           :
-        elif [[ "$base" =~ ^[A-Za-z0-9._-]+\.(lock|checkpoint|pending-handoff)$ ]]; then
+        elif [[ "$base" =~ ^[A-Za-z0-9._-]+\.(lock|pending-reread|reread-inflight|tracker-nudge)$ ]]; then
           :
         else
-          fatal "session runtime の allowlist 外ファイルです: $(display_path "$path")"
+          fatal "session runtime の allowlist 外ファイルです: $(display_path "$path")（旧版が作った *.checkpoint / *.pending-handoff の場合は、手動で削除してください）"
         fi
         ;;
       *) fatal "内部エラー: 不明な scan kind です: $kind" ;;
@@ -390,7 +390,7 @@ session_file_belongs_to_current() {
   if (( ${#PROTECTED_SESSIONS[@]} > 0 )); then
     for session_id in "${PROTECTED_SESSIONS[@]}"; do
       case "$base" in
-        "$session_id".json|"$session_id".turns.jsonl|"$session_id".progress.jsonl|"$session_id".lock|"$session_id".checkpoint|"$session_id".pending-handoff)
+        "$session_id".json|"$session_id".turns.jsonl|"$session_id".progress.jsonl|"$session_id".lock|"$session_id".pending-reread|"$session_id".reread-inflight|"$session_id".tracker-nudge)
           return 0
           ;;
         "pre-compact-$session_id.md"|"handoff-$session_id.md")
@@ -446,7 +446,7 @@ build_plan() {
         fi
         ;;
       session)
-        if [[ "$base" == "compact-events.jsonl" ]]; then
+        if [[ "$base" == "compact-events.jsonl" || "$base" == "compact-reread-outcomes.jsonl" ]]; then
           DELETE_PATHS+=("$path")
         elif session_file_belongs_to_current "$base"; then
           PROTECTED_PATHS+=("$path")

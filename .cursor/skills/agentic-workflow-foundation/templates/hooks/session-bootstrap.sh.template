@@ -65,7 +65,6 @@ jq -n \
     prompt_count: 0,
     shell_bytes: 0,
     edit_count: 0,
-    last_warning_level: "none",
     last_compact_usage_percent: null,
     last_compact_at: null,
     compact_trigger: null,
@@ -253,8 +252,8 @@ $(printf '%b' "$MISSING_SECTIONS")"
   ADDITIONAL_CONTEXT="[CONTEXT_BUDGET_HANDOFF] 前セッションから引き継ぎ manifest を読み込みました（${TARGET_BASENAME}）。${QUALITY_WARNING}
 
 復旧手順:
-1. まず manifest 内「ポインタ」に記載された追跡ドキュメントを Read し、フェーズと制約を確認せよ
-2. manifest の「セッション判断ログ」「制約・ブロッカー」を追跡ドキュメントに反映せよ（未反映の揮発情報がある場合）
+1. まず manifest 先頭の tracker_path（または「ポインタ」）に記載された追跡ドキュメントを Read し、フェーズと制約を確認せよ
+2. 追跡ドキュメントが SoT である。manifest の「ポインタ」「セッション判断ログ」「制約・ブロッカー」は、追跡ドキュメントの「現在の状況」の写しにすぎない。食い違う場合は時刻が新しい方（追跡ドキュメントの updated_at と、manifest ファイルの更新時刻）を正とし、追跡ドキュメントの「## 現在の状況」を更新して updated_at を書き換えよ
 3. 追跡ドキュメントの指示に従って作業を再開せよ
 
 行動制約:
