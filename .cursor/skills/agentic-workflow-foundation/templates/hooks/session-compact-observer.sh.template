@@ -239,6 +239,8 @@ restore_build_exchanges() {
   local progress_log="$SESSION_DIR/${SESSION_ID}.progress.jsonl"
   [[ -r "$progress_log" ]] || return 0
   local rows
+  # 使うのは種別ごとの末尾 5 件・3 件だけなので、重複排除の前に種別ごとの末尾 100 件へ絞る（二重記録は高々数件）。
+  # 全件への重複排除（any(.[]; . == $e) の総当たり）は O(n²) で、数千件でフックの timeout（5 秒）を超える。
   rows="$(jq -R -s -r \
     --argjson prompts "$RESTORE_PROMPT_COUNT" \
     --argjson responses "$RESTORE_RESPONSE_COUNT" '
@@ -253,6 +255,7 @@ restore_build_exchanges() {
           )
         | {at: ((.at // "") | tostring), kind: .kind, summary: (.summary | gsub("[\r\n\t]+"; " "))}
       )
+    | ((map(select(.kind == "prompt")) | .[-100:]) + (map(select(.kind == "response")) | .[-100:]))
     | reduce .[] as $e ([]; if any(.[]; . == $e) then . else . + [$e] end)
     | ((map(select(.kind == "prompt")) | .[-$prompts:]) + (map(select(.kind == "response")) | .[-$responses:]))
     | sort_by(.at)

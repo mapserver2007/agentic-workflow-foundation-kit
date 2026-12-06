@@ -172,6 +172,41 @@ def test_missing_new_sections_fail():
     assert "G-PLAN-SECTION-001" in result.stdout and "現在の状況" in result.stdout and "判断履歴" in result.stdout, result.stdout
 
 
+def _section_fail_line(result: subprocess.CompletedProcess) -> str:
+    return next((ln for ln in result.stdout.splitlines() if "G-PLAN-SECTION-001" in ln and "[FAIL]" in ln), "")
+
+
+def test_section_mention_in_prose_does_not_satisfy():
+    """見出しが無く、本文で節名に言及しているだけでは必須節を満たさない（部分一致による誤通過の防止）。"""
+    text = _fixture_text("review-approved.md")
+    assert "## 現在の状況\n" in text and "## 判断履歴\n" in text
+    text = text.replace("## 現在の状況\n", "現在の状況は後で書く\n").replace("## 判断履歴\n", "判断履歴は後で書く\n")
+    result = run_plan_gate_text(text, "report")
+    assert result.returncode == 1, result.stdout
+    line = _section_fail_line(result)
+    assert "現在の状況" in line and "判断履歴" in line, result.stdout
+
+
+def test_prefixed_heading_does_not_satisfy_section():
+    """「## スコープ外」は「スコープ」節の代わりにならない。"""
+    text = _fixture_text("review-approved.md")
+    assert "## スコープ\n" in text
+    result = run_plan_gate_text(text.replace("## スコープ\n", "## スコープ外\n"), "report")
+    assert result.returncode == 1, result.stdout
+    assert "スコープ" in _section_fail_line(result), result.stdout
+
+
+def test_heading_with_trailing_whitespace_and_crlf_still_satisfies():
+    """見出し行の末尾の空白と CRLF は許容する（誤 FAIL の防止）。"""
+    text = _fixture_text("review-approved.md")
+    assert "## 判断履歴\n" in text
+    spaced = text.replace("## 判断履歴\n", "## 判断履歴  \n")
+    assert run_plan_gate_text(spaced, "report").returncode == 0
+    crlf = text.replace("\n", "\r\n")
+    result = run_plan_gate_text(crlf, "report")
+    assert _section_fail_line(result) == "", result.stdout
+
+
 def main() -> int:
     tests = [
         test_compact_generated_report_pass,
@@ -185,6 +220,9 @@ def main() -> int:
         test_status_oversize_warns_without_failing,
         test_status_section_is_not_the_review_section,
         test_missing_new_sections_fail,
+        test_section_mention_in_prose_does_not_satisfy,
+        test_prefixed_heading_does_not_satisfy_section,
+        test_heading_with_trailing_whitespace_and_crlf_still_satisfies,
     ]
     passed = 0
     failed = 0

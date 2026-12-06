@@ -684,6 +684,34 @@ def main() -> int:
     if 'gate_command: "[要確認]"' not in out:
         errors.append("legacy top-level context_budget: neighbouring block was damaged")
 
+    # 8d. 手編集で、子キーと同じインデントのコメントがブロックの途中に挟まっていても、子キーを孤児化させない
+    legacy_block = "  context_budget:\n    min_context_window_tokens: 200000\n"
+    legacy_inner_comment = MANIFEST_FIXTURE.replace(
+        legacy_block,
+        "  context_budget:\n  # 窓サイズの注記（手編集）\n    min_context_window_tokens: 200000\n",
+    )
+    rc, out, log = _run(legacy_inner_comment, INIT_VALID)
+    if rc != 0:
+        errors.append(f"legacy context_budget with inner comment: expected exit 0, got {rc}\n{log}")
+    for needle in ("context_budget", "min_context_window_tokens", "窓サイズの注記"):
+        if needle in out:
+            errors.append(f"legacy context_budget with inner comment: {needle!r} remains in manifest")
+    if 'gate_command: "[要確認]"' not in out:
+        errors.append("legacy context_budget with inner comment: neighbouring block was damaged")
+
+    # 8e. ブロックの後ろにあるコメントは次のキーの説明なので、巻き込んで消さない
+    legacy_next_key = MANIFEST_FIXTURE.replace(
+        legacy_block, legacy_block + '  # 次のキーの説明\n  next_key: "keep"\n'
+    )
+    rc, out, log = _run(legacy_next_key, INIT_VALID)
+    if rc != 0:
+        errors.append(f"legacy context_budget followed by comment: expected exit 0, got {rc}\n{log}")
+    if "min_context_window_tokens" in out:
+        errors.append("legacy context_budget followed by comment: block remains in manifest")
+    for needle in ("  # 次のキーの説明\n", '  next_key: "keep"'):
+        if needle not in out:
+            errors.append(f"legacy context_budget followed by comment: lost {needle!r}")
+
     # 9. --check → exit 0, manifest unchanged
     rc, out, log = _run(MANIFEST_FIXTURE, INIT_VALID, ["--check"])
     if rc != 0:

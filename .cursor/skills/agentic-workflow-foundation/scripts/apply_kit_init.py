@@ -595,13 +595,27 @@ def _remove_legacy_context_budget(lines: list[str]) -> list[str]:
             c_last = child
             j = child + 1
             while j <= p_last:
-                if lines[j].strip() == "":
+                stripped = lines[j].strip()
+                if stripped == "":
                     j += 1
                     continue
                 if _indent_of(lines[j]) > child_indent:
                     c_last = j
                     j += 1
                     continue
+                if stripped.startswith("#"):
+                    # 子キーより浅い（同じ）インデントのコメント行が、ブロックの途中に挟まることがある。
+                    # 後ろに子ブロックの行が続くときだけ、ブロックの一部として消す。
+                    # 続かないコメントは次のキーの説明なので残す。
+                    k = j + 1
+                    while k <= p_last and (
+                        lines[k].strip() == "" or lines[k].strip().startswith("#")
+                    ):
+                        k += 1
+                    if k <= p_last and _indent_of(lines[k]) > child_indent:
+                        c_last = k
+                        j = k + 1
+                        continue
                 break
             first = _strip_preceding_comments(lines, child, child_indent)
             lines = lines[:first] + lines[c_last + 1:]

@@ -133,14 +133,14 @@ compact が起きても作業を同じチャットで続けられるよう、com
 | 部品 | 役割 |
 |---|---|
 | `session-compact-observer.sh`（preCompact） | `{session_id}.pending-reread`（JSON: `compacted_at` / `tracker` / `retry: false`）を書く。使用率の早期 return より前に書くため、使用率が取れない compact でも書く。`parent_agent_id` がある場合や入力の `session_id` が `CTX_BUDGET_SESSION_ID` と異なる場合は書かない。tracker が無ければ `framework.plan_required_sections` から必須節の骨格を生成し、snapshot に「現在の状況」ブロックと直近のやり取りを入れる |
-| `session-compact-reread.sh`（postToolUse / postToolUseFailure） | マーカーが無ければ jq を起動せず `{}`。親判定は `parent_agent_id` / `parent_tool_call_id` が空であることだけで行い、`subagentStart/Stop` は使わない。`pending-reread` を `mv` で rename できたプロセスだけが `additional_context` を返す。`## 現在の状況` ブロック（上限 4096 bytes）・鮮度の 1 行・直近のやり取り・参照先を `[CONTEXT_RESTORE]` として渡す（合計 8192 bytes まで）。旧形式（「現在の状況」が無い・プレースホルダのみ）の tracker は `[CONTEXT_REREAD]` で Read を指示する後退経路に入り、`reread-inflight` を残す。後退経路だけ、`tool_name == Read` の `tool_input.file_path` を実体パスに正規化して tracker と一致したら、`rm` に成功したプロセスだけが `verified` を記録する |
+| `session-compact-reread.sh`（postToolUse / postToolUseFailure） | マーカーが無ければ jq を起動せず `{}`。親判定は `parent_agent_id` / `parent_tool_call_id` が空であることだけで行い、`subagentStart/Stop` は使わない。`pending-reread` を `mv` で rename できたプロセスだけが `additional_context` を返す。`## 現在の状況` ブロック（上限 4096 bytes）・鮮度の 1 行・直近のやり取り・参照先を `[CONTEXT_RESTORE]` として渡す（合計 8192 bytes まで）。旧形式（「現在の状況」が無い・プレースホルダのみ）の tracker は `[CONTEXT_REREAD]` で Read を指示する後退経路に入り、`reread-inflight` を残す。後退経路だけ、成功した Read（`postToolUse` の `tool_name == Read`）の `tool_input.file_path` を実体パスに正規化して tracker と一致したら、`rm` に成功したプロセスだけが `verified` を記録する。失敗した Read（`postToolUseFailure`）は内容を読めていないため照合せず、inflight を残して stop の再差し込みに回す |
 | `session-compact-reread.sh`（stop） | 後退経路で確認できなかった `reread-inflight` を確定する。`retry: false` なら `retry: true` の `pending-reread` を書き直し、次ターンの最初の親ツールで 1 回だけ再差し込みする。`retry: true` なら `unverified`（`turn_ended`）を記録する。ターン中に次の compact が起きた場合は `superseded` を記録する。常に `{}` を返す。本文を差し込んだ場合は inflight が無いので何もしない |
 
 設計上の注意:
 
 - 状態はマーカーファイルだけで持ち、state JSON には書かない。flock が無い macOS で、他の Hook の state 更新と競合させないため
 - 鮮度は tracker の `updated_at`（UTC・ISO 8601）と compact 時刻の差で 1 行にして示す。`updated_at` が無ければ「鮮度は不明」。5 分以内なら「compact 直前の状況」、それより古ければ「compact の X 分前の状況。それ以降の内容は要約を優先せよ」とする
-- 直近のやり取りは、`progress.jsonl` を 1 行ずつパースして取り出す（並行追記で壊れた行があるため、ファイル全体を 1 回の `jq` に渡さない）。思考の二重記録は `(at, kind, summary)` で重複を除く。応答（`response`）はターンの終了時に記録されるので、ターンの途中で compact した場合、進行中ターンの応答は含まれない
+- 直近のやり取りは、`progress.jsonl` を 1 行ずつパースして取り出す（並行追記で壊れた行があるため、ファイル全体を 1 回の `jq` に渡さない）。思考の二重記録は `(at, kind, summary)` で重複を除く（種別ごとの末尾 100 件に絞ってから除く。長いログでもフックの timeout に収めるため）。応答（`response`）はターンの終了時に記録されるので、ターンの途中で compact した場合、進行中ターンの応答は含まれない
 - 状況ブロックの抽出と直近のやり取りの組み立ては、reread と observer で同一の関数群（`restore-lib`）を持つ。変更時は両方を同じ内容に直す（テストが一致を検査する）
 - 確認の回数は数えない（後退経路）。並列に呼ばれた同じバッチのツールは、AI が差し込み文を見る前に postToolUse を終えるため、回数で打ち切ると読む前に `unverified` になりうる。打ち切りは stop で行う
 - step envelope は `.cursor/.artifacts/` 直下の artifact を mtime の新しい順に最大 3 件列挙し、front matter の `campaign_slug` が追跡ドキュメントまたは進行中 report の `campaign_slug` と一致するものだけを読ませる。envelope の Read は確認しない（`verified` は tracker の Read だけで判定する）

@@ -505,6 +505,30 @@ def test_tracker_read_verifies() -> None:
         assert row["observed_at"].endswith("Z")
 
 
+def test_failed_tracker_read_does_not_verify() -> None:
+    """失敗した Read（postToolUseFailure）は内容を読めていないので verified にしない。stop で再差し込みを予約する。"""
+    with tempfile.TemporaryDirectory(prefix="reread-failed-read-") as tmp:
+        env = Env(tmp)
+        env.write_marker(env.inflight)
+        failed_read = tool_event(
+            FIXTURE_POST_TOOL_USE_FAILURE_PARENT, tool_input={"file_path": str(env.tracker)}
+        )
+        assert_equal(env.hook(failed_read), {}, "failed tracker read")
+        assert env.inflight.is_file(), "a failed Read must keep the inflight marker"
+        assert_equal(env.outcomes(), [], "no outcome is recorded for a failed Read")
+        # ターンの終わり: 1 回だけ再差し込みを予約する（unverified は記録しない）
+        env.hook(FIXTURE_STOP)
+        assert not env.inflight.exists()
+        assert_equal(env.read_marker(env.pending)["retry"], True, "retry is reserved after a failed Read")
+        assert_equal(env.outcomes(), [], "no outcome while a retry is reserved")
+        # 次ターンで tracker の Read に成功すれば verified（retried: true）
+        env.hook(FIXTURE_POST_TOOL_USE_PARENT)
+        env.hook(read_event(str(env.tracker)))
+        assert_equal(
+            [(r["outcome"], r["retried"]) for r in env.outcomes()], [("verified", True)], "verified after retry"
+        )
+
+
 def test_path_normalization_for_verification() -> None:
     with tempfile.TemporaryDirectory(prefix="reread-normalize-") as tmp:
         env = Env(tmp)
@@ -992,6 +1016,30 @@ def test_restore_exchanges_respect_byte_limits() -> None:
         assert "P5_" in context and "R3_" in context and "P1_" not in context
 
 
+def test_restore_exchanges_scale_with_long_progress_log() -> None:
+    """数千件の progress.jsonl でもフックの timeout（5 秒）に収まる（重複排除が O(n²) にならない）。"""
+    with tempfile.TemporaryDirectory(prefix="restore-scale-") as tmp:
+        env = Env(tmp)
+        env.write_tracker(status_tracker())
+        rows: list = []
+        for i in range(1, 2501):
+            at = f"2026-12-05T{i // 3600:02d}:{(i // 60) % 60:02d}:{i % 60:02d}Z"
+            rows.append(prog("prompt", f"PROMPT_{i}", at))
+            rows.append(prog("response", f"RESPONSE_{i}", at))
+        rows.append(prog("prompt", "PROMPT_2500", "2026-12-05T00:41:40Z"))  # 二重記録
+        env.write_progress(rows)
+        env.write_marker(env.pending, compacted_at=UPDATED_EPOCH)
+        started = time.monotonic()
+        context = env.hook(FIXTURE_POST_TOOL_USE_PARENT)["additional_context"]
+        elapsed = time.monotonic() - started
+        assert elapsed < 4.0, f"5001 件の progress.jsonl の処理に {elapsed:.1f} 秒かかった（hook の timeout は 5 秒）"
+        assert context.count("PROMPT_2500") == 1, "二重記録は 1 件にまとめる"
+        for kept in ("PROMPT_2496", "PROMPT_2500", "RESPONSE_2498", "RESPONSE_2500"):
+            assert kept in context, f"{kept} must be injected"
+        for dropped in ("PROMPT_2495", "RESPONSE_2497"):
+            assert dropped not in context, f"{dropped} must not be injected"
+
+
 def test_restore_without_progress_log_still_injects() -> None:
     with tempfile.TemporaryDirectory(prefix="restore-no-progress-") as tmp:
         env = Env(tmp)
@@ -1214,6 +1262,7 @@ def main() -> int:
         test_transcript_line_is_conditional,
         test_envelope_candidates,
         test_tracker_read_verifies,
+        test_failed_tracker_read_does_not_verify,
         test_path_normalization_for_verification,
         test_parallel_tracker_reads_record_once,
         test_injecting_call_that_reads_tracker_injects_and_verifies,
@@ -1234,6 +1283,7 @@ def main() -> int:
         test_restore_freshness_line_and_stale_minutes,
         test_restore_exchanges_from_progress_log,
         test_restore_exchanges_respect_byte_limits,
+        test_restore_exchanges_scale_with_long_progress_log,
         test_restore_without_progress_log_still_injects,
         test_old_format_and_placeholder_trackers_fall_back_to_read,
         test_retry_only_applies_to_fallback,

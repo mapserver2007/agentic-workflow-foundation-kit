@@ -59,14 +59,14 @@ id: "G-KIT-SOT-001"
 perspective: "§5.1"
 track: "A"
 severity: "High"
-title: "framework.accd_axes が root overlay で上書きされていない"
+title: "同じ固定値が manifest と template に二重定義され、同期が機械化されていない"
 evidence:
   - file: "manifest.yaml"
     line: 119
-    observation: "framework.accd_axes に project 固有の overlay が定義されていない"
-fix_target: "manifest.yaml > framework.accd_axes"
-fix_description: "root manifest の framework.accd_axes に、project 固有のオーバーライド値を追加する"
-verification: "{{session.verification.gate_command}} 実行後に resolved manifest で上書き値を確認"
+    observation: "framework.budget_thresholds.max_injection_bytes を定義しているが、templates/hooks/session-bootstrap.sh.template にも同じ値 8192 が直書きされている"
+fix_target: "templates/hooks/session-bootstrap.sh.template"
+fix_description: "直書きの 8192 を、manifest の framework.budget_thresholds.max_injection_bytes を参照するプレースホルダに置き換える"
+verification: "{{session.verification.gate_command}} 実行後に、生成された hook の値が manifest の値と一致することを確認"
 adoption_gate:
   has_evidence: true
   has_impact: true

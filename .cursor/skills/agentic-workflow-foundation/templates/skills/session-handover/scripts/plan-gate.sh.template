@@ -61,9 +61,11 @@ for f in "${tracked[@]}"; do
   echo "--- $f ---"
 
   # --- G-PLAN-SECTION-001: 必須セクション充足 (FAIL) ---
+  # 見出し行（「## <節名>」。末尾の空白・CR は許容）の完全一致で判定する。
+  # 本文中の言及や、節名を接頭辞に持つ別の見出し（例: 「## スコープ外」）では満たさない。
   missing=()
   for sec in "${REQUIRED_SECTIONS[@]}"; do
-    if ! grep -qF "$sec" "$f" 2>/dev/null; then
+    if ! awk -v want="## $sec" '{ sub(/[[:space:]]+$/, ""); if ($0 == want) found = 1 } END { exit !found }' "$f" 2>/dev/null; then
       missing+=("$sec")
     fi
   done

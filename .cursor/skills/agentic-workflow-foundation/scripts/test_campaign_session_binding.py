@@ -17,6 +17,7 @@ BASH_EXECUTABLE = "/bin/bash"
 BOOTSTRAP_TEMPLATE = TEMPLATE_DIR / "hooks" / "session-bootstrap.sh.template"
 BYTE_HELPER_TEMPLATE = TEMPLATE_DIR / "hooks" / "session-byte-count.sh.template"
 NUDGE_TEMPLATE = TEMPLATE_DIR / "hooks" / "session-tracker-nudge.sh.template"
+BUDGET_TRACKER_TEMPLATE = TEMPLATE_DIR / "hooks" / "session-budget-tracker.sh.template"
 OBSERVER_TEMPLATE = TEMPLATE_DIR / "hooks" / "session-compact-observer.sh.template"
 START_GATE_TEMPLATE = (
     TEMPLATE_DIR / "skills" / "session-handover" / "scripts" / "session-start-gate.sh.template"
@@ -153,9 +154,8 @@ def test_runtime_mint_bind_and_tracker_lookup() -> None:
         assert read_state(root, "S1")["campaign_id_source"] == "session_start"
         assert not (tracking_dir / "tracker-S1.md").exists(), "bootstrap は tracker を作成しない"
 
-        # 自動の handoff 骨格生成（旧 evaluator）は ADR-0003 で廃止した。手動で書く handoff が bind される経路を検査する。
-        write_state(root, "S1", prompt_count=70, shell_bytes=4194304)
-        assert not list(session_dir.glob("handoff-*.md")), "警告判定は廃止したため、handoff は自動で作られない"
+        # 自動の handoff 骨格生成（旧 evaluator）は ADR-0003 で廃止した。手動で書く handoff が bind される経路を検査する
+        # （自動生成されないことの検査は test_hooks_never_write_handoff_automatically）。
         expected_tracker_path = str(tracking_dir / "tracker-S1.md")
         handoff_s1 = session_dir / "handoff-S1.md"
         handoff_s1.write_text(
@@ -191,6 +191,32 @@ def test_runtime_mint_bind_and_tracker_lookup() -> None:
         assert snapshot.is_file(), "S2 snapshot が作成されない"
         assert "tracker-S1.md" in snapshot.read_text(encoding="utf-8"), "snapshot が campaign tracker を参照しない"
         assert not (tracking_dir / "tracker-S2.md").exists(), "observer が SESSION_ID tracker を作成した"
+
+
+def test_hooks_never_write_handoff_automatically() -> None:
+    """ADR-0003: 旧しきい値を超えた state でも、hook は handoff / pending-handoff / checkpoint を自動生成しない。"""
+    with tempfile.TemporaryDirectory(prefix="campaign-session-no-auto-handoff-") as tmp:
+        root = Path(tmp)
+        session_dir = root / ".cursor" / ".session"
+        session_dir.mkdir(parents=True)
+
+        bootstrap = write_script(BOOTSTRAP_TEMPLATE, root, "session-bootstrap.sh")
+        budget_tracker = write_script(BUDGET_TRACKER_TEMPLATE, root, "session-budget-tracker.sh")
+        observer = write_script(OBSERVER_TEMPLATE, root, "session-compact-observer.sh")
+
+        run_hook(bootstrap, root, "S1", {"session_id": "S1"})
+        write_state(root, "S1", prompt_count=70, shell_bytes=4194304)
+        # 旧 RED 水準の state で、プロンプト送信（カウンタ更新）と compact（preCompact）を実際に走らせる。
+        run_hook(budget_tracker, root, "S1", {"prompt": "続けてください"})
+        run_hook(observer, root, "S1", {"context_usage_percent": 80, "trigger": "auto"})
+
+        auto_generated = sorted(
+            path.name
+            for path in session_dir.iterdir()
+            if path.name.startswith("handoff-") or path.name.endswith((".pending-handoff", ".checkpoint"))
+        )
+        assert auto_generated == [], f"hook が handoff 系ファイルを自動生成した: {auto_generated}"
+        assert (session_dir / "pre-compact-S1.md").is_file(), "observer が走っていない（検査が空振りしている）"
 
 
 def test_multi_handoff_select_binds_campaign() -> None:
@@ -627,6 +653,7 @@ def test_template_contracts() -> None:
 def main() -> int:
     tests = (
         test_runtime_mint_bind_and_tracker_lookup,
+        test_hooks_never_write_handoff_automatically,
         test_multi_handoff_select_binds_campaign,
         test_no_handoff_mints_and_does_not_guess_existing_tracker,
         test_handoff_reconciliation_uses_matching_origin,
