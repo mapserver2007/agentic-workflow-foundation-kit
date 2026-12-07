@@ -30,6 +30,7 @@ KIT_ENTRY_PATHS=(
   quality-gate.yaml
   manifest.yaml
   .cursor/skills/session-handover/scripts/workflow-gate.sh
+  .cursor/skills/session-handover/scripts/gate-artifact.py
 )
 
 JSON_MODE=0
@@ -143,19 +144,49 @@ fi
 
 case "$STEP" in
   step1)
-    # ①→② 調査→レポート境界: 追跡ドキュメント（tracker）の存在 → gate-artifact.py（拡張済み Step① schema）
-    # tracker は Step① 冒頭で骨格を作る前提。無ければ G-STEP1-TRACKER-001 で止め、作成してから再実行させる。
+    # ①→② 調査→レポート境界: 指定 campaign_id の tracker → gate-artifact.py（拡張済み Step① schema）
+    # 別 campaign の tracker では通過しない。ID は bind 済みならその値、未 bind なら [CONTEXT_SESSION] の値。
     ROOT_DIR="$(cd "$SCRIPT_DIR/../../../.." && pwd)"
-    TRACKER_REL="{{project.tracking_artifact}}"
-    TRACKER_DIR="$ROOT_DIR/$(dirname "$TRACKER_REL")"
-    TRACKER_GLOB="$(basename "$TRACKER_REL")"
-    TRACKER_GLOB="${TRACKER_GLOB//\{campaign_id\}/*}"
-    if ! find "$TRACKER_DIR" -maxdepth 1 -type f -name "$TRACKER_GLOB" 2>/dev/null | grep -q .; then
-      log "FAIL: [G-STEP1-TRACKER-001] 追跡ドキュメント（${TRACKER_REL}）が存在しません。"
-      log "  対処: [CONTEXT_SESSION] の campaign_id でこの tracker を作成し、framework.plan_required_sections の必須節を含む骨格を書いてから step1 を再実行してください。"
+    CAMPAIGN_ID=""
+    STEP1_ARGS=()
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --campaign-id)
+          if [[ $# -lt 2 ]]; then
+            CAMPAIGN_ID=""
+            shift
+          else
+            CAMPAIGN_ID="$2"
+            shift 2
+          fi
+          ;;
+        --campaign-id=*)
+          CAMPAIGN_ID="${1#--campaign-id=}"
+          shift
+          ;;
+        *)
+          STEP1_ARGS+=("$1")
+          shift
+          ;;
+      esac
+    done
+    if [[ ! "$CAMPAIGN_ID" =~ ^[A-Za-z0-9._-]+$ ]]; then
+      log "FAIL: [G-STEP1-TRACKER-001] campaign_id がありません。"
+      log "  用法: workflow-gate.sh step1 --campaign-id <id> <step1-envelope>"
+      log "  対処: handoff を選択して検証済み ID を bind した場合はその ID を、bind していない場合は [CONTEXT_SESSION] の campaign_id を渡してください。"
       exit 1
     fi
-    exec python3 "$SCRIPT_DIR/gate-artifact.py" "$@"
+    TRACKER_REL="{{project.tracking_artifact}}"
+    TRACKER_REL="${TRACKER_REL//\{campaign_id\}/$CAMPAIGN_ID}"
+    if [[ ! -f "$ROOT_DIR/$TRACKER_REL" ]]; then
+      log "FAIL: [G-STEP1-TRACKER-001] 追跡ドキュメント（${TRACKER_REL}）が存在しません。"
+      log "  対処: この campaign_id で tracker を作成し、framework.plan_required_sections の必須節を含む骨格を書いてから step1 を再実行してください。"
+      exit 1
+    fi
+    if [[ ${#STEP1_ARGS[@]} -eq 0 ]]; then
+      exec python3 "$SCRIPT_DIR/gate-artifact.py"
+    fi
+    exec python3 "$SCRIPT_DIR/gate-artifact.py" "${STEP1_ARGS[@]}"
     ;;
   step2)
     # ② 機械退出: 追跡ドキュメントの必須セクション充足を検査。PO承認は親 pre-dispatch の責務

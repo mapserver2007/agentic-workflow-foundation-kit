@@ -60,12 +60,19 @@ KIT_ENTRY_PATHS=(
   quality-gate.yaml
   manifest.yaml
   .cursor/skills/session-handover/scripts/workflow-gate.sh
+  .cursor/skills/session-handover/scripts/gate-artifact.py
 )
+CURSORIGNORE_CHECK_FAILED=false
 IGNORED_ENTRIES=""
 if [[ -f "$PROJECT_DIR/.cursorignore" ]]; then
-  IGNORED_ENTRIES="$(git -C "$PROJECT_DIR" ls-files -c -o -i --exclude-from=.cursorignore -- "${KIT_ENTRY_PATHS[@]}" 2>/dev/null)" || IGNORED_ENTRIES=""
+  if ! IGNORED_ENTRIES="$(git -C "$PROJECT_DIR" ls-files -c -o -i --exclude-from=.cursorignore -- "${KIT_ENTRY_PATHS[@]}" 2>/dev/null)"; then
+    CURSORIGNORE_CHECK_FAILED=true
+    IGNORED_ENTRIES=""
+  fi
 fi
-if [[ -n "$IGNORED_ENTRIES" ]]; then
+if [[ "$CURSORIGNORE_CHECK_FAILED" == "true" ]]; then
+  echo "[WARN] .cursorignore を git で評価できません (G-SESSION-CURSORIGNORE-001)。git リポジトリか権限を確認してください。"
+elif [[ -n "$IGNORED_ENTRIES" ]]; then
   while IFS= read -r entry; do
     echo "[WARN] kit の入口が .cursorignore で除外され、サンドボックスから読めない (G-SESSION-CURSORIGNORE-001): $entry"
   done <<<"$IGNORED_ENTRIES"

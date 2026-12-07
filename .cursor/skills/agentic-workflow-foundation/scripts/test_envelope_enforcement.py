@@ -276,7 +276,7 @@ def _assert_missing_envelope_exit1(
 
 
 def test_step1_requires_tracker():
-    """step1: tracker が無ければ G-STEP1-TRACKER-001 で exit 1、あれば gate-artifact.py の結果になる。"""
+    """step1: 現 campaign の tracker だけを見る。別 campaign や ID なしでは exit 1。"""
     if not _find_workflow_gate().exists():
         print("  SKIP: workflow-gate.sh not found (pre-generate)", file=sys.stderr)
         return
@@ -288,17 +288,33 @@ def test_step1_requires_tracker():
         staged = _stage_gate(tmp)
         match = re.search(r'^\s*TRACKER_REL="([^"]+)"', staged.read_text(encoding="utf-8"), re.MULTILINE)
         assert match, "workflow-gate.sh に TRACKER_REL がありません"
-        tracker = tmp / match.group(1).replace("{campaign_id}", "C1")
+        pattern = match.group(1)
+        current = tmp / pattern.replace("{campaign_id}", "C1")
+        other = tmp / pattern.replace("{campaign_id}", "C2")
 
-        missing = subprocess.run(["bash", str(staged), "step1", str(envelope)], capture_output=True, text=True)
-        out = f"\nstdout: {missing.stdout}\nstderr: {missing.stderr}"
-        assert missing.returncode == 1, f"tracker 未作成で exit 1 になるべき (got {missing.returncode}){out}"
-        assert "G-STEP1-TRACKER-001" in missing.stdout, out
-        assert "envelope 検査通過" not in missing.stdout, f"tracker 未作成なのに gate-artifact.py へ進んだ{out}"
+        missing_id = subprocess.run(
+            ["bash", str(staged), "step1", str(envelope)], capture_output=True, text=True,
+        )
+        out = f"\nstdout: {missing_id.stdout}\nstderr: {missing_id.stderr}"
+        assert missing_id.returncode == 1, f"campaign_id なしで exit 1 になるべき (got {missing_id.returncode}){out}"
+        assert "G-STEP1-TRACKER-001" in missing_id.stdout, out
 
-        tracker.parent.mkdir(parents=True, exist_ok=True)
-        tracker.write_text("# tracker\n", encoding="utf-8")
-        present = subprocess.run(["bash", str(staged), "step1", str(envelope)], capture_output=True, text=True)
+        other.parent.mkdir(parents=True, exist_ok=True)
+        other.write_text("# other\n", encoding="utf-8")
+        wrong = subprocess.run(
+            ["bash", str(staged), "step1", "--campaign-id", "C1", str(envelope)],
+            capture_output=True, text=True,
+        )
+        out = f"\nstdout: {wrong.stdout}\nstderr: {wrong.stderr}"
+        assert wrong.returncode == 1, f"別 campaign の tracker だけでは exit 1 になるべき (got {wrong.returncode}){out}"
+        assert "G-STEP1-TRACKER-001" in wrong.stdout, out
+        assert "envelope 検査通過" not in wrong.stdout, f"現 campaign の tracker が無いのに gate-artifact.py へ進んだ{out}"
+
+        current.write_text("# tracker\n", encoding="utf-8")
+        present = subprocess.run(
+            ["bash", str(staged), "step1", "--campaign-id", "C1", str(envelope)],
+            capture_output=True, text=True,
+        )
         out = f"\nstdout: {present.stdout}\nstderr: {present.stderr}"
         assert "G-STEP1-TRACKER-001" not in present.stdout, out
         assert present.returncode == expected_rc, f"gate-artifact.py と同じ結果になるべき (expected {expected_rc}){out}"

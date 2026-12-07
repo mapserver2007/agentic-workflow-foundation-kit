@@ -52,7 +52,9 @@ STEP_REQUIRED_FIELDS = {
 NULLABLE_FIELDS = {"doc_maintenance_file"}
 
 # 親はこの ID で「承認内容の不一致」と区別し、承認を pending に戻さない（worker-dispatch「Step②→③ 承認境界」）。
+# 未コミットのときだけ DOMAIN_CLEAN_GATE_ID を返す。検査不能は DOMAIN_CHECK_GATE_ID を返し、コミット案内にしない。
 DOMAIN_CLEAN_GATE_ID = "G-PREDISPATCH-DOMAIN-CLEAN-001"
+DOMAIN_CHECK_GATE_ID = "G-PREDISPATCH-DOMAIN-CHECK-001"
 
 
 def parse_front_matter(text: str):
@@ -256,7 +258,7 @@ def check_domain_docs_committed(repo_root: Path) -> tuple[bool, str]:
     try:
         import domain_doc_scope
     except ImportError as exc:
-        return False, f"domain_doc_scope を読めません: {exc}"
+        return False, f"{DOMAIN_CHECK_GATE_ID}: domain_doc_scope を読めません: {exc}"
     if not domain_doc_scope.POLICY_ENABLED:
         return True, "policy 無効のため Domain docs の未コミット検査をスキップ"
     try:
@@ -265,9 +267,9 @@ def check_domain_docs_committed(repo_root: Path) -> tuple[bool, str]:
             cwd=str(repo_root), text=True, capture_output=True, check=False,
         )
     except OSError as exc:
-        return False, f"git status を実行できません: {exc}"
+        return False, f"{DOMAIN_CHECK_GATE_ID}: git status を実行できません: {exc}"
     if proc.returncode != 0:
-        return False, f"git status が失敗しました: {proc.stderr.strip()}"
+        return False, f"{DOMAIN_CHECK_GATE_ID}: git status が失敗しました: {proc.stderr.strip()}"
     # porcelain v1 -z: "XY path\0"。rename/copy は "XY to\0from\0" で、from が次のエントリになる。
     entries = proc.stdout.split("\0")
     paths: list[str] = []
@@ -287,12 +289,12 @@ def check_domain_docs_committed(repo_root: Path) -> tuple[bool, str]:
     for path in paths:
         is_domain, normalized, invalid = domain_doc_scope.classify_path(path)
         if invalid:
-            return False, f"作業ツリーの path を解釈できません: {path}: {invalid}"
+            return False, f"{DOMAIN_CHECK_GATE_ID}: 作業ツリーの path を解釈できません: {path}: {invalid}"
         if is_domain:
             dirty.append(normalized or path)
     if dirty:
         return False, (
-            "Domain docs に未コミットの変更または未追跡ファイルがあります"
+            f"{DOMAIN_CLEAN_GATE_ID}: Domain docs に未コミットの変更または未追跡ファイルがあります"
             f"（{', '.join(sorted(set(dirty)))}）。"
             "G-WRITE-SCOPE-DOMAIN-001 は未追跡ファイルも数えるため、"
             "Domain docs の変更（kit 生成物を含む）をコミットしてから checker を再実行してください。"
@@ -903,7 +905,7 @@ def main():
             # 承認が有効でも、Domain docs が未コミットなら Step③へ進ませない（fail-closed）。
             clean, clean_detail = check_domain_docs_committed(Path.cwd())
             if not clean:
-                valid, detail = False, f"{DOMAIN_CLEAN_GATE_ID}: {clean_detail}"
+                valid, detail = False, clean_detail
         if emit_snapshot:
             result = {"valid": valid, "detail": detail}
             if valid:

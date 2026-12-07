@@ -292,6 +292,24 @@ def test_domain_docs_uncommitted_blocks_pre_dispatch() -> None:
         domain.POLICY_ENABLED = saved
 
 
+def test_domain_check_failure_is_not_uncommitted_id() -> None:
+    """git が評価できないときは未コミット ID を返さず、検査不能 ID を返す。"""
+    gate = _gate()
+    sys.path.insert(0, str(GATE.parent))
+    import domain_doc_scope as domain  # noqa: E402
+
+    saved = domain.POLICY_ENABLED
+    domain.POLICY_ENABLED = True
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            ok, detail = gate.check_domain_docs_committed(Path(tmp))
+        assert not ok, detail
+        assert detail.startswith(gate.DOMAIN_CHECK_GATE_ID + ":"), detail
+        assert gate.DOMAIN_CLEAN_GATE_ID not in detail, detail
+    finally:
+        domain.POLICY_ENABLED = saved
+
+
 def test_domain_docs_dirty_cli_detail_has_gate_id() -> None:
     """CLI は Domain docs 未コミット時に exit 1 とし、detail を固定 ID で始める（親が承認維持を判別する）。"""
     gate = _gate()
@@ -518,6 +536,7 @@ def main() -> int:
         test_pre_dispatch_subcommand_rejects_wrong_position,
         test_validated_report_snapshot_binds_worker_input,
         test_domain_docs_uncommitted_blocks_pre_dispatch,
+        test_domain_check_failure_is_not_uncommitted_id,
         test_domain_docs_dirty_cli_detail_has_gate_id,
         test_template_and_generated_boundary_contract,
         test_approval_copy_remains_within_ten_required_sections,

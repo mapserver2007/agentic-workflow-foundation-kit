@@ -476,7 +476,7 @@ bin/project-setup --preflight
 
 追加制約:
 
-- auto approve は、承認済み contract に宣言された file action（入口の作成・追記）を実行することへの PO の明示 opt-in である。
+- auto approve は、承認済み contract に宣言されたすべての file action を実行することへの PO の明示 opt-in である。コマンドは実行しない。
 - auto approve は対話 SKILL の承認分岐だけが参照する。`provision_runtime.py` に AskQuestion や manifest flag の強制ロジックを追加せず、既存の contract digest / target preimage / plan digest 検証を安全境界として維持する。
 - CI / 非対話 generate / quality gate は auto apply しない。
 - file action の途中失敗（書込み失敗など）による部分変更は rollback を保証しない。成功済み action・未実行 action・変更対象・復旧手順を報告する。

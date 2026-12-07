@@ -416,16 +416,20 @@ CONTEXT_TRACKER_REL="${CONTEXT_TRACKER_PATTERN//\{campaign_id\}/$CAMPAIGN_ID}"
 if [[ -f "$PROJECT_DIR/$CONTEXT_TRACKER_REL" ]]; then
   CONTEXT_TRACKER_STATE="存在する"
 else
-  CONTEXT_TRACKER_STATE="未作成（Step ① 冒頭で骨格を作る）"
+  CONTEXT_TRACKER_STATE="未作成（骨格は、workflow が有効なら Step ① の冒頭、無効なら作業開始前に作る）"
 fi
 if (( HANDOFF_COUNT >= 2 )); then
   CONTEXT_CAMPAIGN_NOTE="仮の ID。handoff の選択後に bind する"
+  CONTEXT_TRACKER_STATE="仮 ID のパス。選択して bind した ID で解決する"
+  CONTEXT_RESOLVE_NOTE="選択した handoff の検証済み campaign_id を state に bind した場合は、その ID で tracker を解決せよ。bind しない場合だけ、この仮 ID を使え。仮 ID のまま骨格を作るな。"
 elif [[ "$CAMPAIGN_ID_SOURCE" == "session_start" ]]; then
   CONTEXT_CAMPAIGN_NOTE="新規 campaign の創設 ID"
+  CONTEXT_RESOLVE_NOTE="state は読めないため、この campaign_id から tracker を解決せよ。"
 else
   CONTEXT_CAMPAIGN_NOTE="${CAMPAIGN_ID_SOURCE} から bind 済み"
+  CONTEXT_RESOLVE_NOTE="state は読めないため、この campaign_id から tracker を解決せよ。"
 fi
-CONTEXT_SESSION_BLOCK="[CONTEXT_SESSION] campaign_id: ${CAMPAIGN_ID}（${CONTEXT_CAMPAIGN_NOTE}）/ tracker: ${CONTEXT_TRACKER_REL}（${CONTEXT_TRACKER_STATE}）。state は読めないため、この campaign_id から tracker を解決せよ。"
+CONTEXT_SESSION_BLOCK="[CONTEXT_SESSION] campaign_id: ${CAMPAIGN_ID}（${CONTEXT_CAMPAIGN_NOTE}）/ tracker: ${CONTEXT_TRACKER_REL}（${CONTEXT_TRACKER_STATE}）。${CONTEXT_RESOLVE_NOTE}"
 if [[ -n "$ADDITIONAL_CONTEXT" ]]; then
   ADDITIONAL_CONTEXT="${CONTEXT_SESSION_BLOCK}
 

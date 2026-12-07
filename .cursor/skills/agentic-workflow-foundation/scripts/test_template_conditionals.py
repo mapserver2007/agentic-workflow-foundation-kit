@@ -453,6 +453,22 @@ def test_session_start_warns_when_cursorignore_excludes_kit_entries() -> None:
         assert passed.returncode == 0
         assert "[PASS] kit の入口は .cursorignore で除外されていない (G-SESSION-CURSORIGNORE-001)" in passed.stdout
 
+        assert "gate-artifact.py" in script_text
+        nogit = tmp / "nogit"
+        (nogit / "docs" / "agent-tasks" / "reports").mkdir(parents=True)
+        (nogit / ".cursorignore").write_text("bin/\n", encoding="utf-8")
+        failed = subprocess.run(
+            ["/bin/bash", str(script)],
+            cwd=tmp,
+            env={**os.environ, "CURSOR_PROJECT_DIR": str(nogit)},
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        assert failed.returncode == 0, failed.stdout + failed.stderr
+        assert "評価できません" in failed.stdout
+        assert "[PASS] kit の入口は .cursorignore で除外されていない" not in failed.stdout
+
 
 def main() -> int:
     tests = (
