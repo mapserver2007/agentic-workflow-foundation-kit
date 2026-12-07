@@ -21,7 +21,6 @@ import resolve_quality_gate as rq  # noqa: E402
 import runtime_plan as rp  # noqa: E402
 import tech_contract as tc  # noqa: E402
 from test_contract_fixture import (  # noqa: E402
-    FIXTURE_RUNNER,
     base_contract,
     consumer_contract,
     go_lifecycle_contract,
@@ -50,8 +49,8 @@ def _invoke_prov(args: list[str]) -> tuple[int, str, str]:
     return code, out.getvalue(), err.getvalue()
 
 
-def multiline_owned_text_exact_bytes() -> bool:
-    """owned-text-render の複数行 content が、封印・読込・apply を経てもバイト単位で保たれる。
+def multiline_content_exact_bytes() -> bool:
+    """create-if-missing の複数行 content が、封印・読込・apply を経てもバイト単位で保たれる。
 
     content は版の数値を持たない fixture であり、root 契約には依存しない。
     """
@@ -77,7 +76,7 @@ def multiline_owned_text_exact_bytes() -> bool:
         fp = tc.source_fingerprint(design_path)
         draft = web_lifecycle_contract(fp)
         draft["runtime_materialization"]["actions"] = [{
-            "kind": "owned-text-render",
+            "kind": "create-if-missing",
             "target": "package.json",
             "ownership": "project",
             "conflict_policy": "fail",
@@ -96,8 +95,8 @@ def multiline_owned_text_exact_bytes() -> bool:
             (action for action in rp.collect_file_actions(approved) if action["target"] == "package.json"),
             None,
         )
-        if package_action is None or package_action.get("kind") != "owned-text-render":
-            print("FAIL: package action must round-trip as owned-text-render", file=sys.stderr)
+        if package_action is None or package_action.get("kind") != "create-if-missing":
+            print("FAIL: package action must round-trip as create-if-missing", file=sys.stderr)
             return False
         if package_action["content"] != expected_content:
             print("FAIL: sealed content differs from the declared content", file=sys.stderr)
@@ -133,7 +132,7 @@ def mixed_newline_existing_block_sealed() -> bool:
         contract = base_contract(fp, with_file_action=False)
         contract["provisioning"]["policy"] = "explicit"
         contract["runtime_materialization"]["actions"] = [{
-            "kind": "owned-text-render",
+            "kind": "create-if-missing",
             "target": "mixed.txt",
             "ownership": "project",
             "conflict_policy": "fail",
@@ -189,17 +188,18 @@ def nested_schema_rejection() -> bool:
         else:
             print("FAIL: 廃止した gen_artifact_paths が受理された", file=sys.stderr)
             return False
-        bad3 = base_contract(fp, with_file_action=False)
-        bad3["provisioning"]["policy"] = "explicit"
+        bad3 = base_contract(fp)
         bad3["provisioning"]["command_actions"] = [{
-            "argv": ["true"], "cwd": ".", "effects": ["project_write"], "evidence_ref": "x",
+            "argv": ["true"], "cwd": ".", "effects": ["project_write"], "writes": ["x"], "evidence_ref": "x",
         }]
         try:
             tc.validate(bad3, doc, require_approval=False)
-        except tc.SchemaError:
-            pass
+        except tc.SchemaError as exc:
+            if "雛形モードは廃止" not in str(exc):
+                print("FAIL: command_actions rejected without retirement guidance", exc, file=sys.stderr)
+                return False
         else:
-            print("FAIL: undeclared writes accepted", file=sys.stderr)
+            print("FAIL: non-empty command_actions accepted", file=sys.stderr)
             return False
         c1 = base_contract(fp, with_file_action=False)
         c1["provisioning"]["policy"] = "explicit"
@@ -224,7 +224,7 @@ def symlink_escape_rejection() -> bool:
             link = root / "escape-link"
             link.symlink_to(outside)
             action = {
-                "kind": "owned-text-render",
+                "kind": "create-if-missing",
                 "target": "escape-link/secret.txt",
                 "ownership": "project",
                 "conflict_policy": "fail",
@@ -263,7 +263,7 @@ def preflight_no_subprocess_and_version_marker() -> bool:
                 "guidance": "apply first",
             },
             {
-                "kind": "lockfile-present",
+                "kind": "path-exists",
                 "target": "pnpm-lock.yaml",
                 "evidence_ref": "x",
                 "guidance": "apply first",
@@ -282,114 +282,6 @@ def preflight_no_subprocess_and_version_marker() -> bool:
         errors2 = rp.run_preflight(tc.load_approved(manifest, design), root)
         if errors2:
             print("FAIL: preflight should pass with marker", errors2, file=sys.stderr)
-            return False
-    return True
-
-
-def missing_executable_no_traceback_exit2() -> bool:
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        design = root / "docs" / "TECH.md"
-        design.parent.mkdir(parents=True, exist_ok=True)
-        design.write_text("# x\nGo\n", encoding="utf-8")
-        fp = tc.source_fingerprint(design)
-        contract = base_contract(fp)
-        later_write = "after-missing-command"
-        contract["provisioning"]["command_actions"] = [
-            {
-                "argv": ["nonexistent-loop5-cmd-xyz"],
-                "cwd": ".",
-                "effects": ["host_write"],
-                "writes": [".state/host-marker.json"],
-                "postconditions": [{
-                    "kind": "record-state-digest",
-                    "marker": ".state/host-marker.json",
-                    "paths": ["package.json"],
-                    "evidence_ref": "x",
-                }],
-                "evidence_ref": "x",
-            },
-            {
-                "argv": [
-                    sys.executable,
-                    str(FIXTURE_RUNNER),
-                    "touch",
-                    "--root",
-                    ".",
-                    "--writes",
-                    later_write,
-                ],
-                "cwd": ".",
-                "effects": ["project_write"],
-                "writes": [later_write],
-                "evidence_ref": "x",
-            },
-        ]
-        manifest, design = write_sealed_manifest(root, contract, "# x\nGo\n")
-        approved = tc.load_approved(manifest, design)
-        plan = rp.build_plan(approved, root)
-        code, report = rp.apply_plan(plan, approved, root)
-        if code != 2 or "Traceback" in str(report):
-            print("FAIL: missing executable handling", code, report, file=sys.stderr)
-            return False
-        if (root / later_write).exists() or "command:1" not in report.get("pending", []):
-            print("FAIL: command after missing executable was not kept pending", report, file=sys.stderr)
-            return False
-        result = subprocess.run(
-            [sys.executable, str(HERE / "provision_runtime.py"),
-             "--preflight", "--manifest", str(manifest), "--design-doc", str(design)],
-            capture_output=True, text=True,
-        )
-        if "Traceback" in result.stderr + result.stdout:
-            print("FAIL: preflight traceback", file=sys.stderr)
-            return False
-    return True
-
-
-def undeclared_writes_schema_rejection() -> bool:
-    with tempfile.TemporaryDirectory() as tmp:
-        doc = Path(tmp) / "TECH.md"
-        doc.write_text("# x\n", encoding="utf-8")
-        fp = tc.source_fingerprint(doc)
-        bad = base_contract(fp, with_file_action=False)
-        bad["provisioning"]["policy"] = "explicit"
-        bad["provisioning"]["command_actions"] = [{
-            "argv": ["true"], "cwd": ".", "effects": ["lockfile_write"], "evidence_ref": "x",
-        }]
-        try:
-            tc.validate(bad, doc, require_approval=False)
-        except tc.SchemaError:
-            return True
-        print("FAIL: schema accepted missing writes", file=sys.stderr)
-        return False
-
-
-def declared_partial_write_report() -> bool:
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        design = root / "docs" / "TECH.md"
-        design.parent.mkdir(parents=True, exist_ok=True)
-        design.write_text("# x\nGo\n", encoding="utf-8")
-        fp = tc.source_fingerprint(design)
-        contract = base_contract(fp)
-        contract["provisioning"]["command_actions"] = [{
-            "argv": ["false"],
-            "cwd": ".",
-            "effects": ["lockfile_write"],
-            "writes": ["partial.lock"],
-            "evidence_ref": "x",
-        }]
-
-        def runner(_argv, cwd):
-            (cwd / "partial.lock").write_text("x\n", encoding="utf-8")
-            return 1
-
-        manifest, design = write_sealed_manifest(root, contract, "# x\nGo\n")
-        approved = tc.load_approved(manifest, design)
-        plan = rp.build_plan(approved, root)
-        code, report = rp.apply_plan(plan, approved, root, command_runner=runner)
-        if code != 1 or "partial.lock" not in report.get("changed_targets", []):
-            print("FAIL: partial write report", report, file=sys.stderr)
             return False
     return True
 
@@ -526,14 +418,11 @@ def gen_required_and_paths_removed() -> bool:
 
 def main() -> int:
     checks = {
-        "multiline_owned_text_exact_bytes": multiline_owned_text_exact_bytes,
+        "multiline_content_exact_bytes": multiline_content_exact_bytes,
         "mixed_newline_existing_block_sealed": mixed_newline_existing_block_sealed,
         "nested_schema_rejection": nested_schema_rejection,
         "symlink_escape_rejection": symlink_escape_rejection,
         "preflight_no_subprocess_and_version_marker": preflight_no_subprocess_and_version_marker,
-        "missing_executable_no_traceback_exit2": missing_executable_no_traceback_exit2,
-        "undeclared_writes_schema_rejection": undeclared_writes_schema_rejection,
-        "declared_partial_write_report": declared_partial_write_report,
         "real_cli_yaml_roundtrip_web_go": real_cli_yaml_roundtrip_web_go,
         "isolated_engine_generated_outputs": isolated_engine_generated_outputs,
         "gen_required_and_paths_removed": gen_required_and_paths_removed,

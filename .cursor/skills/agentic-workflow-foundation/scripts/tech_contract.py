@@ -32,11 +32,24 @@ REQUIRED_SECTIONS = (
 )
 GATE_PROFILES = frozenset({"foundation", "application"})
 FILE_KINDS = rp.FILE_KINDS
-COMMAND_EFFECTS = rp.COMMAND_EFFECTS
 PREFLIGHT_KINDS = rp.PREFLIGHT_KINDS
 SHELL_METACHARACTERS = frozenset("|&;<>()$`\\")
 DESTRUCTIVE_ARGV = frozenset({"rm", "rmdir", "mkfs", "dd", "shutdown", "reboot", "touch"})
 PROVISIONING_POLICIES = frozenset({"explicit", "none"})
+# 雛形モード（コマンド実行・パッケージ検査・丸ごと描画）で使っていた要素。書かれていれば拒否する。
+RETIRED_FILE_KINDS = frozenset({"owned-text-render", "json-key-merge"})
+RETIRED_PREFLIGHT_KINDS = frozenset({
+    "installed-marker",
+    "absent-marker",
+    "state-digests",
+    "lockfile-present",
+    "lockfile-absent",
+    "non-empty-workspace",
+})
+SCAFFOLD_RETIRED_GUIDANCE = (
+    "雛形モードは廃止した。該当箇所を削除して契約を再起案する"
+    "（tech_contract.py validate --check → 承認 → apply）"
+)
 
 TOP_LEVEL_KEYS = frozenset({
     "schema_version",
@@ -58,16 +71,9 @@ FILE_ACTION_KEYS = frozenset({
     "comment_prefix", "block_id", "entries",
 })
 BLOCK_ENTRY_KEYS = frozenset({"name", "defined_pattern", "content"})
-COMMAND_ACTION_KEYS = frozenset({"argv", "cwd", "effects", "evidence_ref", "writes", "postconditions"})
-POSTCONDITION_KEYS = frozenset({
-    "kind", "argv", "marker", "pointer", "pattern", "paths", "evidence_ref",
-})
-POSTCONDITION_KINDS = frozenset({"capture-toolchain-version", "record-state-digest"})
 PREFLIGHT_KEYS = frozenset({
-    "kind", "evidence_ref", "guidance", "target", "key",
-    "pointer", "pattern", "executable", "marker", "paths", "covers_packages", "validation",
+    "kind", "evidence_ref", "guidance", "target", "key", "pointer", "pattern", "executable",
 })
-VALIDATION_KEYS = frozenset({"kind", "pointer", "expected", "version_pattern"})
 JSON_POINTER_LEAF = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$")
 SECTION_ITEM_KEYS = frozenset({"title", "guidance", "content"})
 # value は title 以外に許可する本文フィールド。map 対象はちょうど 1 つを必須にする。
@@ -79,8 +85,7 @@ SECTION_REQUIRED_FIELDS = {
 }
 TOOL_ITEM_KEYS = frozenset({"name"})
 PATH_INSTRUCTION_KEYS = frozenset({"path", "instructions"})
-RUNTIME_MAT_KEYS = frozenset({"actions", "reality"})
-REALITY_KEYS = frozenset({"required_packages", "forbidden_packages"})
+RUNTIME_MAT_KEYS = frozenset({"actions"})
 REVIEW_KEYS = frozenset({"evidence_ref", "coderabbit"})
 CODERABBIT_KEYS = frozenset({
     "enabled", "language", "tools_enabled", "tools_disabled", "path_filters", "path_instructions",
@@ -92,6 +97,7 @@ RESOLVED_KEYS = frozenset({
     "spec_sections", "architecture_sections", "api_sections",
     "data_model_sections", "coding_standards_sections", "workflow_sections",
 })
+# command_actions は封印済み契約の digest を保つためにキーだけ残す（空配列のみ許可）。
 PROVISIONING_KEYS = frozenset({"policy", "evidence_ref", "preflight_checks", "command_actions"})
 APPROVAL_KEYS = frozenset({"status", "digest", "schema_version"})
 
@@ -328,14 +334,11 @@ def _validate_file_action(action: dict, index: int) -> None:
         raise SchemaError(f"{label}.conflict_policy が不正です")
     _require_evidence(action.get("evidence_ref"), label)
     if "argv" in action or "command" in action:
-        raise SchemaError(f"{label} に argv/command は禁止です。provisioning.command_actions を使ってください")
+        raise SchemaError(f"{label} に argv/command は禁止です（コマンドは実行しません）。{SCAFFOLD_RETIRED_GUIDANCE}")
     block_only = {"comment_prefix", "block_id", "entries"}
     if kind != "owned-text-block" and block_only & set(action):
         raise SchemaError(f"{label} の {sorted(block_only & set(action))} は owned-text-block 専用です")
-    if kind == "owned-text-render":
-        if not isinstance(action.get("content"), str):
-            raise SchemaError(f"{label}.content は文字列が必要です")
-    elif kind in {"json-key-merge", "json-key-default"}:
+    if kind == "json-key-default":
         values = action.get("values")
         owned = action.get("owned_keys")
         if not isinstance(values, dict) or not values:
@@ -348,7 +351,7 @@ def _validate_file_action(action: dict, index: int) -> None:
         extra = set(values) - set(owned)
         if extra:
             raise SchemaError(f"{label}.values に owned_keys 外のキーがあります: {sorted(extra)}")
-        if kind == "json-key-default" and action["conflict_policy"] != "merge_owned":
+        if action["conflict_policy"] != "merge_owned":
             raise SchemaError(f"{label}: json-key-default は既存ファイルへ追記する kind のため conflict_policy: merge_owned が必要です")
     elif kind == "owned-text-block":
         _validate_text_block_action(action, label)
@@ -359,107 +362,6 @@ def _validate_file_action(action: dict, index: int) -> None:
             raise SchemaError(f"{label}.content は文字列が必要です")
         if "values" in action and not isinstance(action["values"], dict):
             raise SchemaError(f"{label}.values は mapping が必要です")
-
-
-def _validate_postcondition(post: dict, index: int, parent: str) -> None:
-    label = f"{parent}.postconditions[{index}]"
-    if not isinstance(post, dict):
-        raise SchemaError(f"{label} はオブジェクトが必要です")
-    _reject_unknown(post, POSTCONDITION_KEYS, label)
-    kind = _require_str(post.get("kind"), label)
-    if kind not in POSTCONDITION_KINDS:
-        raise SchemaError(f"{label}.kind が未知です: {kind}")
-    _require_evidence(post.get("evidence_ref"), label)
-    if kind == "capture-toolchain-version":
-        _validate_argv(post.get("argv"), label)
-        try:
-            rp.validate_capture_argv(post.get("argv"), label)
-        except ValueError as exc:
-            raise SchemaError(str(exc)) from exc
-        _require_str(post.get("marker"), f"{label}.marker")
-        _validate_relative_path(post["marker"], f"{label}.marker")
-        _require_str(post.get("pointer"), f"{label}.pointer")
-        if not JSON_POINTER_LEAF.fullmatch(post["pointer"]):
-            raise SchemaError(f"{label}.pointer が不正です")
-        pattern = _require_str(post.get("pattern"), f"{label}.pattern")
-        try:
-            re.compile(pattern)
-        except re.error as exc:
-            raise SchemaError(f"{label}.pattern が不正です: {exc}") from exc
-    elif kind == "record-state-digest":
-        _require_str(post.get("marker"), f"{label}.marker")
-        _validate_relative_path(post["marker"], f"{label}.marker")
-        paths = post.get("paths")
-        if not isinstance(paths, list) or not paths:
-            raise SchemaError(f"{label}.paths は非空配列必須です")
-        for path_index, rel in enumerate(paths):
-            if not isinstance(rel, str) or not rel.strip():
-                raise SchemaError(f"{label}.paths[{path_index}] に空要素があります")
-            _validate_relative_path(rel, f"{label}.paths")
-
-
-def _validate_command_action(action: dict, index: int) -> None:
-    label = f"provisioning.command_actions[{index}]"
-    if not isinstance(action, dict):
-        raise SchemaError(f"{label} はオブジェクトが必要です")
-    _reject_unknown(action, COMMAND_ACTION_KEYS, label)
-    _require_evidence(action.get("evidence_ref"), label)
-    _validate_argv(action.get("argv"), label)
-    effects = action.get("effects")
-    if not isinstance(effects, list) or not effects:
-        raise SchemaError(f"{label}.effects は非空配列が必要です")
-    unknown = [e for e in effects if e not in COMMAND_EFFECTS]
-    if unknown:
-        raise SchemaError(f"{label}.effects に未知値があります: {unknown}")
-    cwd = action.get("cwd", ".")
-    if not isinstance(cwd, str) or not cwd:
-        raise SchemaError(f"{label}.cwd は非空文字列が必要です")
-    _validate_relative_path(cwd, f"{label}.cwd")
-    writes = action.get("writes", [])
-    if writes is None:
-        writes = []
-    if not isinstance(writes, list) or not all(isinstance(w, str) and w for w in writes):
-        raise SchemaError(f"{label}.writes は文字列配列である必要があります")
-    for rel in writes:
-        _validate_relative_path(rel, f"{label}.writes")
-    if any(e in effects for e in ("project_write", "lockfile_write")) and not writes:
-        raise SchemaError(f"{label}.writes は project_write / lockfile_write 時に非空必須です")
-    postconditions = action.get("postconditions", [])
-    if postconditions is None:
-        postconditions = []
-    if not isinstance(postconditions, list):
-        raise SchemaError(f"{label}.postconditions は配列である必要があります")
-    for pc_index, post in enumerate(postconditions):
-        _validate_postcondition(post, pc_index, label)
-    write_set = set(writes)
-    post_generated = rp._postcondition_generated_paths(action)
-    for rel in post_generated:
-        if rel not in write_set:
-            raise SchemaError(f"{label}.writes に postcondition marker {rel!r} が含まれていません")
-    project_effects = {e for e in effects if e in ("project_write", "lockfile_write")}
-    host_only = set(effects) == {"host_write"}
-    if host_only and not postconditions:
-        raise SchemaError(f"{label}.postconditions は host_write-only 時に必須です")
-
-
-def _validate_validation_object(validation: object, label: str) -> None:
-    if not isinstance(validation, dict):
-        raise SchemaError(f"{label}.validation は mapping 必須です")
-    _reject_unknown(validation, VALIDATION_KEYS, f"{label}.validation")
-    kind = _require_str(validation.get("kind"), f"{label}.validation.kind")
-    if kind not in rp.MARKER_VALIDATION_KINDS:
-        raise SchemaError(f"{label}.validation.kind が未知です: {kind}")
-    if kind == "json-field":
-        _require_str(validation.get("pointer"), f"{label}.validation.pointer")
-        _require_str(validation.get("expected"), f"{label}.validation.expected")
-        if "version_pattern" in validation:
-            pattern = _require_str(validation["version_pattern"], f"{label}.validation.version_pattern")
-            try:
-                re.compile(pattern)
-            except re.error as exc:
-                raise SchemaError(f"{label}.validation.version_pattern が不正です: {exc}") from exc
-    elif kind != "executable-file":
-        raise SchemaError(f"{label}.validation.kind が未知です: {kind}")
 
 
 def _validate_preflight_check(check: dict, index: int) -> None:
@@ -491,48 +393,6 @@ def _validate_preflight_check(check: dict, index: int) -> None:
         _require_str(check.get("target"), f"{label}.target")
         _validate_relative_path(check["target"], f"{label}.target")
         _require_str(check.get("key"), f"{label}.key")
-    elif kind == "installed-marker":
-        _require_str(check.get("target"), f"{label}.target")
-        _validate_relative_path(check["target"], f"{label}.target")
-        covers = check.get("covers_packages")
-        if not isinstance(covers, list) or not covers:
-            raise SchemaError(f"{label}.covers_packages は非空配列必須です")
-        seen_pkg: set[str] = set()
-        for pkg_index, pkg in enumerate(covers):
-            if not isinstance(pkg, str) or not pkg.strip():
-                raise SchemaError(f"{label}.covers_packages[{pkg_index}] が不正です")
-            if pkg in seen_pkg:
-                raise SchemaError(f"{label}.covers_packages に重複があります: {pkg}")
-            seen_pkg.add(pkg)
-        if "validation" not in check:
-            raise SchemaError(f"{label}.validation は必須です")
-        _validate_validation_object(check["validation"], label)
-    elif kind == "absent-marker":
-        _require_str(check.get("target"), f"{label}.target")
-        _validate_relative_path(check["target"], f"{label}.target")
-        covers = check.get("covers_packages")
-        if not isinstance(covers, list) or not covers:
-            raise SchemaError(f"{label}.covers_packages は非空配列必須です")
-        seen_pkg = set()
-        for pkg_index, pkg in enumerate(covers):
-            if not isinstance(pkg, str) or not pkg.strip():
-                raise SchemaError(f"{label}.covers_packages[{pkg_index}] が不正です")
-            if pkg in seen_pkg:
-                raise SchemaError(f"{label}.covers_packages に重複があります: {pkg}")
-            seen_pkg.add(pkg)
-    elif kind in ("lockfile-present", "lockfile-absent"):
-        _require_str(check.get("target"), f"{label}.target")
-        _validate_relative_path(check["target"], f"{label}.target")
-    elif kind == "state-digests":
-        _require_str(check.get("marker"), f"{label}.marker")
-        _validate_relative_path(check["marker"], f"{label}.marker")
-        paths = check.get("paths")
-        if not isinstance(paths, list) or not paths:
-            raise SchemaError(f"{label}.paths は非空配列必須です")
-        for path_index, rel in enumerate(paths):
-            if not isinstance(rel, str) or not rel.strip():
-                raise SchemaError(f"{label}.paths[{path_index}] に空要素があります")
-            _validate_relative_path(rel, f"{label}.paths")
 
 
 def _validate_section_item(item: object, label: str, section_key: str) -> None:
@@ -650,107 +510,50 @@ def _validate_provisioning(contract: dict) -> None:
     commands = prov.get("command_actions")
     if not isinstance(commands, list):
         raise SchemaError("provisioning.command_actions は配列である必要があります")
-    seen_commands: set[str] = set()
-    for index, action in enumerate(commands):
-        _validate_command_action(action, index)
-        digest = rp.payload_digest(action)
-        if digest in seen_commands:
-            raise SchemaError(f"provisioning.command_actions[{index}] が重複 payload です")
-        seen_commands.add(digest)
+    if commands:
+        raise SchemaError(f"provisioning.command_actions は空配列だけを許可します。{SCAFFOLD_RETIRED_GUIDANCE}")
 
     file_actions = rp.collect_file_actions(contract)
     if policy == "none":
-        if file_actions or commands:
+        if file_actions:
             raise SchemaError(
-                "provisioning.policy=none では runtime_materialization.actions と "
-                "provisioning.command_actions は共に空である必要があります"
+                "provisioning.policy=none では runtime_materialization.actions は空である必要があります"
             )
-        if any(check.get("kind") == "non-empty-workspace" for check in checks):
+    elif not file_actions:
+        raise SchemaError(
+            "provisioning.policy=explicit では runtime_materialization.actions が1件以上必要です"
+        )
+
+
+def _reject_retired_scaffold(contract: dict) -> None:
+    """雛形モードの要素（command action / postcondition / reality / 廃止した kind）を拒否する。"""
+    runtime = contract.get("runtime_materialization")
+    if isinstance(runtime, dict):
+        if "reality" in runtime:
+            raise SchemaError(f"runtime_materialization.reality は書けません。{SCAFFOLD_RETIRED_GUIDANCE}")
+        actions = runtime.get("actions")
+        for index, action in enumerate(actions if isinstance(actions, list) else []):
+            if isinstance(action, dict) and action.get("kind") in RETIRED_FILE_KINDS:
+                raise SchemaError(
+                    f"runtime_materialization.actions[{index}].kind={action['kind']!r} は使えません。"
+                    f"{SCAFFOLD_RETIRED_GUIDANCE}"
+                )
+    prov = contract.get("provisioning")
+    if not isinstance(prov, dict):
+        return
+    commands = prov.get("command_actions")
+    if isinstance(commands, list) and commands:
+        raise SchemaError(
+            "provisioning.command_actions に action（postcondition を含む）があります。"
+            f"{SCAFFOLD_RETIRED_GUIDANCE}"
+        )
+    checks = prov.get("preflight_checks")
+    for index, check in enumerate(checks if isinstance(checks, list) else []):
+        if isinstance(check, dict) and check.get("kind") in RETIRED_PREFLIGHT_KINDS:
             raise SchemaError(
-                "provisioning.policy=none では non-empty-workspace preflight は許可されません"
+                f"provisioning.preflight_checks[{index}].kind={check['kind']!r} は使えません。"
+                f"{SCAFFOLD_RETIRED_GUIDANCE}"
             )
-        # none は変更操作なしを表す。外部で充足済みの runtime を検査する
-        # required/forbidden_packages と marker preflight は許容する。foundation kit
-        # で reality を空にすることは運用規則であり、schema では強制しない。
-    elif not file_actions and not commands:
-        raise SchemaError(
-            "provisioning.policy=explicit では runtime_materialization.actions または "
-            "provisioning.command_actions が1件以上必要です"
-        )
-    _validate_reality_preflight_coverage(contract)
-    _validate_forbidden_preflight_coverage(contract)
-
-
-def _validate_forbidden_preflight_coverage(contract: dict) -> None:
-    runtime = contract.get("runtime_materialization") or {}
-    reality = runtime.get("reality")
-    if not isinstance(reality, dict):
-        return
-    forbidden_list = reality.get("forbidden_packages") or []
-    if not forbidden_list:
-        return
-    forbidden = set(forbidden_list)
-    checks = (contract.get("provisioning") or {}).get("preflight_checks") or []
-    covered: set[str] = set()
-    for index, check in enumerate(checks):
-        if check.get("kind") != "absent-marker":
-            continue
-        covers = check.get("covers_packages") or []
-        for pkg in covers:
-            if not isinstance(pkg, str):
-                continue
-            if pkg not in forbidden:
-                raise SchemaError(
-                    f"provisioning.preflight_checks[{index}].covers_packages に "
-                    f"forbidden_packages 外の package があります: {pkg}"
-                )
-            if pkg in covered:
-                raise SchemaError(
-                    f"provisioning.preflight_checks[{index}].covers_packages に "
-                    f"重複カバーがあります: {pkg}"
-                )
-            covered.add(pkg)
-    missing = sorted(forbidden - covered)
-    if missing:
-        raise SchemaError(
-            f"runtime_materialization.reality.forbidden_packages に preflight 未カバーがあります: {missing}"
-        )
-
-
-def _validate_reality_preflight_coverage(contract: dict) -> None:
-    runtime = contract.get("runtime_materialization") or {}
-    reality = runtime.get("reality")
-    if not isinstance(reality, dict):
-        return
-    required_list = reality.get("required_packages") or []
-    if not required_list:
-        return
-    required = set(required_list)
-    checks = (contract.get("provisioning") or {}).get("preflight_checks") or []
-    covered: set[str] = set()
-    for index, check in enumerate(checks):
-        if check.get("kind") != "installed-marker":
-            continue
-        covers = check.get("covers_packages") or []
-        for pkg in covers:
-            if not isinstance(pkg, str):
-                continue
-            if pkg not in required:
-                raise SchemaError(
-                    f"provisioning.preflight_checks[{index}].covers_packages に "
-                    f"required_packages 外の package があります: {pkg}"
-                )
-            if pkg in covered:
-                raise SchemaError(
-                    f"provisioning.preflight_checks[{index}].covers_packages に "
-                    f"重複カバーがあります: {pkg}"
-                )
-            covered.add(pkg)
-    missing = sorted(required - covered)
-    if missing:
-        raise SchemaError(
-            f"runtime_materialization.reality.required_packages に preflight 未カバーがあります: {missing}"
-        )
 
 
 def _validate_quality_gate(contract: dict) -> None:
@@ -798,24 +601,18 @@ def gate_vessel_stages(contract: dict) -> dict[str, str | None]:
 
 def _validate_gate_vessels(contract: dict) -> None:
     """vessel は、実在する runtime action（器を作る kind）の target を指さなければならない。"""
-    by_target = {
-        action.get("target"): action
+    targets = {
+        action.get("target")
         for action in rp.collect_file_actions(contract)
         if isinstance(action, dict)
     }
     for gate, vessel in gate_vessel_stages(contract).items():
         if vessel is None:
             continue
-        action = by_target.get(vessel)
-        if action is None:
+        if vessel not in targets:
             raise SchemaError(
                 f"quality_gate.{gate}.vessel={vessel!r} に対応する runtime_materialization.actions の target がありません"
                 "（器を作る action と provisioning.policy: explicit が必要です）"
-            )
-        if action.get("kind") not in rp.VESSEL_KINDS:
-            raise SchemaError(
-                f"quality_gate.{gate}.vessel={vessel!r} の action kind {action.get('kind')!r} は器に使えません"
-                f"（使える kind: {sorted(rp.VESSEL_KINDS)}）"
             )
 
 
@@ -842,26 +639,6 @@ def _validate_runtime_materialization(contract: dict) -> None:
         if action["target"] in targets:
             raise SchemaError(f"runtime_materialization.actions[{index}].target が重複しています")
         targets.add(action["target"])
-    reality = runtime.get("reality")
-    if reality is not None:
-        if not isinstance(reality, dict):
-            raise SchemaError("runtime_materialization.reality は mapping である必要があります")
-        _reject_unknown(reality, REALITY_KEYS, "runtime_materialization.reality")
-        for key in REALITY_KEYS:
-            if key not in reality:
-                raise SchemaError(f"runtime_materialization.reality.{key} が欠落しています")
-            if not isinstance(reality[key], list):
-                raise SchemaError(f"runtime_materialization.reality.{key} は配列が必要です")
-            if not all(isinstance(item, str) and item.strip() for item in reality[key]):
-                raise SchemaError(f"runtime_materialization.reality.{key} は非空文字列配列が必要です")
-        required = set(reality.get("required_packages") or [])
-        forbidden = set(reality.get("forbidden_packages") or [])
-        overlap = sorted(required & forbidden)
-        if overlap:
-            raise SchemaError(
-                "runtime_materialization.reality.required_packages と "
-                f"forbidden_packages の交差があります: {overlap}"
-            )
 
 
 def validate(contract: dict, design_doc: Path, require_approval: bool, check: bool = False) -> None:
@@ -879,6 +656,7 @@ def validate(contract: dict, design_doc: Path, require_approval: bool, check: bo
     missing = [key for key in REQUIRED_SECTIONS if key not in contract]
     if missing:
         raise SchemaError(f"必須セクションが欠落しています: {', '.join(missing)}")
+    _reject_retired_scaffold(contract)
 
     classification = contract.get("classification")
     if not isinstance(classification, dict):
@@ -1071,16 +849,6 @@ def _verify_pin_roundtrip(new_raw: bytes, finalized: dict) -> None:
     for key in ("contract_digest", "projection_digest", "approval"):
         if loaded.get(key) != finalized.get(key):
             raise SchemaError(f"pin round-trip: {key} 不一致")
-    for action in rp.collect_file_actions(loaded):
-        if action.get("kind") == "owned-text-render":
-            original = next(
-                (a for a in rp.collect_file_actions(finalized) if a.get("target") == action.get("target")),
-                None,
-            )
-            if original and _normalize_multiline_text(action.get("content", "")) != _normalize_multiline_text(original.get("content", "")):
-                raise SchemaError(
-                    f"pin round-trip: multiline content mismatch for {action.get('target')}"
-                )
 
 
 def pin_contract(manifest_path: Path, contract: dict, expected_preimage: str) -> None:
@@ -1140,7 +908,7 @@ def build_draft_skeleton(design_doc: Path) -> dict:
     """draft の骨組み。決定論で決まる値だけを埋め、判断が要る欄は空にする。
 
     空欄は validate が拒否する（fail-closed）。埋め忘れたまま pin されることはない。
-    provisioning.policy は雛形なし・runtime 不要の既定として none にする。
+    provisioning.policy は入口（器）を作らない既定として none にする。command_actions は常に空配列。
     """
     def gate() -> dict:
         return {"argv": [], "evidence_ref": ""}
@@ -1197,7 +965,8 @@ def build_draft_skeleton(design_doc: Path) -> dict:
 DRAFT_SKELETON_HEADER = (
     "# tech_contract draft の骨組み（tech_contract.py draft-skeleton が生成）。",
     "# 空欄（\"\" と []）をブループリントの根拠に基づいて埋める。空欄のままでは validate が拒否する。",
-    "# 版の数値は書かない。雛形なし・runtime 不要なら provisioning.policy は none のままにする。",
+    "# 版の数値は書かない。入口（器）を作らないなら provisioning.policy は none のままにする。",
+    "# provisioning.command_actions は空配列のまま（雛形モードは廃止した。コマンドは実行しない）。",
     "# quality_gate は gen / build / lint / test の4段が一律必須（省略できる段は無い）。",
     "# 生成物が無い対象でも gen は省略せず、何もしない入口（exit 0 で終わる実装）を置く。",
     "# 各段の argv が指す入口は、ブループリントのビルド方式に従う器を runtime_materialization.actions で作り、",
@@ -1214,7 +983,7 @@ def render_draft_skeleton(design_doc: Path) -> str:
 def lint_version_numbers(contract: dict) -> list[str]:
     """契約に版の数値らしき表記があれば、その位置を返す（報告専用。拒否はしない）。
 
-    対象は、command の argv、file action の content / values、domain_docs.resolved、
+    対象は、quality_gate の argv、file action の content / values / entries、domain_docs.resolved、
     CodeRabbit の path_instructions。evidence_ref と、形式を検査する pattern は対象外。
     """
     hits: list[str] = []
@@ -1243,11 +1012,6 @@ def lint_version_numbers(contract: dict) -> list[str]:
         for position, entry in enumerate(action.get("entries") or []):
             if isinstance(entry, dict):
                 scan(entry.get("content"), f"runtime_materialization.actions[{index}].entries[{position}].content")
-    prov = contract.get("provisioning")
-    if isinstance(prov, dict) and isinstance(prov.get("command_actions"), list):
-        for index, action in enumerate(prov["command_actions"]):
-            if isinstance(action, dict):
-                scan(action.get("argv"), f"provisioning.command_actions[{index}].argv")
     domain = contract.get("domain_docs")
     if isinstance(domain, dict):
         scan(domain.get("resolved"), "domain_docs.resolved")

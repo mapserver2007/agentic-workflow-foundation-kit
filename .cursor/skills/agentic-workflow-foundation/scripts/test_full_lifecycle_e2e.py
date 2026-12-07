@@ -10,7 +10,6 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import check_tech_stack_conformance as conf  # noqa: E402
 import provision_runtime as prov  # noqa: E402
 import tech_contract as tc  # noqa: E402
 from test_contract_fixture import (  # noqa: E402
@@ -96,9 +95,6 @@ def run_stack(label: str, contract_builder, design_text: str, expected_file: str
 
         if prov.main(["--preflight", "--manifest", str(manifest), "--design-doc", str(design_path)]) != 0:
             print(f"FAIL {label}: preflight")
-            return 1
-        if conf.main(["--manifest", str(manifest)]) != 0:
-            print(f"FAIL {label}: conformance")
             return 1
 
         target = root / expected_file

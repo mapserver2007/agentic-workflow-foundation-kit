@@ -9,88 +9,6 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import tech_contract as tc  # noqa: E402
 
-FIXTURE_RUNNER = HERE / "provision_fixture_runner.py"
-
-
-def json_field_validation(pointer: str, expected: str, version_pattern: str | None = None) -> dict:
-    validation: dict = {"kind": "json-field", "pointer": pointer, "expected": expected}
-    if version_pattern is not None:
-        validation["version_pattern"] = version_pattern
-    return validation
-
-
-def executable_validation() -> dict:
-    return {"kind": "executable-file"}
-
-
-def installed_marker(target: str, package: str, validation: dict) -> dict:
-    return {
-        "kind": "installed-marker",
-        "target": target,
-        "covers_packages": [package],
-        "validation": validation,
-        "evidence_ref": "design §9",
-        "guidance": "fixture installed marker",
-    }
-
-
-def absent_marker(target: str, package: str) -> dict:
-    return {
-        "kind": "absent-marker",
-        "target": target,
-        "covers_packages": [package],
-        "evidence_ref": "design §9",
-        "guidance": "fixture absent marker",
-    }
-
-
-WEB_PNPM_WS = (
-    "packages:\n"
-    "  - \"apps/*\"\n"
-    "  - \"packages/*\"\n"
-    "allowBuilds:\n"
-    "  '@scarf/scarf': set this to true or false\n"
-    "  core-js: set this to true or false\n"
-    "  esbuild: set this to true or false\n"
-    "  protobufjs: set this to true or false\n"
-    "  workerd: set this to true or false\n"
-)
-WEB_TSCONFIG = (
-    "{\n"
-    "  \"compilerOptions\": {\n"
-    "    \"strict\": true,\n"
-    "    \"target\": \"ES2022\",\n"
-    "    \"module\": \"ESNext\",\n"
-    "    \"moduleResolution\": \"bundler\",\n"
-    "    \"esModuleInterop\": true,\n"
-    "    \"skipLibCheck\": true,\n"
-    "    \"noEmit\": true\n"
-    "  }\n"
-    "}\n"
-)
-
-
-def fixture_command_action(*writes: str) -> dict:
-    command_writes = list(writes) if writes else [".provision-marker"]
-    marker = ".state/provision-state.json"
-    all_writes = list(command_writes)
-    if marker not in all_writes:
-        all_writes.append(marker)
-    digest_paths = list(command_writes)
-    return {
-        "argv": [sys.executable, str(FIXTURE_RUNNER), "touch", "--root", ".", "--writes", *command_writes],
-        "cwd": ".",
-        "effects": ["project_write"],
-        "writes": all_writes,
-        "postconditions": [{
-            "kind": "record-state-digest",
-            "marker": marker,
-            "paths": digest_paths,
-            "evidence_ref": "design §9",
-        }],
-        "evidence_ref": "design §9",
-    }
-
 _DOMAIN_SECTIONS = {
     "spec_sections": [{"title": "Purpose", "guidance": "fixture"}],
     "architecture_sections": [{"title": "Architecture", "guidance": "fixture"}],
@@ -154,11 +72,7 @@ def base_contract(fingerprint: str, *, with_file_action: bool = True, profile: s
         "provisioning": {
             "policy": "explicit" if with_file_action else "none",
             "evidence_ref": "design §9",
-            "preflight_checks": [{
-                "kind": "non-empty-workspace",
-                "evidence_ref": "design §9",
-                "guidance": "bin/project-setup --plan を確認してください",
-            }] if with_file_action else [],
+            "preflight_checks": [],
             "command_actions": [],
         },
         "source_fingerprint": fingerprint,
@@ -217,7 +131,7 @@ def conformance_contract(fingerprint: str) -> dict:
     contract = base_contract(fingerprint, with_file_action=False)
     contract["provisioning"]["policy"] = "explicit"
     contract["runtime_materialization"]["actions"] = [{
-        "kind": "json-key-merge",
+        "kind": "json-key-default",
         "target": "package.json",
         "ownership": "project",
         "conflict_policy": "merge_owned",
@@ -270,7 +184,7 @@ def go_lifecycle_contract(fingerprint: str) -> dict:
         "evidence_ref": "design §9",
         "guidance": "materialize 後に go.mod を確認してください",
     }]
-    contract["provisioning"]["command_actions"] = [fixture_command_action(".provision-marker")]
+    contract["provisioning"]["command_actions"] = []
     return contract
 
 
@@ -278,7 +192,7 @@ def web_lifecycle_contract(fingerprint: str) -> dict:
     contract = consumer_contract(fingerprint, "TypeScript", "pnpm")
     contract["provisioning"]["policy"] = "explicit"
     contract["runtime_materialization"]["actions"] = [{
-        "kind": "json-key-merge",
+        "kind": "json-key-default",
         "target": "package.json",
         "ownership": "project",
         "conflict_policy": "merge_owned",
@@ -301,7 +215,7 @@ def web_lifecycle_contract(fingerprint: str) -> dict:
             "guidance": "contract values を確認してください",
         },
     ]
-    contract["provisioning"]["command_actions"] = [fixture_command_action(".provision-marker")]
+    contract["provisioning"]["command_actions"] = []
     return contract
 
 

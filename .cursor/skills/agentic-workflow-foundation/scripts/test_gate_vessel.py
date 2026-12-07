@@ -301,11 +301,11 @@ def check_validation() -> int:
 
     bad_cases: list[tuple[str, dict]] = []
     bad_cases.append(("対応 action の無い vessel", contract_with([], {"build": "Makefile"})))
-    wrong_kind = {
+    retired_kind = {
         "kind": "owned-text-render", "target": "Makefile", "ownership": "tool",
         "conflict_policy": "fail", "evidence_ref": "e", "content": "x\n",
     }
-    bad_cases.append(("器に使えない kind", contract_with([wrong_kind], {"build": "Makefile"})))
+    bad_cases.append(("廃止した kind（owned-text-render）の vessel", contract_with([retired_kind], {"build": "Makefile"})))
     fail_policy = make_action()
     fail_policy["conflict_policy"] = "fail"
     bad_cases.append(("owned-text-block の conflict_policy: fail", contract_with([fail_policy], {})))

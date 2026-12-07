@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""承認済み tech_contract の runtime file/command action を plan/apply/preflight する。"""
+"""承認済み tech_contract の runtime file action を plan/apply/preflight する。"""
 from __future__ import annotations
 
 import argparse

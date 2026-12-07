@@ -36,7 +36,7 @@ from host_install import (  # noqa: E402
 # lock は旧版 host updater が v2 を読めないため v1 のまま据え置く。
 SCHEMA_VERSION = 2
 LOCK_SCHEMA_VERSION = 1
-# plan の適用範囲（ADR-0001）。full は kit 本体 + 生成成果物 + split + lock（root manifest.yaml が必要）。
+# plan の適用範囲。full は kit 本体 + 生成成果物 + split + lock（root manifest.yaml が必要）。
 # kit_body_only は root manifest.yaml が無いアプリ向けで、kit 本体のミラー同期だけを行う。
 # 読み取り側は scope が無い plan を full として扱う（plan へは書き戻さない）。
 SCOPE_FULL = "full"
@@ -65,7 +65,6 @@ DENY_EXACT = {
     Path(".cursor/skills/deep-thinking/config.yaml"),
     Path(".cursor/skills/requirement-analysis/config.yaml"),
     Path(".cursor/skills/cross-repository-knowledge-link/config.json"),
-    Path(".cursor/skills/agent-kaizen/config.yaml"),
 }
 DENY_PREFIXES = (
     Path("docs/spec"),
@@ -944,7 +943,7 @@ def _build_plan(
     """plan を組み立てる。overlay_path が None のときは kit 本体のみの plan（scope=kit_body_only）。
 
     kit 本体のミラー同期は root manifest.yaml を必要としない。生成成果物・split・lock・適用後の
-    check と quality gate は manifest を前提とするため、kit_body_only では対象外にする（ADR-0001）。
+    check と quality gate は manifest を前提とするため、kit_body_only では対象外にする。
     """
     app_root = app_root.resolve()
     clone_root = clone_root.resolve()

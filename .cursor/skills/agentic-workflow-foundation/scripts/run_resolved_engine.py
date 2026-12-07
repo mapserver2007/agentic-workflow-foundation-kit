@@ -37,7 +37,6 @@ ROOT_OVERLAY_KEYS = (
     "cross_repo_knowledge",
     "deep_thinking",
     "requirement_analysis",
-    "agent_kaizen",
     "foundation",
     "github_access",
 )
@@ -656,7 +655,7 @@ def _find_top_block(lines, key: str):
     return start, last
 
 
-_BOOTSTRAP_DEAD_BLOCKS = ("outputs", "quality_gate_contract", "quality_gate_runtime")
+_BOOTSTRAP_DEAD_BLOCKS = ("outputs", "quality_gate_contract", "quality_gate_runtime", "agent_kaizen")
 
 
 def _strip_dead_blocks(lines: list[str]) -> list[str]:
@@ -666,7 +665,7 @@ def _strip_dead_blocks(lines: list[str]) -> list[str]:
     seed には outputs / quality_gate_runtime が SoT / schema-default として存在するが、
     resolved_manifest() は seed の outputs を基底に使い ROOT_OVERLAY_KEYS にこれらを含めないため、
     root に複製しても生成に使われない死蔵になる。
-    quality_gate_contract は廃止済みだが、既存 root に残った旧ブロックを除去するため列挙を残す。
+    quality_gate_contract と agent_kaizen は廃止済みだが、既存 root に残った旧ブロックを除去するため列挙を残す。
     """
     for key in _BOOTSTRAP_DEAD_BLOCKS:
         start, last = _find_top_block(lines, key)
@@ -770,21 +769,6 @@ def _run_requirement_analysis_validator(
     )
     from validate_requirement_analysis import run as validate_run
     return validate_run(config_path, deep_brief_path, audit_root)
-
-
-def _run_agent_kaizen_validator(
-    manifest: dict,
-    work_root: str | None = None,
-) -> int:
-    """agent_kaizen が有効なら静的契約検査を実行する。無効時は skip。"""
-    if not _is_feature_enabled(manifest, "agent_kaizen"):
-        return 0
-    audit_root = os.path.abspath(work_root or ROOT)
-    config_path = os.path.join(
-        audit_root, ".cursor", "skills", "agent-kaizen", "config.yaml",
-    )
-    from validate_agent_kaizen import run as validate_run
-    return validate_run(config_path)
 
 
 def _cleanup_legacy_workflow_triage(manifest: dict) -> int:
@@ -926,9 +910,6 @@ def run_engine(
         if rc != 0:
             return rc
         rc = _run_requirement_analysis_validator(manifest, audit_root)
-        if rc != 0:
-            return rc
-        rc = _run_agent_kaizen_validator(manifest, audit_root)
         if rc != 0:
             return rc
         return _run_worker_contract_validator(manifest, audit_root)

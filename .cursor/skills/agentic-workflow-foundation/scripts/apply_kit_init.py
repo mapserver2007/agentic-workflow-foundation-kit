@@ -61,8 +61,11 @@ SKILL_FEATURE_PATHS = {
     "maintenance-gotchas-workflow": ("agent_workflow", "maintenance_gotchas", "enabled"),
     "requirement-analysis": ("requirement_analysis", "enabled"),
     "deep-thinking": ("deep_thinking", "enabled"),
-    "agent-kaizen": ("agent_kaizen", "enabled"),
     "cross-repository-knowledge-link": ("cross_repo_knowledge", "enabled"),
+}
+# 廃止した skill。gen.skills に残っていれば、削除方法を案内してエラーにする。
+RETIRED_GEN_SKILLS = {
+    "agent-kaizen": "agent-kaizen は廃止した。init.yaml の gen.skills から agent-kaizen の行を削除すること",
 }
 # 常時生成（feature 化しない）skill。gen.skills での指定はエラー。
 ALWAYS_ON_SKILLS = (
@@ -272,6 +275,8 @@ def _validate_gen(init: dict) -> list[str]:
     for name, value in skills.items():
         if name in ALWAYS_ON_SKILLS:
             errors.append(f"gen.skills.{name} は常時生成のため指定不可")
+        elif name in RETIRED_GEN_SKILLS:
+            errors.append(f"gen.skills.{name}: {RETIRED_GEN_SKILLS[name]}")
         elif name not in SKILL_FEATURE_PATHS:
             errors.append(
                 f"未知キー gen.skills.{name}（指定可能: {sorted(SKILL_FEATURE_PATHS)}）"
@@ -727,7 +732,7 @@ def _manifest_value_at(manifest: dict, path: tuple):
 
 
 def _verify_skill_features(manifest: dict, expected: dict) -> list[str]:
-    """gen.skills の投影結果（10 項目 + 導出した agent_workflow.enabled）が root と一致するか検査する。"""
+    """gen.skills の投影結果（9 項目 + 導出した agent_workflow.enabled）が root と一致するか検査する。"""
     skills = expected.get("skills")
     if skills is None:
         return []

@@ -163,7 +163,6 @@ def test_resolved_runner_routes_flag_only_to_audit() -> None:
             patch.object(RUNNER, "prepare_skill_dir", return_value=str(work_root)),
             patch.object(RUNNER, "_run_deep_thinking_validator", return_value=0),
             patch.object(RUNNER, "_run_requirement_analysis_validator", return_value=0),
-            patch.object(RUNNER, "_run_agent_kaizen_validator", return_value=0),
             patch.object(RUNNER, "_run_worker_contract_validator", return_value=0),
             patch.object(RUNNER.subprocess, "call", side_effect=record_call),
         ):
@@ -206,7 +205,6 @@ def test_audit_passes_work_root_to_post_validators() -> None:
         manifest = {
             "deep_thinking": {"enabled": True},
             "requirement_analysis": {"enabled": True},
-            "agent_kaizen": {"enabled": True},
             "agent_workflow": {"enabled": True},
         }
         captured: dict[str, tuple[object, ...]] = {}
@@ -232,11 +230,6 @@ def test_audit_passes_work_root_to_post_validators() -> None:
             ),
             patch.object(
                 RUNNER,
-                "_run_agent_kaizen_validator",
-                side_effect=capture("kaizen"),
-            ),
-            patch.object(
-                RUNNER,
                 "_run_worker_contract_validator",
                 side_effect=capture("worker"),
             ),
@@ -251,7 +244,7 @@ def test_audit_passes_work_root_to_post_validators() -> None:
                 == 0
             )
 
-        assert set(captured) == {"deep", "requirement", "kaizen", "worker"}
+        assert set(captured) == {"deep", "requirement", "worker"}
         for args in captured.values():
             assert args[0] is manifest
             assert args[1] == str(work_root)
