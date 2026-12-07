@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """resolve_quality_gate.py の最小 fixture テスト。
 
-ADR-0001 後の契約:
+契約:
 - root manifest へ投影するのは profile と gate_command だけ。段ごとの argv（*_cmd）と
   生成物のパス（gen_artifact_paths）、quality_gate_contract は root に書かない。
 - gen / build / lint / test の4段は一律必須（どれを省略しても schema 違反）。
@@ -110,7 +110,7 @@ def main() -> int:
                 print(f"gen_artifact_paths の拒否理由が不明瞭です: {exc}", file=sys.stderr)
                 return 1
         else:
-            print("gen_artifact_paths must be rejected (ADR-0001)", file=sys.stderr)
+            print("gen_artifact_paths must be rejected ", file=sys.stderr)
             return 1
 
         # gen / build / lint / test の4段は一律必須。省略すると schema 違反になる

@@ -759,7 +759,7 @@ def _validate_quality_gate(contract: dict) -> None:
         raise SchemaError("quality_gate は mapping である必要があります")
     if "gen_artifact_paths" in quality:
         raise SchemaError(
-            "quality_gate.gen_artifact_paths は廃止されました（ADR-0001）。"
+            "quality_gate.gen_artifact_paths は廃止されました。"
             "G-GEN は gen の前後で作業ツリーが変わらないことを検査するため、生成物のパスは不要です。"
             "契約から削除して再 pin してください"
         )
@@ -778,7 +778,7 @@ def _validate_quality_gate(contract: dict) -> None:
             vessel = _require_str(value["vessel"], f"quality_gate.{gate}.vessel")
             _validate_relative_path(vessel, f"quality_gate.{gate}.vessel")
         if "contract" in value:
-            # contract は人間向けの根拠メモ。Meta 層には投影しない（ADR-0001）。書くなら非空文字列の配列。
+            # contract は人間向けの根拠メモ。Meta 層には投影しない。書くなら非空文字列の配列。
             contract_lines = value["contract"]
             if not isinstance(contract_lines, list) or not contract_lines:
                 raise SchemaError(f"quality_gate.{gate}.contract は書くなら非空配列が必要です")

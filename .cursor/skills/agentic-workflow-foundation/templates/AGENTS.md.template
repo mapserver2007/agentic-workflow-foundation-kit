@@ -162,7 +162,7 @@ G-* は「入口（`bin/quality-gate <段>`）・実体（段ごとの argv。`q
 
 `Context Budget Protocol` は統一設計書の正式見出しではなく、「追跡ドキュメント / 検証ゲート / 再開プロトコル」、コンテキストの即時外部化、コンテキスト保護、Context/Session/State SoT を本基盤向けに束ねた運用名である。
 
-RED / YELLOW / CHECKPOINT の自動警告と、新規チャットへの誘導は行わない（ADR-0003）。compact が起きても、同じチャットで作業を続ける。ユーザー操作・失敗モード・handoff パス規約は [`docs/CONTEXT_BUDGET.md`](docs/CONTEXT_BUDGET.md) を SoT とし、固定値・Hook 技術詳細は [`.cursor/hooks/README.md`](.cursor/hooks/README.md) を参照する。
+RED / YELLOW / CHECKPOINT の自動警告と、新規チャットへの誘導は行わない。compact が起きても、同じチャットで作業を続ける。ユーザー操作・失敗モード・handoff パス規約は [`docs/CONTEXT_BUDGET.md`](docs/CONTEXT_BUDGET.md) を SoT とし、固定値・Hook 技術詳細は [`.cursor/hooks/README.md`](.cursor/hooks/README.md) を参照する。
 
 - **再注入**: compact 直後の最初の親ツール呼び出しで、Hook（`session-compact-reread.sh`）が追跡ドキュメントの「現在の状況」と直近のやり取りを `additional_context` として渡す。内容を確認し、実際の作業と食い違っていれば更新する
 - **催促**: 追跡ドキュメントの「現在の状況」が一定時間更新されないと、Hook（`session-tracker-nudge.sh`）が `additional_context` で更新を促す。判断・承認・制約・重要な発見のたびに、催促を待たずに更新する（Session Protocol の「作業中の更新」）

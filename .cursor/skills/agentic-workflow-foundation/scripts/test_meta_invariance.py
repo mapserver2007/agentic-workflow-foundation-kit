@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Meta 層の不変性テスト（ADR-0001）。
+"""Meta 層の不変性テスト。
 
 技術ブループリントが Go でも TypeScript でも、Meta 層の生成物が変わらないことを確認する。
 Go 相当と TypeScript 相当の 2 種類の承認済み tech_contract で実エンジンを走らせ、

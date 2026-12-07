@@ -154,7 +154,7 @@ def test_runtime_mint_bind_and_tracker_lookup() -> None:
         assert read_state(root, "S1")["campaign_id_source"] == "session_start"
         assert not (tracking_dir / "tracker-S1.md").exists(), "bootstrap は tracker を作成しない"
 
-        # 自動の handoff 骨格生成（旧 evaluator）は ADR-0003 で廃止した。手動で書く handoff が bind される経路を検査する
+        # 自動の handoff 骨格生成（旧 evaluator）は廃止した。手動で書く handoff が bind される経路を検査する
         # （自動生成されないことの検査は test_hooks_never_write_handoff_automatically）。
         expected_tracker_path = str(tracking_dir / "tracker-S1.md")
         handoff_s1 = session_dir / "handoff-S1.md"
@@ -194,7 +194,7 @@ def test_runtime_mint_bind_and_tracker_lookup() -> None:
 
 
 def test_hooks_never_write_handoff_automatically() -> None:
-    """ADR-0003: 旧しきい値を超えた state でも、hook は handoff / pending-handoff / checkpoint を自動生成しない。"""
+    """旧しきい値を超えた state でも、hook は handoff / pending-handoff / checkpoint を自動生成しない。"""
     with tempfile.TemporaryDirectory(prefix="campaign-session-no-auto-handoff-") as tmp:
         root = Path(tmp)
         session_dir = root / ".cursor" / ".session"

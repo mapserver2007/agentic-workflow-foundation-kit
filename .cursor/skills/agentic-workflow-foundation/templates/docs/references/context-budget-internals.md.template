@@ -5,7 +5,7 @@
 > このファイルは [`docs/CONTEXT_BUDGET.md`](../CONTEXT_BUDGET.md) の実装詳細を Progressive Disclosure で分離したもの。
 > 日常のセッション管理ではコア文書のみで十分であり、本ファイルは催促の値の見直し・外部ツール連携・将来拡張の検討時に参照する。
 
-## tracker のインクリメンタルな書き出し（ADR-0003）
+## tracker のインクリメンタルな書き出し
 
 RED / YELLOW / CHECKPOINT の警告は出さない。代わりに、判断・承認・制約・重要な発見のたびに、モデルが同じターンで追跡ドキュメントの「現在の状況」を更新する（AGENTS.md の Session Protocol）。更新が一定時間（`tracker_nudge_stale_minutes` = {{framework.budget_thresholds.tracker_nudge_stale_minutes}} 分）止まったときだけ、`session-tracker-nudge.sh` が `postToolUse` の `additional_context` で更新を促す（再催促は {{framework.budget_thresholds.tracker_nudge_interval_minutes}} 分間隔）。
 
@@ -39,7 +39,7 @@ kit 本体の seed `manifest.yaml > framework.budget_thresholds` を編集し、
 
 ## 固定値の位置づけ
 
-警告閾値（compact の token% / proxy / thrashing）は ADR-0003 で撤去した。`framework.budget_thresholds` に残るのは固定値だけである。
+警告閾値（compact の token% / proxy / thrashing）は撤去した。`framework.budget_thresholds` に残るのは固定値だけである。
 
 | 項目 | 値 |
 |---|---|
@@ -116,7 +116,7 @@ preCompact 発火時に `session-compact-observer.sh` が以下の情報を統�
 
 ## handoff manifest の作成（手動）
 
-handoff manifest の骨格を自動生成する仕組み（旧 evaluator）は ADR-0003 で廃止した。手動で新規チャットへ移るときだけ、AI が `handoff-{session_id}.md` を書く。tracker の「現在の状況」から「ポインタ」「セッション判断ログ」「制約・ブロッカー」の写しを転記し、「直近のユーザー依頼」「次セッションの推奨アクション」を足す（tracker が SoT。ADR-0002）。handoff が無くても、pre-compact snapshot（1 件）と tracker からの fallback 復元がある。
+handoff manifest の骨格を自動生成する仕組み（旧 evaluator）は廃止した。手動で新規チャットへ移るときだけ、AI が `handoff-{session_id}.md` を書く。tracker の「現在の状況」から「ポインタ」「セッション判断ログ」「制約・ブロッカー」の写しを転記し、「直近のユーザー依頼」「次セッションの推奨アクション」を足す（tracker が SoT）。handoff が無くても、pre-compact snapshot（1 件）と tracker からの fallback 復元がある。
 
 ## 注入サイズ上限
 
@@ -126,9 +126,9 @@ handoff manifest の骨格を自動生成する仕組み（旧 evaluator）は A
 
 突合対象は、注入に成功した handoff の origin session に一致する pre-compact スナップショットだけ（上記 1）。スナップショットに未完了タスクがあり、切詰め前の handoff 本文に「ポインタ」がない場合は WARN を追記する（fail-open）。注入ラッパー、切詰め警告、見出し欠落警告に含まれる「ポインタ」は判定対象にしない。
 
-## compact 直後の状況注入（A1 改訂 / ADR-0002）
+## compact 直後の状況注入（A1 改訂）
 
-compact が起きても作業を同じチャットで続けられるよう、compact 直後の最初の**親**ツール呼び出しで、tracker の「現在の状況」ブロックと `progress.jsonl` の直近のやり取りを本文として AI に直接渡す（Read の指示だけでは従われない場合があったため）。compact を警告や新規チャット誘導の契機にしない（ADR-0003）。
+compact が起きても作業を同じチャットで続けられるよう、compact 直後の最初の**親**ツール呼び出しで、tracker の「現在の状況」ブロックと `progress.jsonl` の直近のやり取りを本文として AI に直接渡す（Read の指示だけでは従われない場合があったため）。compact を警告や新規チャット誘導の契機にしない。
 
 | 部品 | 役割 |
 |---|---|
@@ -146,12 +146,12 @@ compact が起きても作業を同じチャットで続けられるよう、com
 - step envelope は `.cursor/.artifacts/` 直下の artifact を mtime の新しい順に最大 3 件列挙し、front matter の `campaign_slug` が追跡ドキュメントまたは進行中 report の `campaign_slug` と一致するものだけを読ませる。envelope の Read は確認しない（`verified` は tracker の Read だけで判定する）
 - 差し込み文がチャット画面に表示されるかは未確認。ユーザーへの通知は observer の `user_message` が担う
 - 結果は `compact-reread-outcomes.jsonl` に記録する（`compact-events.jsonl` とは別ファイル）。差し込み時の行は `outcome` が `delivered` / `delivered_fallback` で、`injected_at` / `block_bytes` / `exchanges` / `truncated` / `stale_minutes` を持つ。共通のキーは `session_id` / `campaign_id` / `compacted_at` / `outcome` / `reason` / `retried` / `observed_at`。campaign-cleanup は常に削除するため、集計は cleanup の前に転記する
-- 書くタイミング: 主な経路はモデルが判断・承認・制約・重要な発見のたびに、同じターンで `## 現在の状況` を更新し `updated_at` を書き換えること（AGENTS.md の Session Protocol）。フックは補助に徹する。鮮度の催促は `session-tracker-nudge.sh` が行う（`stale_minutes` の分布を見て値を見直す。催促は `session-tracker-nudge.sh` が担う。ADR-0003）
+- 書くタイミング: 主な経路はモデルが判断・承認・制約・重要な発見のたびに、同じターンで `## 現在の状況` を更新し `updated_at` を書き換えること（AGENTS.md の Session Protocol）。フックは補助に徹する。鮮度の催促は `session-tracker-nudge.sh` が行う（`stale_minutes` の分布を見て値を見直す。催促は `session-tracker-nudge.sh` が担う）
 - ユーザー入力をそのまま再注入する。秘匿値は入力しない前提で、`guard-git-write.sh` の対象外である点に注意する
 
 ## compact-events.jsonl（観測データ）
 
-compact イベントの観測データログ。警告の判定には使わない（ADR-0003）。
+compact イベントの観測データログ。警告の判定には使わない。
 
 分析用途:
 - compact 発火時の prompt_count / shell_bytes と使用率の相関 → 劣化の予兆として使えるかの評価

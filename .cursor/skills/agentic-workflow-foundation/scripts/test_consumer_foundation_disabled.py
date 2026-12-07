@@ -7,7 +7,7 @@ consumer（foundation.enabled: false）では、基盤保守ゲート（bin/foun
 executable な生成物がこのパスを無条件に参照すると、生成直後に gate が exit 2 で落ちる。
 この検査は、kit 本体が無い consumer を守るため、同期後も維持する。
 
-ADR-0001 後の bin/quality-gate は、段ごとの argv を生成時に埋め込まず、実行時に
+bin/quality-gate は、段ごとの argv を生成時に埋め込まず、実行時に
 リポジトリ直下の quality-gate.yaml から読む。consumer でも設定ファイルだけで動くことを検査する。
 """
 from __future__ import annotations
@@ -113,7 +113,7 @@ def main() -> int:
     if "bin/project-setup" in disabled:
         failures.append("bin/quality-gate: foundation.enabled=false で未生成の project-setup を呼んでいる")
 
-    # ADR-0001: argv も make 固有の判定も、スクリプトへ埋め込まない
+    # argv も make 固有の判定も、スクリプトへ埋め込まない
     for needle in ("cmd=(", "_make_target_missing", "{{tech_contract", "{{#each tech_contract"):
         if needle in quality_gate:
             failures.append(f"bin/quality-gate: テンプレートに技術依存の記述が残っている: {needle}")

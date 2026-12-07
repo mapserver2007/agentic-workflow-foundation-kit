@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""compact 直後の状況注入（A1 改訂 / ADR-0002）の Hook 契約を検査する。
+"""compact 直後の状況注入（A1 改訂）の Hook 契約を検査する。
 
 対象: session-compact-reread.sh（postToolUse / postToolUseFailure / stop）と
 session-compact-observer.sh の pending-reread マーカー書き込み。
@@ -691,7 +691,7 @@ def test_observer_writes_pending_reread() -> None:
             "tracker path",
         )
         assert marker["tracker"].startswith("/"), "tracker must be an absolute path"
-        # compact を警告の契機にしない（ADR-0003）: pending-handoff は書かない。観測ログは従来どおり記録する
+        # compact を警告の契機にしない: pending-handoff は書かない。観測ログは従来どおり記録する
         assert not (env.session_dir / f"{SID}.pending-handoff").exists(), "observer must not write pending-handoff"
         assert (env.session_dir / "compact-events.jsonl").is_file()
         # observer が書いたマーカーを reread Hook がそのまま消費して差し込む
@@ -790,7 +790,7 @@ def test_static_registration_contract() -> None:
         commands = [entry["command"] for entry in hooks[event]]
         assert command in commands, f"{event} must register {command}"
         assert all(entry["timeout"] == 5 for entry in hooks[event] if entry["command"] == command)
-    # ADR-0003: stop には compact-reread だけを登録する（evaluator は廃止）
+    # stop には compact-reread だけを登録する（evaluator は廃止）
     assert_equal([entry["command"] for entry in hooks["stop"]], [command], "stop registers only compact-reread")
     nudge = ".cursor/hooks/session-tracker-nudge.sh"
     assert_equal(
@@ -860,7 +860,7 @@ def test_templates_render_and_are_valid_bash() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 本文注入（A1 改訂 / ADR-0002）
+# 本文注入（A1 改訂）
 # ---------------------------------------------------------------------------
 UPDATED_AT = "2026-12-05T03:00:00Z"
 UPDATED_EPOCH = calendar.timegm(time.strptime(UPDATED_AT, "%Y-%m-%dT%H:%M:%SZ"))
@@ -1201,7 +1201,7 @@ def test_restore_lib_is_identical_in_reread_and_observer() -> None:
 
 
 def test_update_instruction_is_appended_and_survives_truncation() -> None:
-    """注入文の末尾に更新指示（ADR-0003）が付く。合計上限での切り詰めの後に付けるため、消えない。"""
+    """注入文の末尾に更新指示が付く。合計上限での切り詰めの後に付けるため、消えない。"""
     instruction = "「## 現在の状況」が実際の作業内容と食い違っていれば更新し、updated_at を書き換えよ"
     with tempfile.TemporaryDirectory(prefix="restore-update-instruction-") as tmp:
         env = Env(tmp)

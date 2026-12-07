@@ -534,7 +534,7 @@ def _assert_stops_before_fetch(app: Path, message: str, *extra: str) -> None:
 
 
 def test_missing_manifest_reaches_fetch_as_kit_body_only() -> None:
-    """アプリに manifest.yaml が無く --root-manifest 未指定なら、plan は fetch へ進む（ADR-0001）。"""
+    """アプリに manifest.yaml が無く --root-manifest 未指定なら、plan は fetch へ進む。"""
     with _tmp("kit-update-no-manifest-") as base:
         app = _app_repo(base)
         called = False

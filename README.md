@@ -302,7 +302,7 @@ validator も同じ一時 work root を検査します。`--root-manifest` は�
 fetch 前に拒否し、アプリの `manifest.yaml` は上書きしません。
 
 対象アプリ直下に `manifest.yaml` が無く、`--root-manifest` も未指定のときは、上の生成・検証を行わず、
-plan が `scope: kit_body_only` になります（ADR-0001）。この plan は
+plan が `scope: kit_body_only` になります。この plan は
 **kit 本体のミラー同期とホスト個人スキルの配置だけ**を行い、render / marker、`mode: split` の出力、
 lock、適用後の `check` と quality gate は対象外です。plan の `warnings` に警告が出ますが plan は止まらないため、
 承認の前に内容を確認してください。生成成果物も更新するときは `manifest.yaml` を置いて `plan` をやり直します。

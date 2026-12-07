@@ -192,7 +192,7 @@ Step ⑥の report archive はこのスキャンより先に完了している�
 
 `AGENTS.md > Context Budget Protocol` に従う。
 
-- **compact 発生時 / [CONTEXT_TRACKER_NUDGE]**: 同じチャットで継続する。追跡ドキュメントの「現在の状況」に処理対象ファイルと進行 Phase を記録し、再注入された内容と食い違えば更新する（自動の Yellow / Red 警告は ADR-0003 で廃止）
+- **compact 発生時 / [CONTEXT_TRACKER_NUDGE]**: 同じチャットで継続する。追跡ドキュメントの「現在の状況」に処理対象ファイルと進行 Phase を記録し、再注入された内容と食い違えば更新する（自動の Yellow / Red 警告は廃止）
 - **手動で新規チャットへ移るとき**: 追跡ドキュメントに中断ポイントを記録 → handoff manifest 書き出し
 - **中断時**: docs 更新途中の変更がある場合は diff を追跡ドキュメントに記録し、未コミットの変更を保全する
 

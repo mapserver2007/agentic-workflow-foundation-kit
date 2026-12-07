@@ -484,7 +484,7 @@ def regenerate_drift_check() -> bool:
 
 
 def gen_required_and_paths_removed() -> bool:
-    """ADR-0001: gen_artifact_paths は廃止（書くと拒否）。gen を含む4段は一律必須（省略は拒否）。"""
+    """gen_artifact_paths は廃止（書くと拒否）。gen を含む4段は一律必須（省略は拒否）。"""
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         design = root / "docs" / "TECH.md"

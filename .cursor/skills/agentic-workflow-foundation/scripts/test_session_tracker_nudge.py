@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""tracker 書き込み催促 Hook（session-tracker-nudge.sh / ADR-0003）の契約を検査する。
+"""tracker 書き込み催促 Hook（session-tracker-nudge.sh）の契約を検査する。
 
 対象: postToolUse で、追跡ドキュメント（tracker）の「## 現在の状況」の updated_at が古いとき
 additional_context で更新を促す。全ツール呼び出しで走るため、tracker-nudge マーカー
@@ -385,7 +385,7 @@ def test_template_renders_and_is_valid_bash() -> None:
     assert source.index("速い経路") < source.index("command -v jq"), "fast path must precede the jq check"
     assert source.index("速い経路") < source.index("input_field()"), "fast path must precede jq parsing"
     assert "flock" not in source, "the nudge must not rely on flock"
-    assert "followup_message:" not in source, "the nudge never returns a followup (ADR-0003)"
+    assert "followup_message:" not in source, "the nudge never returns a followup "
     assert "additional_context: $c" in source, "the nudge returns additional_context only"
 
 

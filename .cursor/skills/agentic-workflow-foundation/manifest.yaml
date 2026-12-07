@@ -66,7 +66,7 @@ framework:
   # 追跡ドキュメント（.cursor/.tracking/tracker-{campaign_id}.md）が満たすべき必須セクションの SoT。
   # session-planning テンプレ（追跡ドキュメント作成ガイド）と plan-gate.sh（機械検査）が同一リストを参照する。
   # handoff.manifest_required_sections と同じ単一 SoT 方式。重量機構（Finding Code 79 / 数値判定）は採用しない。
-  # tracker 形式 v2（ADR-0002）: 先頭に「現在の状況」（上書きで最新に保つ。updated_at を持つ。compact 後に本文が注入される）、
+  # tracker 形式 v2: 先頭に「現在の状況」（上書きで最新に保つ。updated_at を持つ。compact 後に本文が注入される）、
   # 末尾に「判断履歴」（撤回・置換した判断）を置く。並び順は observer が生成する骨格の見出し順になる。
   plan_required_sections:
     - "現在の状況"
@@ -126,7 +126,7 @@ framework:
     - id: Selective
       rule: 出力の自己レビュー。提出前に「文脈のない読み手が正しく理解・判断できるか」を検証する
   budget_thresholds:
-    # 警告閾値（compact / proxy / thrashing）は ADR-0003 で撤去した。以下は固定値で、この seed が単一 SoT（生成時の再導出は無い）。
+    # 警告閾値（compact / proxy / thrashing）は撤去した。以下は固定値で、この seed が単一 SoT（生成時の再導出は無い）。
     # tracker_nudge_*: session-tracker-nudge.sh の暫定値（分）。stale_minutes の実測で見直す（値の調整は ADR 不要）。
     # tracker_stale_prompt_count: session-start-gate の G-SESSION-TRACKER-001（tracker 未更新の検出）が参照する prompt 数。
     max_injection_bytes: 8192
@@ -163,7 +163,7 @@ framework:
         lifecycle: "session-bootstrap.sh が新規作成し、budget-tracker / shell-tracker / compact-observer が更新する"
       - path: ".cursor/.session/handoff-{session_id}.md"
         role: "セッションごとの active handoff manifest（並行セッション対応）"
-        lifecycle: "手動で新規チャットへ移るとき、AI が書き出し（自動の警告による書き出しは ADR-0003 で廃止）、session-bootstrap.sh が次セッションで消費する。並行セッションは独立した handoff ファイルを持つ"
+        lifecycle: "手動で新規チャットへ移るとき、AI が書き出し（自動の警告による書き出しは廃止）、session-bootstrap.sh が次セッションで消費する。並行セッションは独立した handoff ファイルを持つ"
       - path: ".cursor/.session/handoff-consumed-{orig_sid}-{unix}.md"
         role: "消費済み handoff manifest のアーカイブ（元セッション ID 付きでトレーサビリティ確保）"
         lifecycle: "session-bootstrap.sh が active manifest をリネームして作成する"
@@ -194,7 +194,7 @@ framework:
       - path: ".cursor/.session/{session_id}.progress.jsonl"
         role: "構造化されたセッション観測イベントの追記ログ"
         lifecycle: "session-progress-emitter.sh が Hook イベントごとに追記する。初回 Step⑤ Mode A では review-start gate が検証後に session-progress-append.sh を呼び kind=review_start を追記・readbackする"
-    # ADR-0003: 警告（YELLOW / RED / CHECKPOINT）は出さない。通常の操作は不要で、手動で新規チャットへ移る場合だけ手順がある。
+    # 警告（YELLOW / RED / CHECKPOINT）は出さない。通常の操作は不要で、手動で新規チャットへ移る場合だけ手順がある。
     user_actions:
       - warning: "compact の通知（user_message）"
         action: "操作は不要。同じチャットで作業が続き、次のツール呼び出しで compact 前の状況が自動的に再注入される"
@@ -229,7 +229,7 @@ framework:
       - metric: "シェル出力バイト"
         update: "afterShellExecution Hook で stdout / output / result の長さを加算する"
         reset: "新セッション起動で 0 に戻る"
-    # 各指標は直接トークン量を測れないための proxy（近似指標）。観測用に記録するだけで、警告の判定には使わない（ADR-0003）。
+    # 各指標は直接トークン量を測れないための proxy（近似指標）。観測用に記録するだけで、警告の判定には使わない。
     proxy_notes:
       - metric: "プロンプト数"
         measures: "対話往復数の proxy。往復が増えるほど序盤の情報が中央に埋もれて薄まる"
@@ -272,7 +272,7 @@ framework:
       - "個人別オーバーライド（.session-budget.local.json 等の階層化設定）"
     # 将来拡張候補。proxy 指標の誤検知を補完する方向の設計メモ。
     future_notes:
-      - "stop / beforeSubmitPrompt に context_window フィールドが追加されても、警告は戻さない（ADR-0003）。使うなら compact-events の観測の補完に限る"
+      - "stop / beforeSubmitPrompt に context_window フィールドが追加されても、警告は戻さない。使うなら compact-events の観測の補完に限る"
       - "preCompact に additional_context が追加されれば、compact 直前に tracker の更新を促せる。postToolUse の催促（session-tracker-nudge）の補完候補"
       - "Cursor Forum の機能要望は compact-events.jsonl の観測データが 20 件以上蓄積してから起票する（データに基づいた要望の方が説得力がある）"
     # 参考リンク。リポ内の安定リンクのみを焼き込み、プロジェクト固有チケットや
@@ -399,7 +399,7 @@ domain_docs:
   api_sections:
   workflow_sections:
 
-# bin/quality-gate が実行時に読む設定の本体（YAML 文字列）。承認済み tech_contract から投影する（ADR-0001）。
+# bin/quality-gate が実行時に読む設定の本体（YAML 文字列）。承認済み tech_contract から投影する。
 # seed にはテンプレート展開用の空構造を schema-default として保持し、root には複製しない。
 quality_gate_runtime:
   yaml:
@@ -893,7 +893,7 @@ outputs:
       - "復旧プロトコル"
   # DECISIONS.md / GOTCHAS.md は ADR / Gotchas を継続追記する append-log。
   # render だと generate のたびに追記内容を上書き消失させるため seed モード
-  # （存在しなければ初期生成・存在すれば不可侵）にする。詳細は ADR-0006。
+  # （存在しなければ初期生成・存在すれば不可侵）にする。
   - path: docs/DECISIONS.md
     template: docs/DECISIONS.md.template
     mode: seed
@@ -2079,7 +2079,7 @@ project:
     - "仕様は docs(SoT)で裏取りし、推測で断定しない（BAS Humble）"
   # 承認済み tech_contract.classification から Phase 1.65 が決定論的に投影する。
   # 段ごとの argv は root へ書かず、bin/quality-gate が実行時に読む設定
-  # （quality-gate.yaml）へ生成時に投影する（ADR-0001）。
+  # （quality-gate.yaml）へ生成時に投影する。
   # 技術名の推論や package.json の script 検出は行わない。
   quality_gate:
     # 単一 selector。foundation は kit 自己検証、application は下流 G-* を選ぶ。

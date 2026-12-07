@@ -15,7 +15,7 @@
 #   archive      = ⑥ 完了チェック6項目検査（archive-gate.sh）
 # exit: 0 = PASS / 1 = FAIL（要対応）/ 2 = 致命的エラー
 # 設計: tech stack 由来の値（argv・作業ツリー）はこのスクリプトに焼き込まない。
-#        bin/quality-gate が quality-gate.yaml から実行時に読む（ADR-0001）。
+#        bin/quality-gate が quality-gate.yaml から実行時に読む。
 set -u
 
 STEP="${1:-}"
@@ -536,7 +536,7 @@ print(Path(__import__("sys").argv[1]).resolve())
         GEN_DEFINED=$?
         case "$GEN_DEFINED" in
           0)
-            # G-GEN は冪等性検査: gen の前後で作業ツリーの内容が変わらないこと（ADR-0001）。
+            # G-GEN は冪等性検査: gen の前後で作業ツリーの内容が変わらないこと。
             log "--- G-GEN: gen の前後で作業ツリーが変わらないこと（冪等性） ---"
             if ! GGEN_TREE="$(python3 "$QG_RUNNER" --root "$ROOT_DIR" --config "$QG_CONFIG" work-tree)"; then
               log "FATAL: G-GEN — quality-gate の作業ツリーを解決できません"

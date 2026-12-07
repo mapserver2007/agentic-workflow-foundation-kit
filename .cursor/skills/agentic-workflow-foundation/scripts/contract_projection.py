@@ -21,7 +21,7 @@ def project_quality_gate(contract: dict) -> dict:
     """`project.quality_gate` への投影。selector である profile だけを書く。
 
     段ごとの argv は、`bin/quality-gate` が実行時に読む設定（`quality_gate_runtime_from_contract`）へ
-    投影する。生成物のパス（旧 gen_artifact_paths）は廃止した（ADR-0001）。
+    投影する。生成物のパス（旧 gen_artifact_paths）は廃止した。
     """
     classification = contract.get("classification") or {}
     profile = classification.get("profile")
@@ -49,7 +49,7 @@ def domain_docs_from_contract(contract: dict) -> dict:
     return dict(resolved)
 
 
-# bin/quality-gate が実行時に読む設定（ADR-0001）。段ごとの argv を承認済み contract から写す。
+# bin/quality-gate が実行時に読む設定。段ごとの argv を承認済み contract から写す。
 # gen / build / lint / test の4段は一律必須。契約に無い段があれば投影せず SchemaError にする。
 QUALITY_GATE_RUNTIME_STAGES = tc.QUALITY_GATE_STAGES
 QUALITY_GATE_RUNTIME_DEFAULT_WORK_TREE = "."

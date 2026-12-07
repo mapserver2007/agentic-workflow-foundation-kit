@@ -3,7 +3,7 @@
 # Cursor preCompact Hook: コンパクション直前に実トークン使用率を記録し、
 # pending-reread マーカーを書いて、session-compact-reread.sh が compact 直後の
 # 最初の親ツール呼び出しで compact 前の状況（tracker の「現在の状況」と直近のやり取り）を AI に渡せるようにする（A1 改訂）。
-# compact は警告や新規チャットへの誘導の契機にしない。同じチャットで作業を続ける（ADR-0003）。
+# compact は警告や新規チャットへの誘導の契機にしない。同じチャットで作業を続ける。
 # compact-events.jsonl に観測データを追記する。
 # 仕様: AGENTS.md > Context Budget Protocol / docs/CONTEXT_BUDGET.md / .cursor/hooks/README.md
 # 設計: フェイルオープン / 観測専用（preCompact は followup_message を返せない）

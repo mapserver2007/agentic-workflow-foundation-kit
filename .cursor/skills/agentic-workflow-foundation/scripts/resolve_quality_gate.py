@@ -2,7 +2,7 @@
 """承認済み tech_contract から G-*（profile と gate_command）を root manifest へ投影する（Phase 1.65）。
 
 段ごとの argv は root manifest へ書かず、`bin/quality-gate` が実行時に読む設定
-（`quality-gate.yaml`）へ生成時に投影する（ADR-0001）。
+（`quality-gate.yaml`）へ生成時に投影する。
 """
 from __future__ import annotations
 

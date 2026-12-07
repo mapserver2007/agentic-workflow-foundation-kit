@@ -163,7 +163,7 @@ python3 .cursor/skills/agentic-workflow-foundation/scripts/run_resolved_engine.p
 
 **`AGENTS.md > Context Budget Protocol` 節が満たすべき最低要件**:
 
-- **目的**: LLM のコンテキストウィンドウは有限かつ揮発的であり、長時間セッションでは判断・進捗・制約が文脈から落ちる。これを防ぐため作業状態を追跡ドキュメントの「現在の状況」へ外部化し、compact 後は同じチャットへ再注入する旨を書く（自動の警告と新規チャットへの誘導は行わない。ADR-0003）。
+- **目的**: LLM のコンテキストウィンドウは有限かつ揮発的であり、長時間セッションでは判断・進捗・制約が文脈から落ちる。これを防ぐため作業状態を追跡ドキュメントの「現在の状況」へ外部化し、compact 後は同じチャットへ再注入する旨を書く（自動の警告と新規チャットへの誘導は行わない）。
 - **根拠**: 上記の統一設計書概念から派生した運用名であることを1行で示す。
 - **契機**: 警告（Yellow / Red / Checkpoint）の判定は行わない。compact 直後の再注入（`session-compact-reread.sh`）と、追跡ドキュメントの更新が止まったときの催促（`session-tracker-nudge.sh`。値は `framework.budget_thresholds.tracker_nudge_*`）を契機とする旨を書く。
 - **AI の行動**: 再注入・催促を受けたら、追跡ドキュメントの `## 現在の状況` を確認・更新する（`updated_at` も書き換える）。新規チャットへの移行は手動のときだけで、その場合に `framework.handoff.active_manifest_path`（`.cursor/.session/handoff-{session_id}.md`）へ handoff manifest を書き出す。
@@ -186,7 +186,7 @@ python3 .cursor/skills/agentic-workflow-foundation/scripts/run_resolved_engine.p
 
 **`.cursor/hooks/README.md` テンプレートが満たすべき最低要件**:
 
-- **固定値テーブル**: `framework.budget_thresholds` に残る固定値（`max_injection_bytes` / `max_snapshot_bytes` / `tracker_stale_prompt_count` / `tracker_nudge_*`）と参照元を表で示す。警告閾値（compact の token% / proxy / thrashing）は ADR-0003 で撤去した。
+- **固定値テーブル**: `framework.budget_thresholds` に残る固定値（`max_injection_bytes` / `max_snapshot_bytes` / `tracker_stale_prompt_count` / `tracker_nudge_*`）と参照元を表で示す。警告閾値（compact の token% / proxy / thrashing）は撤去した。
 - **tracker 書き込み催促**: 催促の契機（`updated_at` が古い / compact 直後）と AI が取るべきアクション、速い経路（`tracker-nudge` マーカー）を表で明記する。
 - **Hook 追加チェックリスト**: 新規 Hook 追加時に確認すべき項目をチェックリスト形式で記載する。最低限の項目: hooks.json 登録 / 実行ビット付与 / フェイル戦略決定 + README 一覧表追記 / テストケース追加 / `manifest.yaml > outputs[]` 追加 / Cursor Settings 確認 / 再生成 + audit PASS。
 - **Cursor 統合確認**: Cursor Settings > Features > Hooks での有効化確認手順を記載する。
@@ -323,7 +323,7 @@ gen:
 
 ### Phase 1.55: 廃止
 
-`min_context_window_tokens` は ADR-0003 で警告閾値を撤去した後に使い道が無くなったため、入力（`init.yaml > context_budget`）ごと廃止した。`framework.budget_thresholds` は seed `manifest.yaml` が単一 SoT の固定値で、生成時の再導出は無い（`resolve_budget_thresholds.py` は削除済み）。既存 repo は init.yaml から `context_budget` を削除し、kit 更新の plan で削除された kit 本体ファイルには `retirement=delete` を選ぶ。
+`min_context_window_tokens` は警告閾値を撤去した後に使い道が無くなったため、入力（`init.yaml > context_budget`）ごと廃止した。`framework.budget_thresholds` は seed `manifest.yaml` が単一 SoT の固定値で、生成時の再導出は無い（`resolve_budget_thresholds.py` は削除済み）。既存 repo は init.yaml から `context_budget` を削除し、kit 更新の plan で削除された kit 本体ファイルには `retirement=delete` を選ぶ。
 
 ### Phase 1.6: tech_contract 起案・pin（`status` が READY でないとき）
 
@@ -384,7 +384,7 @@ python3 "$TC" --design-doc "$DESIGN" apply --preimage "$pre"   # 承認は「tec
 
 ### Phase 1.65: G-* 投影（contract-only）
 
-承認済み `tech_contract.classification` を root `manifest.yaml > project.quality_gate`（`profile` だけ）と `session.verification.gate_command` へ投影する。段ごとの argv は root へ書かず、生成時に `quality-gate.yaml`（`bin/quality-gate` が実行時に読む設定）へ投影する（ADR-0001）。
+承認済み `tech_contract.classification` を root `manifest.yaml > project.quality_gate`（`profile` だけ）と `session.verification.gate_command` へ投影する。段ごとの argv は root へ書かず、生成時に `quality-gate.yaml`（`bin/quality-gate` が実行時に読む設定）へ投影する。
 
 ```bash
 python3 .cursor/skills/agentic-workflow-foundation/scripts/resolve_quality_gate.py

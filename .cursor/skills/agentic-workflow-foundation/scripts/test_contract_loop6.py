@@ -278,7 +278,7 @@ def _engine_stack(label: str, contract_builder, design_text: str, *, assert_no_p
         if not qg.is_file():
             print(f"FAIL {label}: bin/quality-gate missing", file=sys.stderr)
             return False
-        # argv は bin/quality-gate に埋め込まず、実行時に読む設定ファイルへ投影する（ADR-0001）
+        # argv は bin/quality-gate に埋め込まず、実行時に読む設定ファイルへ投影する
         if "cmd=(" in qg.read_text(encoding="utf-8"):
             print(f"FAIL {label}: bin/quality-gate に argv が埋め込まれています", file=sys.stderr)
             return False
