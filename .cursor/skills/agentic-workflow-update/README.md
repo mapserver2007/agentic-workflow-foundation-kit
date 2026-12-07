@@ -22,7 +22,7 @@ kit 本体と split の削除は、plan に表示し、`retirement=delete` の�
 
 適用後は、対象アプリ内の foundation で `run_resolved_engine.py check` を実行し、再生成差分がゼロであることを確認します（`generate` は実行しません）。ただし、アプリ直下に root `manifest.yaml` が無い `kit_body_only` の plan では実行しません（次項）。
 
-**root `manifest.yaml` が無いアプリ（`kit_body_only`）**: kit 本体のミラー同期は manifest を必要としません（ADR-0001）。`--root-manifest` を指定せず、アプリ直下に `manifest.yaml` が無いときだけ、plan は `scope: kit_body_only` になり、kit 本体の同期とホスト個人スキルの配置だけを行います。`render` / `marker`、`mode: split` の出力、lock、適用後の `check` と quality gate は manifest が前提なので対象外です。manifest があるアプリの挙動は変わりません。
+**root `manifest.yaml` が無いアプリ（`kit_body_only`）**: kit 本体のミラー同期は manifest を必要としません。`--root-manifest` を指定せず、アプリ直下に `manifest.yaml` が無いときだけ、plan は `scope: kit_body_only` になり、kit 本体の同期とホスト個人スキルの配置だけを行います。`render` / `marker`、`mode: split` の出力、lock、適用後の `check` と quality gate は manifest が前提なので対象外です。manifest があるアプリの挙動は変わりません。
 
 ## 人間が維持する
 
@@ -34,7 +34,7 @@ kit 本体と split の削除は、plan に表示し、`retirement=delete` の�
 | --- | --- | --- | --- |
 | Domain の seed | `docs/spec.md`、`docs/spec/**`、`docs/architecture.md`、`docs/api.md`、`docs/data-models.md`、`docs/coding-standards.md`、`docs/workflows.md` | 初回生成後の内容を人間が充実させる | 適用しない |
 | Meta の追記ログ（seed） | `docs/DECISIONS.md`、`docs/GOTCHAS.md` | エントリの直接追記は設計上の正規経路 | 枠組みもエントリも上書きしない |
-| スキル設定（seed） | `campaign-cleanup` / `workflow-orchestrator` / `deep-thinking` / `requirement-analysis` / `agent-kaizen` の `config.yaml`、`cross-repository-knowledge-link/config.json` | 初回生成後のモデルや閾値を人間が編集する | 適用しない。denylist でバイト列を保護する |
+| スキル設定（seed） | `campaign-cleanup` / `workflow-orchestrator` / `deep-thinking` / `requirement-analysis` の `config.yaml`、`cross-repository-knowledge-link/config.json` | 初回生成後のモデルや閾値を人間が編集する | 適用しない。denylist でバイト列を保護する |
 | キュー（seed / denylist） | `docs/agent-tasks/reports/**`、`docs/agent-tasks/reviews/**`、`docs/agent-tasks/maintenance-docs/.gitkeep` | キャンペーン成果物と起票を人間が維持する | `reports/**` と `reviews/**` は denylist。`maintenance-docs/.gitkeep` は seed で、既存なら適用しない |
 | Meta / 生成物（render） | `docs/QUALITY_GATE.md`、`docs/CONTEXT_BUDGET.md`、`docs/AGENT_RUNBOOK.md`、`docs/references/context-budget-internals.md`、`docs/agent-tasks/agent-workflow/**`、`.cursor/skills/domain-docs/SKILL.md`、`.cursor/skills/campaign-cleanup/SKILL.md`、`bin/quality-gate`、`bin/foundation-gate`、`bin/project-setup`、`.cursor/hooks/session-progress-emitter.sh` | 直接編集は drift。次回生成で消える | テンプレートから上書きする |
 | Domain 名でも split | `docs/tech-stack.md`、`docs/tech-stack/` | 直接編集しない。ブループリントの正本（`.cursor/docs/<設計書名>`）を更新して、updater の plan → apply で反映する | 対象アプリのブループリントから生成した結果と比較して、追加・更新・削除する。以前の `render` として lock に残る `docs/tech-stack.md` は、所有が split へ移っただけなので orphan にしない |

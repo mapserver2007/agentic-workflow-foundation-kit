@@ -43,7 +43,7 @@ seed schema/default(.cursor/skills/agentic-workflow-foundation/manifest.yaml + t
        │
        ├─ Phase 1.6: tech_contract status → (未承認/stale なら) draft-skeleton → 記入 → validate/apply で pin
        ├─ Phase 1.65–1.67: 承認済み tech_contract → quality_gate / coderabbit / domain_docs 投影
-       ├─ Phase 1.68: materialize_runtime --check → provision_runtime --plan/--apply
+       ├─ Phase 1.68: provision_runtime --plan/--apply/--preflight
        │
       └─ run_resolved_engine.py（unified design + root manifest overlay）
              │
@@ -51,7 +51,7 @@ seed schema/default(.cursor/skills/agentic-workflow-foundation/manifest.yaml + t
              │
              └─ 100%決定論 engine ──▶ 出力ファイル群
                                       │
-                                      └─ audit.py / conformance gate
+                                      └─ audit.py
 
 （生成の後に、Domain 層本文は domain-docs スキルを単独で起動して埋める。上図の生成プロセスには含めない）
 ```
@@ -74,11 +74,9 @@ seed schema/default(.cursor/skills/agentic-workflow-foundation/manifest.yaml + t
 | `manifest.yaml` | スキル実行で生成されるリポジトリ直下の正式 project manifest（project 設定 / ACCD 採用・非採用 / session.verification） |
 | `references/source-mapping.md` | manifest キー → 出力ファイル のトレーサビリティ |
 | `templates/*` | 出力ファイルのテンプレート |
-| `templates/bin/*` | wrapper スクリプトのテンプレート。`_github-auth.sh` が `github_app` / `keychain` を dispatch し、GitHub API と AI の Git network operation を同一 provider + HTTPS に統一する。`.cursorignore` で AI アクセス遮断 |
+| `templates/bin/*` | wrapper スクリプトのテンプレート。`_github-auth.sh` が `github_app` / `keychain` を dispatch し、GitHub API と AI の Git network operation を同一 provider + HTTPS に統一する。生成先の `bin/` は `.cursorignore` で除外しない（Cursor のサンドボックスが読めなくなり、ゲートが動かなくなる。`G-STEP3-CURSORIGNORE-001` / `G-SESSION-CURSORIGNORE-001` が検査する） |
 | `scripts/tech_contract.py` | 契約の lifecycle。`status`（READY=0 / NEEDS_DRAFT=1 / BROKEN=2、`--json` 可）、`draft-skeleton`（骨組みの生成。空欄は validate が拒否）、`validate [--check]`（版の数値らしき表記を WARN で報告）、`apply`（preimage 照合つき pin）。手順は Phase 1.6 |
 | `scripts/resolve_quality_gate.py` | 承認済み `tech_contract.classification` を `project.quality_gate`（`profile` のみ）と `session.verification.gate_command` へ投影 |
-| `scripts/materialize_runtime.py` | 承認済み `tech_contract.runtime_materialization.actions` の renderability 検査（`--check` のみ。書込みは `provision_runtime` 単一路） |
-| `scripts/check_tech_stack_conformance.py` | 承認済み `tech_contract.provisioning.preflight_checks` の declarative contract 評価（generic preflight / installed-marker validation） |
 | `scripts/resolve_coderabbit.py` | 承認済み `tech_contract.review.coderabbit` を投影 |
 | `scripts/resolve_domain_docs.py` | 承認済み `tech_contract.domain_docs.resolved` を投影 |
 | `scripts/domain_docs_apply.py` | domain-docs（単独起動）が使う。PO が選んだ Design Doc の状態判定（`state --design-doc`）、結果ファイルの検証と atomic 適用（`apply` / `apply --check` / `apply --refresh`）、`design_doc` の2キー固定（`pin --design-doc`）。foundation の生成プロセスからは呼ばない |
@@ -103,8 +101,7 @@ Phase は番号順に実行する。「不要」と自己判断してスキッ�
 - [ ] Phase 1.65: G-* 投影（resolve_quality_gate.py — `tech_contract` のみ。段ごとの argv は実行時設定へ投影）
 - [ ] Phase 1.66: CodeRabbit 投影（resolve_coderabbit.py — `tech_contract.review.coderabbit` のみ）
 - [ ] Phase 1.67: Domain docs 投影（resolve_domain_docs.py — `tech_contract.domain_docs.resolved` のみ）
-- [ ] Phase 1.68: runtime renderability 検査（materialize_runtime.py --check）→ Provisioning（provision_runtime.py --plan/--apply/--preflight）
-- [ ] Phase 1.7: techstack 整合ゲート（check_tech_stack_conformance.py）
+- [ ] Phase 1.68: Provisioning（`bin/project-setup` = provision_runtime.py の `--plan` / `--apply` / `--preflight`。plan が描画と所有権の競合を検査し、preflight が `preflight_checks` を評価する）
 - [ ] Phase 2: 生成（generate.py）
 - [ ] Phase 3: 監査ゲート（audit.py）
 - [ ] Phase 4: 報告
@@ -163,7 +160,7 @@ python3 .cursor/skills/agentic-workflow-foundation/scripts/run_resolved_engine.p
 
 **`AGENTS.md > Context Budget Protocol` 節が満たすべき最低要件**:
 
-- **目的**: LLM のコンテキストウィンドウは有限かつ揮発的であり、長時間セッションでは判断・進捗・制約が文脈から落ちる。これを防ぐため作業状態を追跡ドキュメントの「現在の状況」へ外部化し、compact 後は同じチャットへ再注入する旨を書く（自動の警告と新規チャットへの誘導は行わない。ADR-0003）。
+- **目的**: LLM のコンテキストウィンドウは有限かつ揮発的であり、長時間セッションでは判断・進捗・制約が文脈から落ちる。これを防ぐため作業状態を追跡ドキュメントの「現在の状況」へ外部化し、compact 後は同じチャットへ再注入する旨を書く（自動の警告と新規チャットへの誘導は行わない）。
 - **根拠**: 上記の統一設計書概念から派生した運用名であることを1行で示す。
 - **契機**: 警告（Yellow / Red / Checkpoint）の判定は行わない。compact 直後の再注入（`session-compact-reread.sh`）と、追跡ドキュメントの更新が止まったときの催促（`session-tracker-nudge.sh`。値は `framework.budget_thresholds.tracker_nudge_*`）を契機とする旨を書く。
 - **AI の行動**: 再注入・催促を受けたら、追跡ドキュメントの `## 現在の状況` を確認・更新する（`updated_at` も書き換える）。新規チャットへの移行は手動のときだけで、その場合に `framework.handoff.active_manifest_path`（`.cursor/.session/handoff-{session_id}.md`）へ handoff manifest を書き出す。
@@ -186,7 +183,7 @@ python3 .cursor/skills/agentic-workflow-foundation/scripts/run_resolved_engine.p
 
 **`.cursor/hooks/README.md` テンプレートが満たすべき最低要件**:
 
-- **固定値テーブル**: `framework.budget_thresholds` に残る固定値（`max_injection_bytes` / `max_snapshot_bytes` / `tracker_stale_prompt_count` / `tracker_nudge_*`）と参照元を表で示す。警告閾値（compact の token% / proxy / thrashing）は ADR-0003 で撤去した。
+- **固定値テーブル**: `framework.budget_thresholds` に残る固定値（`max_injection_bytes` / `max_snapshot_bytes` / `tracker_stale_prompt_count` / `tracker_nudge_*`）と参照元を表で示す。警告閾値（compact の token% / proxy / thrashing）は撤去した。
 - **tracker 書き込み催促**: 催促の契機（`updated_at` が古い / compact 直後）と AI が取るべきアクション、速い経路（`tracker-nudge` マーカー）を表で明記する。
 - **Hook 追加チェックリスト**: 新規 Hook 追加時に確認すべき項目をチェックリスト形式で記載する。最低限の項目: hooks.json 登録 / 実行ビット付与 / フェイル戦略決定 + README 一覧表追記 / テストケース追加 / `manifest.yaml > outputs[]` 追加 / Cursor Settings 確認 / 再生成 + audit PASS。
 - **Cursor 統合確認**: Cursor Settings > Features > Hooks での有効化確認手順を記載する。
@@ -246,7 +243,6 @@ gen:
     maintenance-gotchas-workflow: true
     requirement-analysis: true
     deep-thinking: true
-    agent-kaizen: true
     cross-repository-knowledge-link: true
 ```
 
@@ -260,10 +256,9 @@ gen:
 | `maintenance-gotchas-workflow` | `agent_workflow.maintenance_gotchas.enabled` |
 | `requirement-analysis` | `requirement_analysis.enabled` |
 | `deep-thinking` | `deep_thinking.enabled` |
-| `agent-kaizen` | `agent_kaizen.enabled` |
 | `cross-repository-knowledge-link` | `cross_repo_knowledge.enabled` |
 
-- **省略時**: `gen` または `gen.skills` を書かなければ、root `manifest.yaml` の feature フラグには一切触れない（既に root を直接編集して無効化したプロジェクトを壊さないため）。`gen.skills` を書いた場合は 10 項目すべての SoT になり、書かなかったキーは `true`（seed 既定）。
+- **省略時**: `gen` または `gen.skills` を書かなければ、root `manifest.yaml` の feature フラグには一切触れない（既に root を直接編集して無効化したプロジェクトを壊さないため）。`gen.skills` を書いた場合は 9 項目すべての SoT になり、書かなかったキーは `true`（seed 既定）。廃止した `agent-kaizen` が残っていると exit 2 で止まり、行の削除を案内する。
 - **土台の導出**: `agent_workflow` に対応する skill は無く、`agent_workflow` は workflow docs（`docs/agent-tasks/agent-workflow/*`）と gate スクリプト群の土台である。`workflow-orchestrator` / `maintenance-docs-workflow` / `maintenance-gotchas-workflow` / `requirement-analysis` のいずれかが true なら `agent_workflow.enabled: true`、すべて false なら `false` に導出する（`_is_feature_enabled` は親 `agent_workflow.enabled` が false だとこれら 4 つを無効扱いにするため、導出しないと無音で無効化される）。土台が入る・外れるときは INFO で要因を表示する。
 - **`requirement-analysis` の依存**: workflow 系 skill（上記 4 つ）のいずれかが true の間は、`requirement-analysis: false` を指定できない（exit 2）。生成される `gate-artifact.py` は step1 envelope の requirement-analysis 系フィールドを無条件に必須とし、`requirement_analysis.enabled: false` の step 文書とは整合しないため、生成後の audit（`test_worker_contract`）が失敗する。workflow 系をすべて false にするか、`requirement-analysis` を true にする。
 - **audit の必須節**: skill の無効化でテンプレートが記述を省く節を audit が無条件に要求しないよう、seed の `outputs[].required_sections` は `{text, feature}` 形式の項目（feature が有効なときだけ必須）を持てる。`run_resolved_engine.py` の `_filter_outputs_by_features` が resolved manifest で文字列へ展開するため、engine（`audit.py`）は変更しない。`feature` を持つ skill を新規に条件生成にするときは、テンプレートが省く節を `{text, feature}` にする。
@@ -313,17 +308,17 @@ gen:
 
 起案する draft には、バージョンの数値を書かない。版の正本はプロジェクト自身の宣言ファイル（契約が宣言する path）だけであり、契約に写すと、プロジェクトが宣言を変えたときに食い違う。
 
-- **書かない**: file action の `content`、preflight、postcondition、command の `argv` に、版の数値（exact・範囲・pattern 内の数字）を書かない。設計書にない具体値を補わない。
+- **書かない**: file action の `content` / `values` / `entries`、preflight に、版の数値（exact・範囲・pattern 内の数字）を書かない。設計書にない具体値を補わない。
 - **写さない**: 設計書 §9 の「バージョン方針」セルは不透明な宣言として扱い、数値として解釈しない。`宣言:` / `[要確認]` / `—` の別を問わず、そこから範囲 pattern を導かない。
-- **検査は存在と形式だけ**: `json-value-pattern` と `capture-toolchain-version` の `pattern` は、数字クラス（`\d+` など）で書く形式 pattern にする。版の充足は、command が起動する各エコシステムのツール（install / build）が担保する。
-- **識別は版以外のフィールドで行う**: `installed-marker` の `json-field` は、`name` など版以外のフィールドで識別する。
-- **初回の content にも版を書かない**: 依存は名前だけを command で追加し、版の解決はエコシステムのツールが行い、lockfile が記録する。宣言ファイルが既にある既存 repo 由来の設計書では、kit は宣言ファイルを書かない。
-- **言語固有の記述表を持たない**: 言語・ツールごとの違いは、per-project の契約（executable 名、版照会、宣言ファイルの path）に入れる。この手順に言語名や版数を書かない。
+- **検査は存在と形式だけ**: `json-value-pattern` の `pattern` は、数字クラス（`\d+` など）で書く形式 pattern にする。版の充足は、プロジェクトが使う各エコシステムのツール（install / build）が担保する。kit はそれらのツールを起動しない。
+- **依存と版は kit の外で扱う**: kit は品質ゲートの入口（器）だけを作り、依存の追加・ツールチェーンの導入・lockfile の更新は行わない。依存の追加と版の解決はプロジェクトがエコシステムのツールで行い、lockfile が記録する。
+- **言語固有の記述表を持たない**: 言語・ツールごとの違いは、per-project の契約（executable 名、入口を置くファイルの path）に入れる。この手順に言語名や版数を書かない。
 - 既存の封印済み契約は kit の更新では自動で直らない。版の数値を持つ契約は、再起案（`tech_contract.py validate --check` → 承認 → `apply`）で置き換える。
+- 雛形モード（中身のある `provisioning.command_actions`・postcondition、`runtime_materialization.reality`、`installed-marker` / `absent-marker` / `state-digests` / `lockfile-present` / `lockfile-absent` / `non-empty-workspace` の preflight、`owned-text-render` / `json-key-merge` の file action）は廃止した。これらを含む契約は `validate` が exit 2 で拒否し、封印済みなら `status` が BROKEN（exit 2）になる。該当箇所を削除して再起案する。
 
 ### Phase 1.55: 廃止
 
-`min_context_window_tokens` は ADR-0003 で警告閾値を撤去した後に使い道が無くなったため、入力（`init.yaml > context_budget`）ごと廃止した。`framework.budget_thresholds` は seed `manifest.yaml` が単一 SoT の固定値で、生成時の再導出は無い（`resolve_budget_thresholds.py` は削除済み）。既存 repo は init.yaml から `context_budget` を削除し、kit 更新の plan で削除された kit 本体ファイルには `retirement=delete` を選ぶ。
+`min_context_window_tokens` は警告閾値を撤去した後に使い道が無くなったため、入力（`init.yaml > context_budget`）ごと廃止した。`framework.budget_thresholds` は seed `manifest.yaml` が単一 SoT の固定値で、生成時の再導出は無い（`resolve_budget_thresholds.py` は削除済み）。既存 repo は init.yaml から `context_budget` を削除し、kit 更新の plan で削除された kit 本体ファイルには `retirement=delete` を選ぶ。
 
 ### Phase 1.6: tech_contract 起案・pin（`status` が READY でないとき）
 
@@ -355,11 +350,11 @@ python3 "$TC" --design-doc "$DESIGN" apply --preimage "$pre"   # 承認は「tec
 
 - `draft-skeleton` は、`schema_version`、`source_fingerprint`、節の骨組みだけを決定論で書く。判断が要る欄は空欄で、空欄のままでは `validate` が拒否する（埋め忘れた契約は pin できない）。
 - **`classification.profile`**: ブループリントが規定する対象で選び、`evidence_ref` に根拠の見出し名を書く。`gate_command` は `application` が `bin/quality-gate verify`、`foundation` が `bin/foundation-gate self` になる。
-- **雛形を作らないとき**（既定）: `provisioning.policy: none`、`runtime_materialization.actions: []`、`provisioning.command_actions: []` のままにする。ブループリントの `{{module}}` などのプレースホルダの具体値は、この契約には不要で、入れない。雛形を作るときだけ `policy: explicit` にし、file / command action にその値が要る。
+- **`provisioning`**: kit の provisioning は品質ゲートの入口（器）を作ることだけである（下記「`quality_gate` の器」）。入口を作るときは `policy: explicit` にして器の action を `runtime_materialization.actions` に書き、作らないときは `policy: none`・`actions: []` のままにする。`provisioning.command_actions` は常に `[]` のままにする（封印済み契約との互換のためにキーだけ残っている。中身を書くと `validate` が拒否する）。ブループリントの `{{module}}` などのプレースホルダの具体値は、入口に不要なので入れない。
 - **`quality_gate`**: 各段の `argv` は、ブループリントが固定している名称（Makefile のターゲット名、`package.json` の script 名など）だけで書く。固有名が要るパスは含めない。`gen` / `build` / `lint` / `test` の4段は**一律必須**で、省略できる段も、実行時に SKIP される段も無い（`gen` が欠けた契約は `validate` が拒否し、実行時に `gen` の argv が未定義なら exit 2 になる）。生成物が無い対象でも `gen` は省略せず、入口を置いて何もしない実装（exit 0）にする。`gen` の入口の名前は、ブループリントが固定する生成の段のターゲット名で書く。`gen_artifact_paths` は廃止した（書くと `validate` が拒否する。G-GEN は gen の前後で作業ツリーが変わらないことを検査する）。`contract` は人間向けの根拠メモで、書かなくてよい。Meta 層には投影しない。
 - **`quality_gate` の器（`vessel`）**: `application` プロファイルでは、各段の `argv` が指す入口（器）が実在しないと `bin/quality-gate` は実行時に失敗する。そこで foundation が器を実装する。**中身（何を実行するか）は書かない。入口だけ作る。** kit はビルド方式を知らない。方式の選択は契約が持つ。
   1. **方式はブループリントに従う**。ビルド・生成・テストの方式を述べた節（見出し名）を読み、その方式が入口を置く場所（ビルド定義ファイル、パッケージ宣言ファイルなど）を決める。方式を kit 側で決めない。節の見出し名を、その action の `evidence_ref` に書く。
-  2. 入口を作る action を `runtime_materialization.actions` に書き、各段の `vessel` にその `target` を書く（`provisioning.policy: explicit`）。`vessel` は、器に使える kind（`owned-text-block` / `json-key-default` / `create-if-missing`）の action の `target` でなければならない。入口は `gen` / `build` / `lint` / `test` の**4段すべて**に置く（`gen` も省略しない）。未宣言の段があると `validate` が `WARN:` で報告する。
+  2. 入口を作る action を `runtime_materialization.actions` に書き、各段の `vessel` にその `target` を書く（`provisioning.policy: explicit`）。`vessel` は、`runtime_materialization.actions` のいずれかの action の `target` でなければならない（file action の kind は器を作る `owned-text-block` / `json-key-default` / `create-if-missing` の3つだけ）。入口は `gen` / `build` / `lint` / `test` の**4段すべて**に置く（`gen` も省略しない）。未宣言の段があると `validate` が `WARN:` で報告する。
   3. **kind の選び方**。入口が、定義を並べるテキストファイルに置かれる方式なら `owned-text-block`。宣言ファイルの JSON キーに置かれる方式なら `json-key-default`。入口を専用ファイルとして丸ごと新規に作るだけでよい方式なら `create-if-missing`（`conflict_policy: merge_owned`。ファイルが既にあれば何もしない）。`owned-text-block` / `json-key-default` は、ファイルが既に存在していても、利用者の既存の記述・値を変更せずに足りない入口だけを足す。いずれの kind も、新規に作るファイルへ実行ビットは付けない（既存ファイルの mode は保つ）。そのため、器のスクリプトを `argv[0]` に直接指定（例: `./scripts/build.sh`）せず、argv の先頭にはツールかインタプリタを置く。実行ビットが無いと、`bin/quality-gate` は実行時に exit 2（コマンドを起動できません）になる。
   4. **`owned-text-block`**: 管理ブロックを `comment_prefix`（その方式のコメント記号）と `block_id` で囲んで追記する。段ごとの `entries[]` に、入口の `name`、実装済み判定の `defined_pattern`、スタブの `content` を書く。`defined_pattern` は、利用者が自分で定義した入口を、管理ブロックの外から見つける正規表現で、空の内容に一致してはならない。ブロック外に実装が見つかった `entry` は次回の apply でブロックから除かれ、実装が上書きされることはない。全て実装済みならブロックごと消える。
   5. **スタブは fail-closed**。終了コードが 0 以外で、「未実装」と分かるメッセージを出すだけにする。これにより foundation 自体は失敗せず（foundation 側は入口を実行しない）、実装の品質検証（`bin/quality-gate verify`）のときだけ、未実装の段が失敗する。
@@ -376,7 +371,7 @@ python3 "$TC" --design-doc "$DESIGN" apply --preimage "$pre"   # 承認は「tec
 
 **質問してよい条件（これ以外は質問せずに進める）**
 
-1. 雛形を作る場合に、プレースホルダの具体値や配置が、設計書・`init.yaml`・既存実装のどれからも決まらないとき。
+1. 入口（器）を置くファイルや方式が、設計書・`init.yaml`・既存実装のどれからも決まらないとき。
 2. `validate --check` が FAIL し、ブループリントの記述からは直せないとき。
 3. `project.tech_contract_auto_approve` が `false` のときの承認。
 
@@ -384,7 +379,7 @@ python3 "$TC" --design-doc "$DESIGN" apply --preimage "$pre"   # 承認は「tec
 
 ### Phase 1.65: G-* 投影（contract-only）
 
-承認済み `tech_contract.classification` を root `manifest.yaml > project.quality_gate`（`profile` だけ）と `session.verification.gate_command` へ投影する。段ごとの argv は root へ書かず、生成時に `quality-gate.yaml`（`bin/quality-gate` が実行時に読む設定）へ投影する（ADR-0001）。
+承認済み `tech_contract.classification` を root `manifest.yaml > project.quality_gate`（`profile` だけ）と `session.verification.gate_command` へ投影する。段ごとの argv は root へ書かず、生成時に `quality-gate.yaml`（`bin/quality-gate` が実行時に読む設定）へ投影する。
 
 ```bash
 python3 .cursor/skills/agentic-workflow-foundation/scripts/resolve_quality_gate.py
@@ -442,14 +437,11 @@ python3 .cursor/skills/agentic-workflow-foundation/scripts/resolve_domain_docs.p
 - 版の数値は書かない（`tech_contract` 起案時のバージョンの扱いに従う）。
 - 本文（`[TODO]` の置換文）は、単独起動の domain-docs が書く。guidance は kit が引用段落として残すので、本文で繰り返さない。`state` が `tmp/domain-docs-targets.yaml` の `files[].guidance`（契約節名 → 引用の本文）で guidance を渡す。
 
-### Phase 1.68: runtime renderability + Provisioning（唯一 write path）
+### Phase 1.68: Provisioning（唯一 write path）
 
-承認済み `tech_contract.runtime_materialization.actions` を **plan/apply 経由だけ** filesystem へ反映する。`materialize_runtime.py` は read-only `--check`（renderability / ownership dry-run）のみ。
+承認済み `tech_contract.runtime_materialization.actions` を **plan/apply 経由だけ** filesystem へ反映する。`--plan` は書込みをせず、各 action の描画と所有権の競合（`conflict_policy: fail` の対象が既存内容と異なる）を検査し、競合があれば exit 2 で止まる（apply の途中で一部だけ書き換わるのを防ぐため）。
 
 ```bash
-# renderability 検査（書込みなし）
-python3 .cursor/skills/agentic-workflow-foundation/scripts/materialize_runtime.py --check
-
 # 唯一の write path（plan JSON は一時ファイルへ保存）
 plan_file="$(mktemp)"
 cleanup_plan_file() { rm -f -- "$plan_file"; }
@@ -461,9 +453,9 @@ trap - EXIT INT TERM
 bin/project-setup --preflight
 ```
 
-- **深さ**: file action 適用 + 宣言的 preflight + 明示承認済み command action のみ。任意 subprocess preflight は禁止。
-- **導出方式**: 承認済み `tech_contract` の `runtime_materialization.actions`（json-key-merge / json-key-default / owned-text-render / owned-text-block / create-if-missing）。スタック別 capability 合成や legacy fallback は廃止。`quality_gate.<段>.vessel` が指す器は、この plan/apply で作られる。`owned-text-block` は plan のたびに「実装済み入口」を再判定するため、利用者が入口を実装した後に再実行すると、該当スタブが除かれる（実装は上書きされない）。
-- **所有権**: `owned_keys` は JSON Pointer leaf 単位。merge_owned は非所有 nested key を保持。
+- **深さ**: 入口（器）を作る file action の適用 + 宣言的 preflight のみ。コマンド（依存の install、lockfile の更新、ツールチェーンの導入など）は実行しない（雛形モードは廃止した）。任意 subprocess preflight は禁止。
+- **導出方式**: 承認済み `tech_contract` の `runtime_materialization.actions`（`owned-text-block` / `json-key-default` / `create-if-missing`。いずれも入口を作る kind）。スタック別 capability 合成や legacy fallback は廃止。`quality_gate.<段>.vessel` が指す器は、この plan/apply で作られる。`owned-text-block` は plan のたびに「実装済み入口」を再判定するため、利用者が入口を実装した後に再実行すると、該当スタブが除かれる（実装は上書きされない）。
+- **所有権**: `json-key-default` の `owned_keys` は JSON Pointer leaf 単位で、足りない葉だけを足す。既存の値と非所有の nested key は変更しない。
 - **G-GEN**: 生成物のパス一覧は持たない。`bin/quality-gate gen` の前後で作業ツリーの tree ハッシュが変わらないことを `workflow-gate.sh step4` が検査する（`gen_artifact_paths` は廃止）。
 - **pin/round-trip**: draft→pin は genlib loader で data/digest 一致を検証。multiline content は block literal で byte 保持。
 - **承認ポリシー境界**: `init.yaml > provisioning.auto_approve` は Phase 1.68 の対話承認ポリシーであり、sealed `tech_contract.provisioning.preflight_checks`（runtime 検証契約）とは別物とする。
@@ -475,32 +467,30 @@ bin/project-setup --preflight
 
 実行順は次のとおり。
 
-1. `materialize_runtime.py --check` を実行し、PASS しなければ中断する。
-2. `tech_contract.provisioning.policy` を確認する。`none` では AskQuestion と `--apply` をスキップし、`bin/project-setup --preflight` へ進む。foundation かつ runtime 不要の draft は `policy: none`、空 actions、空 reality とする。`none` は変更操作なしを意味するが、既存 runtime の marker 等を検査する preflight-only は許容する。`non-empty-workspace` は使わない。空通過の根拠は `auto_approve` ではなく policy である。
-3. `explicit` のときだけ、一時 plan file の作成直後に cleanup finalizer を登録してから、`bin/project-setup --plan` の stdout JSON を保存する。shell の同一実行 scope なら `trap`、AskQuestion をまたぐ orchestration なら同等の `try/finally` を使う。plan が exit 0 でなければ apply せず、finalizer で削除してから中断する。
-4. plan JSON から `plan_digest` を抽出する。欠落・不正なら finalizer で一時 plan file を削除し、exit 2 相当として中断する。`none` でも `--plan` は `actions: []` と `plan_digest` を exit 0 で返すが、通常フローでは apply しない。
-5. `project.provisioning_auto_approve` で承認分岐する。拒否・キャンセル時も finalizer で削除してから中断する。承認時は `--apply --plan-file <plan_file> --approve-plan <plan_digest>` を実行する。`true` は AskQuestion の省略だけを意味し、CLI の明示承認トークンを省略しない。
-6. apply の成否にかかわらず finalizer で一時 plan file を削除する。成功時に明示 cleanup した場合は二重削除を防ぐため finalizer を解除する。cleanup 完了前に postflight へ進まない。
-7. `explicit` の apply 後、または `none` の policy 分岐後に `bin/project-setup --preflight` と Phase 1.7 を実行する。初回 provisioning 前の preflight は apply 前ゲートにしない。
+1. `tech_contract.provisioning.policy` を確認する。`none` では AskQuestion と `--apply` をスキップし、`bin/project-setup --preflight` へ進む。入口を作らない draft は `policy: none`、空 actions とする。`none` は変更操作なしを意味するが、汎用の preflight（下記「preflight の評価」）だけを持つ契約は許容する。空通過の根拠は `auto_approve` ではなく policy である。
+2. `explicit` のときだけ、一時 plan file の作成直後に cleanup finalizer を登録してから、`bin/project-setup --plan` の stdout JSON を保存する。shell の同一実行 scope なら `trap`、AskQuestion をまたぐ orchestration なら同等の `try/finally` を使う。plan が exit 0 でなければ apply せず、finalizer で削除してから中断する。
+3. plan JSON から `plan_digest` を抽出する。欠落・不正なら finalizer で一時 plan file を削除し、exit 2 相当として中断する。`none` でも `--plan` は `actions: []` と `plan_digest` を exit 0 で返すが、通常フローでは apply しない。
+4. `project.provisioning_auto_approve` で承認分岐する。拒否・キャンセル時も finalizer で削除してから中断する。承認時は `--apply --plan-file <plan_file> --approve-plan <plan_digest>` を実行する。`true` は AskQuestion の省略だけを意味し、CLI の明示承認トークンを省略しない。
+5. apply の成否にかかわらず finalizer で一時 plan file を削除する。成功時に明示 cleanup した場合は二重削除を防ぐため finalizer を解除する。cleanup 完了前に postflight へ進まない。
+6. `explicit` の apply 後、または `none` の policy 分岐後に `bin/project-setup --preflight` を実行する（下記「preflight の評価」）。初回 provisioning 前の preflight は apply 前ゲートにしない。
 
 追加制約:
 
-- auto approve は、承認済み contract に宣言された file action / command action（network / host write を含む）を実行することへの PO の明示 opt-in である。
+- auto approve は、承認済み contract に宣言されたすべての file action を実行することへの PO の明示 opt-in である。コマンドは実行しない。
 - auto approve は対話 SKILL の承認分岐だけが参照する。`provision_runtime.py` に AskQuestion や manifest flag の強制ロジックを追加せず、既存の contract digest / target preimage / plan digest 検証を安全境界として維持する。
 - CI / 非対話 generate / quality gate は auto apply しない。
-- command action の途中失敗による部分変更は既存制約どおり rollback を保証しない。成功済み action・未実行 action・変更対象・復旧手順を報告する。
+- file action の途中失敗（書込み失敗など）による部分変更は rollback を保証しない。成功済み action・未実行 action・変更対象・復旧手順を報告する。
 
-### Phase 1.7: techstack 整合ゲート（contract declarative preflight）
+**preflight の評価**（`bin/project-setup --preflight`。`bin/quality-gate` も各段の前に実行する）: 承認済み `tech_contract.provisioning.preflight_checks` を generic に評価する。subprocess 禁止。
 
-承認済み `tech_contract.provisioning.preflight_checks` を generic に評価する。subprocess 禁止。
+- `executable-exists` は PATH 上の実行ファイルの有無、`path-exists` はファイルの有無を検査する。
+- `json-value-pattern` は契約が宣言した形式 pattern への `re.fullmatch` で値の形式を検査する（版の数値は持たない。版の充足は install / build のツールが担保する）。`json-key-present` は JSON の最上位キーの有無を検査する。
+- パッケージ系の kind（`installed-marker` / `absent-marker` / `state-digests` / `lockfile-present` / `lockfile-absent`）と `non-empty-workspace` は、雛形モードとともに廃止した（書くと `validate` が拒否する）。
+- exit 0 → PASS。exit 2 → preflight 違反、または manifest 破損 / schema 不正。
 
-```bash
-python3 .cursor/skills/agentic-workflow-foundation/scripts/check_tech_stack_conformance.py
-```
+### Phase 1.7: 廃止
 
-- `installed-marker` は marker path の存在に加え、closed `validation`（`json-field` / `executable-file`）で内容を意味検証する。`covers_packages` は schema が `required_packages` と exact cover することを検証する。
-- `state-digests` は apply 後記録 digest と現 digest の比較。`json-value-pattern` は契約が宣言した形式 pattern への `re.fullmatch` で値の形式を検査する（版の数値は持たない。版の充足は install / build のツールが担保する）。
-- exit 0 → PASS。exit 1 → preflight 違反。exit 2 → manifest 破損 / schema 不正。
+旧 `check_tech_stack_conformance.py` は `bin/project-setup --preflight` と同じ評価を行う重複だったため削除した。preflight は Phase 1.68 の手順 6 で実行する。
 
 ### Phase 2: 生成
 
@@ -561,7 +551,7 @@ python3 .cursor/skills/agentic-workflow-foundation/scripts/run_resolved_engine.p
 
 以下を報告する。
 
-- Phase 1.7 の結果（techstack 整合ゲート）
+- Phase 1.68 の `bin/project-setup --preflight` の結果
 - Domain docs の本文は未充填（器のみ）であること。充填は domain-docs を単独で起動して行う旨を案内する
 - Phase 1.65 の結果（G-* の profile と gate_command の自動決定。段ごとの argv は実行時設定へ投影）
 - 生成/更新した出力ファイル一覧（generate.py の出力）
@@ -579,7 +569,7 @@ python3 .cursor/skills/agentic-workflow-foundation/scripts/run_resolved_engine.p
 - **unified design / root manifest overlay は foundation 側の `run_resolved_engine.py` で行う**。engine に foundation 固有の upstream / per-project 解決ロジックを追加しない。
 - **`project.*` は AskQuestion / 自動導出 / 固定値の3分類で確定し、`framework.accd_axes` は自動導出で確定する**。`framework.accd_axes` は開発型 / パイプライン型 / ドキュメント型では軽量実装を自動導出し、ACCD 軸ごとの AskQuestion は行わない。未確定で残った `[要確認]` は audit が WARN 扱い。
 - **`quality_gate` は承認済み `tech_contract.quality_gate` から投影する**。技術の一覧や workflow_pattern から段ごとの command を再導出したり、`package.json` の script を検出したりしない。公開入口は `bin/quality-gate`。
-- **wrapper スクリプト（`bin/`）は生成物であり直接編集しない**。変更は `templates/bin/*.template` を編集して再生成する。`.cursorignore` により AI のコンテキストから除外されるが、`templates/bin/` は SoT として編集可能。GitHub API と AI の Git network operation は `github_access` の選択 provider + HTTPS wrapper を前提とし、第2の provider / transport selector を追加しない。
+- **wrapper スクリプト（`bin/`）は生成物であり直接編集しない**。変更は `templates/bin/*.template` を編集して再生成する。`bin/` は AI がゲートの実行で読むため、`.cursorignore` で除外しない（管理ブロックにも入れない）。GitHub API と AI の Git network operation は `github_access` の選択 provider + HTTPS wrapper を前提とし、第2の provider / transport selector を追加しない。
 - 既存の `.gitignore` / `.cursorignore` の他の行を消さない（マーカーブロックのみ管理）。
 - 不要になった `agentic-session-management` は再作成しない。session 系出力は生成済み root manifest から生成する。
 - **`AGENTS.md` 出力仕様の変更（例: `Context Budget Protocol` 節の追加）は、本来 `templates/AGENTS.md.template` と、必要なら `manifest.yaml` を更新して再生成する対象である**。ただし PO が明示的に「`SKILL.md` 内部のみの修正」を指定した場合は、生成物（`AGENTS.md` / `templates/*` / `manifest.yaml`）を変更せず、要件と手順の文書化だけに留める。その場合 `SKILL.md` の記述と実出力の間に一時的な乖離が残ることを許容し、後続の再生成タスクで解消する。

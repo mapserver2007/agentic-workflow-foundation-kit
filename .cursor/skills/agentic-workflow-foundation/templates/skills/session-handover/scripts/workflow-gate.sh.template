@@ -3,10 +3,10 @@
 # workflow-orchestrator フェーズ境界ゲートの統一ディスパッチャー。
 # 仕様: docs/QUALITY_GATE.md §1.7（ワークフローゲートディスパッチャー）/ §3（フェーズ境界）
 # 用法: workflow-gate.sh <step1|step2|step2-report|step3|step4|step5|review-start|step6|adr|artifact|redispatch|maintenance-docs|archive> [args...]
-#   step1        = ①→② 調査→レポート境界（gate-artifact.py 拡張済み Step① schema）
+#   step1        = ①→② 調査→レポート境界（tracker 存在検査 G-STEP1-TRACKER-001 → gate-artifact.py 拡張済み Step① schema）
 #   step2        = ② 機械退出（追跡必須セクション充足。実装開始承認は扱わない）
 #   step2-report = ② レポート構造・envelope検査（必須10セクション充足）
-#   step3        = ③→④ 実装→検証（step3 envelope + base 一致 + 実差分）
+#   step3        = ③→④ 実装→検証（step3 envelope + kit 入口の .cursorignore 除外 + base 一致 + 実差分）
 #   step4        = ④ 実装→検証（profile selector: foundation=self / application=G-*）
 #   step5        = ④→⑤ 検証→PR（verification-gate.sh）
 #   review-start = 初回 Step⑤レビュー開始（prompt/session/PR/readback の fail-closed 境界）
@@ -15,12 +15,23 @@
 #   archive      = ⑥ 完了チェック6項目検査（archive-gate.sh）
 # exit: 0 = PASS / 1 = FAIL（要対応）/ 2 = 致命的エラー
 # 設計: tech stack 由来の値（argv・作業ツリー）はこのスクリプトに焼き込まない。
-#        bin/quality-gate が quality-gate.yaml から実行時に読む（ADR-0001）。
+#        bin/quality-gate が quality-gate.yaml から実行時に読む。
 set -u
 
 STEP="${1:-}"
 shift || true
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# kit の入口（ゲートの実行時に読むファイル）。session-start-gate.sh の同名の配列と同じ内容に保つ。
+KIT_ENTRY_PATHS=(
+  bin/quality-gate
+  bin/_quality-gate-run.py
+  bin/project-setup
+  bin/foundation-gate
+  quality-gate.yaml
+  manifest.yaml
+  .cursor/skills/session-handover/scripts/workflow-gate.sh
+  .cursor/skills/session-handover/scripts/gate-artifact.py
+)
 
 JSON_MODE=0
 EXPECT_FORMAT_VALUE=0
@@ -133,8 +144,49 @@ fi
 
 case "$STEP" in
   step1)
-    # ①→② 調査→レポート境界: gate-artifact.py（拡張済み Step① schema）
-    exec python3 "$SCRIPT_DIR/gate-artifact.py" "$@"
+    # ①→② 調査→レポート境界: 指定 campaign_id の tracker → gate-artifact.py（拡張済み Step① schema）
+    # 別 campaign の tracker では通過しない。ID は bind 済みならその値、未 bind なら [CONTEXT_SESSION] の値。
+    ROOT_DIR="$(cd "$SCRIPT_DIR/../../../.." && pwd)"
+    CAMPAIGN_ID=""
+    STEP1_ARGS=()
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --campaign-id)
+          if [[ $# -lt 2 ]]; then
+            CAMPAIGN_ID=""
+            shift
+          else
+            CAMPAIGN_ID="$2"
+            shift 2
+          fi
+          ;;
+        --campaign-id=*)
+          CAMPAIGN_ID="${1#--campaign-id=}"
+          shift
+          ;;
+        *)
+          STEP1_ARGS+=("$1")
+          shift
+          ;;
+      esac
+    done
+    if [[ ! "$CAMPAIGN_ID" =~ ^[A-Za-z0-9._-]+$ ]]; then
+      log "FAIL: [G-STEP1-TRACKER-001] campaign_id がありません。"
+      log "  用法: workflow-gate.sh step1 --campaign-id <id> <step1-envelope>"
+      log "  対処: handoff を選択して検証済み ID を bind した場合はその ID を、bind していない場合は [CONTEXT_SESSION] の campaign_id を渡してください。"
+      exit 1
+    fi
+    TRACKER_REL="{{project.tracking_artifact}}"
+    TRACKER_REL="${TRACKER_REL//\{campaign_id\}/$CAMPAIGN_ID}"
+    if [[ ! -f "$ROOT_DIR/$TRACKER_REL" ]]; then
+      log "FAIL: [G-STEP1-TRACKER-001] 追跡ドキュメント（${TRACKER_REL}）が存在しません。"
+      log "  対処: この campaign_id で tracker を作成し、framework.plan_required_sections の必須節を含む骨格を書いてから step1 を再実行してください。"
+      exit 1
+    fi
+    if [[ ${#STEP1_ARGS[@]} -eq 0 ]]; then
+      exec python3 "$SCRIPT_DIR/gate-artifact.py"
+    fi
+    exec python3 "$SCRIPT_DIR/gate-artifact.py" "${STEP1_ARGS[@]}"
     ;;
   step2)
     # ② 機械退出: 追跡ドキュメントの必須セクション充足を検査。PO承認は親 pre-dispatch の責務
@@ -313,6 +365,20 @@ PY
     run_logged python3 "$SCRIPT_DIR/gate-artifact.py" "$STEP3_ENV" --expect-step step3 --expect-status complete
     rc=$?
     [[ $rc -eq 0 ]] || exit "$rc"
+    # G-STEP3-CURSORIGNORE-001: Cursor のサンドボックスは .cursorignore の対象を読めないため、
+    # kit の入口が除外されるとゲートが動かなくなる。ブループリントの bin/ 除外などで起きる。
+    if [[ -f "$ROOT_DIR/.cursorignore" ]]; then
+      if ! IGNORED_ENTRIES="$(git -C "$ROOT_DIR" ls-files -c -o -i --exclude-from=.cursorignore -- "${KIT_ENTRY_PATHS[@]}" 2>/dev/null)"; then
+        log "FATAL: [G-STEP3-CURSORIGNORE-001] .cursorignore を git で評価できません（git リポジトリか確認してください）"
+        exit 2
+      fi
+      if [[ -n "$IGNORED_ENTRIES" ]]; then
+        log "FAIL: [G-STEP3-CURSORIGNORE-001] .cursorignore が kit の入口を除外しています。サンドボックスから読めなくなり、ゲートが動きません:"
+        while IFS= read -r entry; do log "  $entry"; done <<<"$IGNORED_ENTRIES"
+        log "  対処: .cursorignore から該当するパターンを外すか、対象を成果物だけに絞ってから step3 を再実行してください（例: bin/ ではなく /bin/<アプリ名>）。"
+        exit 1
+      fi
+    fi
     # Step③→④ 実差分検査: G-WRITE-SCOPE-BASE-001 + G-WRITE-SCOPE-DOMAIN-001
     run_logged python3 "$SCRIPT_DIR/gate-domain-write-scope.py" --report "$REPORT_FILE" --repo "$ROOT_DIR" --step3-envelope "$STEP3_ENV"
     exit $?
@@ -536,7 +602,7 @@ print(Path(__import__("sys").argv[1]).resolve())
         GEN_DEFINED=$?
         case "$GEN_DEFINED" in
           0)
-            # G-GEN は冪等性検査: gen の前後で作業ツリーの内容が変わらないこと（ADR-0001）。
+            # G-GEN は冪等性検査: gen の前後で作業ツリーの内容が変わらないこと。
             log "--- G-GEN: gen の前後で作業ツリーが変わらないこと（冪等性） ---"
             if ! GGEN_TREE="$(python3 "$QG_RUNNER" --root "$ROOT_DIR" --config "$QG_CONFIG" work-tree)"; then
               log "FATAL: G-GEN — quality-gate の作業ツリーを解決できません"

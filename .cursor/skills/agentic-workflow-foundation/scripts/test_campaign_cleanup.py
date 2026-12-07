@@ -404,7 +404,7 @@ def test_reread_markers_are_protected_for_current_and_deleted_for_others() -> No
 
 
 def test_tracker_nudge_marker() -> None:
-    """tracker-nudge マーカー（ADR-0003）は current campaign では保護し、他では削除する。"""
+    """tracker-nudge マーカーは current campaign では保護し、他では削除する。"""
     with tempfile.TemporaryDirectory(prefix="campaign-cleanup-nudge-") as tmp:
         root = Path(tmp)
         state(root, "S1", "C1")

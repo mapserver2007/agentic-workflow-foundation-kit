@@ -15,6 +15,7 @@
   3. どちらの場合も、`docs/architecture.md` の「技術ブループリントの適用」の値（プレースホルダの具体値、名前決定表）を、配置と命名の解決に使う。ファイル名や識別子の名前も、名前決定表の該当行を正とする。名前決定表が定める分け方（分割の単位）を、実装の都合で変えない。
 - **アーキテクチャの原則**: アーキテクチャ層の責務境界を守る
 - **エラーハンドリング**: 無視禁止。適切なドメインエラーを使い分ける
+- **`.cursorignore` と kit の入口**: kit の入口（`bin/` の wrapper、`quality-gate.yaml`、`manifest.yaml`、`.cursor/skills/`）を `.cursorignore` で除外しない。Cursor のサンドボックスは除外対象を読めず、ゲートが動かなくなる。ブループリントが `bin/` などの除外を求める場合は、成果物だけ（例: `/bin/<アプリ名>`）に絞る{{#if agent_workflow.gate_scripts}}。`workflow-gate.sh step3` が `G-STEP3-CURSORIGNORE-001` で検査する{{/if}}
 
 ## 3.2 コード実装
 

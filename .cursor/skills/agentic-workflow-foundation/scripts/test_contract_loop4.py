@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Step④ loop4: pin round-trip / preflight / merge / CLI E2E 回帰。"""
+"""Step④ loop4: pin round-trip / preflight / json-key-default / CLI E2E 回帰。"""
 from __future__ import annotations
 
 import json
@@ -30,14 +30,14 @@ def test_multiline_pin_roundtrip(root: Path, design: Path, fp: str) -> bool:
     contract = base_contract(fp, with_file_action=False)
     contract["provisioning"]["policy"] = "explicit"
     contract["runtime_materialization"]["actions"] = [{
-        "kind": "owned-text-render",
+        "kind": "create-if-missing",
         "target": "pnpm-workspace.yaml",
         "ownership": "project",
         "conflict_policy": "fail",
         "evidence_ref": "design §9",
         "content": "packages:\n  - \"apps/*\"\nallowBuilds:\n  esbuild: true\n",
     }, {
-        "kind": "owned-text-render",
+        "kind": "create-if-missing",
         "target": "tsconfig.json",
         "ownership": "project",
         "conflict_policy": "fail",
@@ -177,14 +177,14 @@ def test_preflight_no_side_effects(root: Path, design: Path, fp: str) -> bool:
     return True
 
 
-def test_nested_merge_preserves(root: Path) -> bool:
+def test_nested_default_preserves(root: Path) -> bool:
     pkg = root / "package.json"
     pkg.write_text(
-        '{"name":"old","scripts":{"dev":"keep","test":"old"},"extra":true}\n',
+        '{"name":"old","scripts":{"dev":"keep"},"extra":true}\n',
         encoding="utf-8",
     )
     action = {
-        "kind": "json-key-merge",
+        "kind": "json-key-default",
         "target": "package.json",
         "ownership": "project",
         "conflict_policy": "merge_owned",
@@ -197,49 +197,11 @@ def test_nested_merge_preserves(root: Path) -> bool:
     if data.get("scripts", {}).get("dev") != "keep" or data.get("extra") is not True:
         print("FAIL: nested keys not preserved", file=sys.stderr)
         return False
-    if data.get("name") != "new":
-        print("FAIL: owned name not updated", file=sys.stderr)
+    if data.get("name") != "old":
+        print("FAIL: existing owned name was overwritten", file=sys.stderr)
         return False
-    return True
-
-
-def test_command_writes_on_failure(root: Path, design: Path, fp: str) -> bool:
-    contract = base_contract(fp, with_file_action=False)
-    contract["provisioning"]["policy"] = "explicit"
-    contract["runtime_materialization"]["actions"] = [{
-        "kind": "create-if-missing",
-        "target": "go.mod",
-        "ownership": "project",
-        "conflict_policy": "fail",
-        "evidence_ref": "x",
-        "content": "module fail\n",
-    }]
-    contract["provisioning"]["command_actions"] = [{
-        "argv": ["false"],
-        "cwd": ".",
-        "effects": ["lockfile_write"],
-        "writes": ["partial.lock"],
-        "evidence_ref": "x",
-    }]
-    manifest = root / "manifest.yaml"
-    manifest.write_text("version: 1\nproject:\n  tech_stack_design_filename: TECH.md\n", encoding="utf-8")
-    tc.seal_contract(manifest, contract, tc.file_digest(manifest))
-    approved = tc.load_approved(manifest, design)
-    plan = rp.build_plan(approved, root)
-
-    def runner(_argv, cwd):
-        (cwd / "partial.lock").write_text("partial\n", encoding="utf-8")
-        return 1
-
-    code, report = rp.apply_plan(plan, approved, root, command_runner=runner)
-    if code != 1:
-        print("FAIL: command failure exit", code, report, file=sys.stderr)
-        return False
-    if "partial.lock" not in report.get("changed_targets", []):
-        print("FAIL: partial write not in changed_targets", report, file=sys.stderr)
-        return False
-    if report.get("completed") != ["go.mod"]:
-        print("FAIL: completed order wrong", report, file=sys.stderr)
+    if data.get("scripts", {}).get("test") != "echo ok":
+        print("FAIL: missing nested key not added", file=sys.stderr)
         return False
     return True
 
@@ -271,23 +233,6 @@ def test_cli_validate_apply(root: Path, design: Path, fp: str) -> bool:
     return True
 
 
-def test_materialize_readonly(root: Path, design: Path, fp: str) -> bool:
-    contract = base_contract(fp)
-    manifest = root / "manifest.yaml"
-    manifest.write_text("version: 1\nproject:\n  tech_stack_design_filename: TECH.md\n", encoding="utf-8")
-    tc.seal_contract(manifest, contract, tc.file_digest(manifest))
-    result = subprocess.run(
-        [sys.executable, str(HERE / "materialize_runtime.py"),
-         "--manifest", str(manifest), "--design-doc", str(design)],
-        capture_output=True,
-        text=True,
-    )
-    if result.returncode != 2:
-        print("FAIL: materialize without --check accepted", result.stderr, file=sys.stderr)
-        return False
-    return True
-
-
 def main() -> int:
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -299,10 +244,8 @@ def main() -> int:
             test_multiline_pin_roundtrip(root, design, fp),
             test_block_replacement(root, design, fp),
             test_preflight_no_side_effects(root, design, fp),
-            test_nested_merge_preserves(root),
-            test_command_writes_on_failure(root, design, fp),
+            test_nested_default_preserves(root),
             test_cli_validate_apply(root, design, fp),
-            test_materialize_readonly(root, design, fp),
         ]
         if not all(checks):
             return 1

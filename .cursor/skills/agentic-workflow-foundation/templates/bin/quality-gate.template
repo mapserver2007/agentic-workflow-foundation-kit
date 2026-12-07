@@ -5,7 +5,7 @@ set -u
 #
 # AI・docs・gate scripts は tech stack 固有コマンドを直接実行せず
 # 本 wrapper を経由する。段ごとの実体（argv）は生成時に埋め込まず、
-# 実行時に設定ファイルから読む（ADR-0001）。
+# 実行時に設定ファイルから読む。
 # 設定ファイル: quality-gate.yaml（承認済み tech_contract から生成する projection）。
 # 基盤保守コマンド（audit/check/scripts/self/generate）は bin/foundation-gate を使う。
 #

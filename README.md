@@ -12,7 +12,7 @@ AI エージェント（Cursor Agent など）を開発プロジェクトに組�
 | --- | --- |
 | Context / Meta | `AGENTS.md`、`CLAUDE.md`、`docs/AGENT_RUNBOOK.md`、`docs/QUALITY_GATE.md` |
 | Constraints | `.cursor/rules/00-init.mdc`、`01-critical-constraints.mdc`、`02-agent-conduct.mdc` |
-| Capabilities | `session-planning`、`session-handover`、`campaign-cleanup`、`domain-docs`、任意の `workflow-orchestrator`、`requirement-analysis`、`maintenance-docs-workflow`、`maintenance-gotchas-workflow`、`agent-code-review`、`agent-github-pr`、`agent-github-issue`、`cross-repository-knowledge-link`、`deep-thinking`、`agent-kaizen` |
+| Capabilities | `session-planning`、`session-handover`、`campaign-cleanup`、`domain-docs`、任意の `workflow-orchestrator`、`requirement-analysis`、`maintenance-docs-workflow`、`maintenance-gotchas-workflow`、`agent-code-review`、`agent-github-pr`、`agent-github-issue`、`cross-repository-knowledge-link`、`deep-thinking` |
 | Automation | `.cursor/hooks/*.sh`、`.cursor/hooks.json`、Git write guard、Context Budget Hooks（byte-count helper、progress emitter、review-start 追記 helper、compact 観測、会話ログ）、workflow / artifact / archive / review-start ゲート |
 | Project Docs (Meta) | `docs/AGENT_RUNBOOK.md`、`docs/QUALITY_GATE.md`、`docs/CONTEXT_BUDGET.md`、`docs/references/context-budget-internals.md`、`docs/DECISIONS.md`、`docs/GOTCHAS.md` |
 | Project Docs (Domain) | `docs/spec.md`、`docs/spec/`、`docs/architecture.md`、`docs/api.md`、`docs/data-models.md`、`docs/coding-standards.md`、`docs/workflows.md` |
@@ -23,7 +23,7 @@ AI エージェント（Cursor Agent など）を開発プロジェクトに組�
 | Cross-Repo | 任意の `.cursor/skills/cross-repository-knowledge-link/**`、`bin/cross-repo-sync-safe` |
 | Review Integration | 任意の `.coderabbit.yaml` と CodeRabbit path instructions |
 
-`docs/DECISIONS.md`、`docs/GOTCHAS.md`、Domain 層ドキュメント群（`docs/spec.md` 等）、スキル設定（`campaign-cleanup` / `workflow-orchestrator` / `deep-thinking` / `requirement-analysis` / `agent-kaizen` の `config.yaml` と `cross-repository-knowledge-link` の `config.json`）、`docs/agent-tasks/{reports,reviews,maintenance-docs}/.gitkeep` は、存在しない場合だけ初期生成する `seed` モードです。Domain 層ドキュメントの本文は、foundation の生成では埋めません（器だけを作ります）。Design Doc はプロジェクトごとに作られ、その都度 Domain docs を更新するため、`domain-docs` スキルを単独で起動し、`designs/docs/*.md` から使うファイルを PO が選んで埋めます。`.gitignore` と `.cursorignore` は既存内容を保持し、`marker_id: agentic-foundation` の管理ブロックだけを更新します。
+`docs/DECISIONS.md`、`docs/GOTCHAS.md`、Domain 層ドキュメント群（`docs/spec.md` 等）、スキル設定（`campaign-cleanup` / `workflow-orchestrator` / `deep-thinking` / `requirement-analysis` の `config.yaml` と `cross-repository-knowledge-link` の `config.json`）、`docs/agent-tasks/{reports,reviews,maintenance-docs}/.gitkeep` は、存在しない場合だけ初期生成する `seed` モードです。Domain 層ドキュメントの本文は、foundation の生成では埋めません（器だけを作ります）。Design Doc はプロジェクトごとに作られ、その都度 Domain docs を更新するため、`domain-docs` スキルを単独で起動し、`designs/docs/*.md` から使うファイルを PO が選んで埋めます。`.gitignore` と `.cursorignore` は既存内容を保持し、`marker_id: agentic-foundation` の管理ブロックだけを更新します。
 
 ## 現行アーキテクチャ
 
@@ -130,7 +130,7 @@ agentic-workflow-foundation-kit/
         │   │   │                             # agent-github-pr, agent-github-issue,
         │   │   │                             # workflow-orchestrator, requirement-analysis,
         │   │   │                             # maintenance-*-workflow, cross-repository-
-        │   │   │                             # knowledge-link, deep-thinking, agent-kaizen
+        │   │   │                             # knowledge-link, deep-thinking
         │   │   └── bin/                      # quality-gate, foundation-gate, project-setup,
         │   │                                 # provider auth helpers, github-*-safe,
         │   │                                 # cross-repo-sync-safe
@@ -149,14 +149,10 @@ agentic-workflow-foundation-kit/
         │       ├── contract_projection.py
         │       ├── provision_runtime.py
         │       ├── runtime_plan.py
-        │       ├── materialize_runtime.py
-        │       ├── check_tech_stack_conformance.py
         │       ├── validate_deep_thinking.py
         │       ├── validate_requirement_analysis.py
-        │       ├── validate_agent_kaizen.py
         │       ├── run_all_foundation_tests.py
         │       ├── yaml_emitter.py
-        │       ├── provision_fixture_runner.py
         │       ├── _contract_markers.py
         │       └── test_*.py
         ├── agentic-workflow-engine/          # ── キット本体（How）──
@@ -183,7 +179,7 @@ agentic-workflow-foundation-kit/
                                                # requirement-analysis, maintenance-*-workflow,
                                                # agent-code-review, agent-github-pr,
                                                # agent-github-issue, cross-repository-
-                                               # knowledge-link, deep-thinking, agent-kaizen
+                                               # knowledge-link, deep-thinking
 ```
 
 ## 主要スキル
@@ -212,7 +208,6 @@ agentic-workflow-foundation-kit/
 | [`agent-github-issue`](.cursor/skills/agent-github-issue/SKILL.md) | 選択 provider wrapper 経由の Issue 作成・読み取り |
 | [`cross-repository-knowledge-link`](.cursor/skills/cross-repository-knowledge-link/SKILL.md) | 登録済み関連リポジトリの docs / コード参照 |
 | [`deep-thinking`](.cursor/skills/deep-thinking/SKILL.md) | A/B 並列分析 + C 統合裁定による多角評価 |
-| [`agent-kaizen`](.cursor/skills/agent-kaizen/SKILL.md) | kit 内部の manifest→生成物チェーンの整合性検査（18 評価観点） |
 
 ## GitHub credential provider
 
@@ -235,12 +230,11 @@ seed / root `manifest.yaml` では、オプション機能の seed default が�
 | `agent_workflow.maintenance_gotchas.enabled` | `true` | `maintenance-gotchas-workflow` |
 | `deep_thinking.enabled` | `true` | `deep-thinking`（`config.yaml` + references） |
 | `cross_repo_knowledge.enabled` | `true` | `cross-repository-knowledge-link`、`bin/cross-repo-sync-safe` |
-| `agent_kaizen.enabled` | `true` | `agent-kaizen`（`SKILL.md` + `config.yaml` + references） |
 | `foundation.enabled` | `true` | `bin/foundation-gate`、`bin/project-setup` |
 
 `bin/_github-auth.sh` と `bin/_github-{app,keychain}-auth.sh` は、`code_review` / `github_pr` / `github_issue` / `cross_repo_knowledge` のいずれかが有効な場合に共通 backend として生成されます。
 
-> Phase 1.68 は承認済み `tech_contract.runtime_materialization.actions` を扱います。`materialize_runtime.py --check` は read-only の renderability 検査だけを行い、file action・install・lockfile 更新は `bin/project-setup --plan` で提示した計画を明示承認した後の `--apply` だけが実行します。`package.json` 等はアプリ所有ファイルであり `outputs[]` / audit の対象外です。
+> Phase 1.68 は承認済み `tech_contract.runtime_materialization.actions` を扱います。kit の provisioning は品質ゲートの入口（器）を作ることだけで、依存の install・lockfile 更新・ツールチェーンの導入は行いません（雛形モードは廃止しました）。`bin/project-setup --plan` は書込みをせず、描画と所有権の競合を検査して計画を提示します。入口の作成・追記は、その計画を明示承認した後の `--apply` だけが実行します。`Makefile` / `package.json` 等はアプリ所有ファイルであり `outputs[]` / audit の対象外です。
 
 ## 生成ワークフロー
 
@@ -255,11 +249,10 @@ Cursor では対象プロジェクトで「Agentic 基盤を生成して」「�
 7. **Phase 1.65**: 承認済み `tech_contract.quality_gate` を G-* と package script contract へ投影する
 8. **Phase 1.66**: `tech_contract.review.coderabbit` を CodeRabbit 設定へ投影する
 9. **Phase 1.67**: `tech_contract.domain_docs.resolved` を Domain 層ドキュメント入力へ投影する
-10. **Phase 1.68**: `materialize_runtime.py --check` で read-only 検査し、必要な書込みは明示承認付き `project-setup --apply` で行う
-11. **Phase 1.7**: 承認済み契約の declarative preflight と実リポジトリの整合をチェックする
-12. **Phase 2**: 一時 resolved skill-dir から基盤ファイル群を生成する
-13. **Phase 3**: 冪等性、required sections、deep-thinking / requirement-analysis / agent-kaizen の静的契約、`agent_workflow` 有効時の Worker Contract を監査する
-14. **Phase 4**: 確定値、生成物、ゲート結果を報告する（Domain 層本文は未充填で、`domain-docs` を単独で起動して埋める旨を案内する）
+10. **Phase 1.68**: `project-setup --plan` で計画を検査・提示し、必要な書込みは明示承認付き `project-setup --apply` で行い、`project-setup --preflight` で承認済み契約の declarative preflight と実リポジトリの整合を確認する（旧 Phase 1.7 はここへ統合した）
+11. **Phase 2**: 一時 resolved skill-dir から基盤ファイル群を生成する
+12. **Phase 3**: 冪等性、required sections、deep-thinking / requirement-analysis の静的契約、`agent_workflow` 有効時の Worker Contract を監査する
+13. **Phase 4**: 確定値、生成物、ゲート結果を報告する（Domain 層本文は未充填で、`domain-docs` を単独で起動して埋める旨を案内する）
 
 ## 適用済みアプリへの kit 更新
 
@@ -302,7 +295,7 @@ validator も同じ一時 work root を検査します。`--root-manifest` は�
 fetch 前に拒否し、アプリの `manifest.yaml` は上書きしません。
 
 対象アプリ直下に `manifest.yaml` が無く、`--root-manifest` も未指定のときは、上の生成・検証を行わず、
-plan が `scope: kit_body_only` になります（ADR-0001）。この plan は
+plan が `scope: kit_body_only` になります。この plan は
 **kit 本体のミラー同期とホスト個人スキルの配置だけ**を行い、render / marker、`mode: split` の出力、
 lock、適用後の `check` と quality gate は対象外です。plan の `warnings` に警告が出ますが plan は止まらないため、
 承認の前に内容を確認してください。生成成果物も更新するときは `manifest.yaml` を置いて `plan` をやり直します。
@@ -381,15 +374,12 @@ python3 .cursor/skills/agentic-workflow-foundation/scripts/resolve_domain_docs.p
 python3 .cursor/skills/agentic-workflow-foundation/scripts/domain_docs_apply.py state --design-doc designs/docs/<選んだファイル>.md
 python3 .cursor/skills/agentic-workflow-foundation/scripts/domain_docs_apply.py apply --check   # action が update のときは --refresh も付ける
 
-# runtime action の read-only renderability 検査
-python3 .cursor/skills/agentic-workflow-foundation/scripts/materialize_runtime.py --check
-
-# runtime / dependency 変更計画の提示と明示承認後の適用
+# runtime / dependency 変更計画の提示（描画と所有権の競合も検査）と明示承認後の適用
 bin/project-setup --plan
 bin/project-setup --apply --plan-file <plan.json> --approve-plan <plan_digest>
 
-# tech stack policy と実リポジトリの整合確認
-python3 .cursor/skills/agentic-workflow-foundation/scripts/check_tech_stack_conformance.py
+# 承認済み契約の preflight と実リポジトリの整合確認
+bin/project-setup --preflight
 
 # 生成
 python3 .cursor/skills/agentic-workflow-foundation/scripts/run_resolved_engine.py generate
@@ -430,7 +420,6 @@ bin/quality-gate verify
 | Optional Agent Workflow | `docs/agent-tasks/agent-workflow/**`、`docs/agent-tasks/README.md`、`docs/agent-tasks/{reports,maintenance-docs}/`、`.cursor/skills/workflow-orchestrator/**`、`.cursor/skills/requirement-analysis/**`、任意の `.cursor/skills/maintenance-{docs,gotchas}-workflow/**`、`.cursor/skills/session-handover/scripts/` の `workflow-gate.sh`、`review-start-gate.sh`、`archive-gate.sh`、`gate-report.py`、`domain_doc_scope.py`、`gate-domain-write-scope.py`、`gate-test.py`、`gate-adr.py`、`gate-artifact.py`、`gate-redispatch.py`、`gate-maintenance-docs.py` |
 | Optional Deep Thinking | `.cursor/skills/deep-thinking/SKILL.md`、`.cursor/skills/deep-thinking/config.yaml`、`.cursor/skills/deep-thinking/README.md`、`.cursor/skills/deep-thinking/references/**` |
 | Optional Cross-Repo | `.cursor/skills/cross-repository-knowledge-link/**`、`bin/cross-repo-sync-safe` |
-| Optional Agent Kaizen | `.cursor/skills/agent-kaizen/SKILL.md`、`.cursor/skills/agent-kaizen/config.yaml`、`.cursor/skills/agent-kaizen/references/**` |
 | Ignore Blocks | `.gitignore`、`.cursorignore` |
 
 出力条件:
@@ -450,7 +439,6 @@ bin/quality-gate verify
 - `.cursor/skills/maintenance-gotchas-workflow/**` — `agent_workflow.maintenance_gotchas.enabled: true` の場合のみ
 - `.cursor/skills/deep-thinking/**` — `deep_thinking.enabled: true` の場合のみ
 - `.cursor/skills/cross-repository-knowledge-link/**` と `bin/cross-repo-sync-safe` — `cross_repo_knowledge.enabled: true` の場合のみ
-- `.cursor/skills/agent-kaizen/**` — `agent_kaizen.enabled: true` の場合のみ
 
 Domain 層ドキュメント（`docs/spec.md` 等）は `seed` モードで初回のみ生成し、以降は PO が内容を充実させます。本文は `domain-docs` を単独で起動して埋めます。fill は器のままの節だけを埋め、update（別の Design Doc の選択、Design Doc の変更など）は承認を得て既存本文とマージします。スキル設定の `config.yaml` / `config.json` も `seed` です。
 
@@ -462,7 +450,7 @@ Domain 層ドキュメント（`docs/spec.md` 等）は `seed` モードで初�
 | --- | --- | --- |
 | 1. Context | 目的・判断基準・運用入口 | `AGENTS.md`、`CLAUDE.md`、`docs/*` |
 | 2. Constraints | 常時適用される制約 | `.cursor/rules/*.mdc` |
-| 3. Capabilities | 必要時に呼び出す専門手順 | `session-*`、`campaign-cleanup`、`domain-docs`、`workflow-orchestrator`、`requirement-analysis`、`maintenance-*-workflow`、GitHub 連携、`cross-repository-knowledge-link`、`deep-thinking`、`agent-kaizen` |
+| 3. Capabilities | 必要時に呼び出す専門手順 | `session-*`、`campaign-cleanup`、`domain-docs`、`workflow-orchestrator`、`requirement-analysis`、`maintenance-*-workflow`、GitHub 連携、`cross-repository-knowledge-link`、`deep-thinking` |
 | 4. Automation | ツール実行前後・セッション境界の自動処理 | `.cursor/hooks/*`、`.cursor/hooks.json` |
 | 5. Delegation | 子エージェントへの委譲 | 本キットでは生成しない。Cursor 組み込み Subagent を利用する |
 

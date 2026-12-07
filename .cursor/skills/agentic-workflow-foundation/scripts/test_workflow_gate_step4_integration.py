@@ -69,7 +69,7 @@ def _stage_gate(tmp: Path, profile: str = "foundation", *, gen_defined: bool = T
         encoding="utf-8",
     )
     if profile == "application":
-        # G-GEN は bin/_quality-gate-run.py と設定を実行時に読む（ADR-0001）
+        # G-GEN は bin/_quality-gate-run.py と設定を実行時に読む
         (tmp / "bin").mkdir(exist_ok=True)
         shutil.copy2(ROOT / "bin" / "_quality-gate-run.py", tmp / "bin" / "_quality-gate-run.py")
         _write_quality_gate_config(tmp, gen_defined=gen_defined)
@@ -455,7 +455,7 @@ def _repo_state(tmp: Path) -> Tuple[str, bytes, str]:
 
 
 def test_g_gen_idempotence_from_outside_cwd() -> None:
-    """G-GEN は gen の前後で作業ツリーが変わらないことを検査する（ADR-0001）。"""
+    """G-GEN は gen の前後で作業ツリーが変わらないことを検査する。"""
     cases = (
         # name, expected exit, gen を変化させるか, gen を定義するか, git の add を失敗させるか
         ("idempotent", 0, False, True, False),

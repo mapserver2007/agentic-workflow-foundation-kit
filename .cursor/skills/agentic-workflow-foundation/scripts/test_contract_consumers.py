@@ -208,7 +208,7 @@ def main() -> int:
         if project(web_manifest) or project(go_manifest):
             return 1
         web_output, go_output = web_manifest.read_text(encoding="utf-8"), go_manifest.read_text(encoding="utf-8")
-        # 旧 root projection（*_cmd / gen_artifact_paths）は消え、段ごとの argv は root へ書かれない（ADR-0001）
+        # 旧 root projection（*_cmd / gen_artifact_paths）は消え、段ごとの argv は root へ書かれない
         for label, output in (("Web", web_output), ("Go", go_output)):
             for stale in ("gen_cmd:", "build_cmd:", "lint_cmd:", "test_cmd:", "gen_artifact_paths:"):
                 if stale in output.split("tech_contract:", 1)[0]:

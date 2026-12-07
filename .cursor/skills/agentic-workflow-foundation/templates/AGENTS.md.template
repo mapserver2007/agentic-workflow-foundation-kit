@@ -131,8 +131,8 @@ G-* は「入口（`bin/quality-gate <段>`）・実体（段ごとの argv。`q
 
 1. `AGENTS.md`（本ファイル）を読み、Workflow Pattern / Documentation Naming Convention / Boundaries を確認
 2. セッション開始ゲート（[`.cursor/skills/session-handover/scripts/session-start-gate.sh`](.cursor/skills/session-handover/scripts/session-start-gate.sh)）を実行し、handoff 未消費 / 追跡ドキュメントの停滞{{#if agent_workflow.enabled}} / archive 可能な reports の取り残し（exit 1） / reports の mtime 停滞（WARN）<!-- contract: session-start-checks-archivable-reports -->{{/if}}を確認（`docs/QUALITY_GATE.md §1.5`）
-3. `session-bootstrap.sh` が state に設定した `campaign_id` を確認し、追跡ドキュメント（`{{project.tracking_artifact}}`）をその ID から解決して読む。tracker の欠落だけで `session_id` を使った別キャンペーン判定をしない
-4. 解決した追跡ドキュメントが無い場合は、`campaign_id` を変えず、必須節（`manifest.yaml > framework.plan_required_sections`）を含む簡潔な骨格をその campaign 用に作成する
+3. セッション開始時に注入される `[CONTEXT_SESSION]`（`session-bootstrap.sh`）の `campaign_id` を確認する。注入が仮 ID（handoff 選択後に bind する）のときは、選択した handoff の検証済み `campaign_id` を state に bind した場合だけ、その ID で追跡ドキュメント（`{{project.tracking_artifact}}`）を解決する。bind しない場合は注入された ID を使う。`.cursor/.session/` の state は AI のサンドボックスから読めないため、直接読まない。tracker の欠落だけで `session_id` を使った別キャンペーン判定をしない
+4. 解決した追跡ドキュメントが無い場合は、その ID を変えず、必須節（`manifest.yaml > framework.plan_required_sections`）を含む簡潔な骨格を {{#if agent_workflow.enabled}}Step ① の冒頭（worker dispatch より前）{{else}}作業開始前{{/if}}でその campaign 用に作成する。仮 ID のまま骨格を作らない{{#if agent_workflow.gate_scripts}}。`workflow-gate.sh step1 --campaign-id <その ID>` は、その ID の tracker だけを検査する{{/if}}
 {{#if agent_workflow.enabled}}5. `docs/agent-tasks/reports/`（archives/ 除く）を一覧し、進行中タスクレポートがあれば読む
 6. タスクに応じて `Documentation Navigation` の参照順序に従い docs を読む
 7. ソースコード調査はドキュメント把握後に開始する
@@ -142,7 +142,7 @@ G-* は「入口（`bin/quality-gate <段>`）・実体（段ごとの argv。`q
 
 ### 作業中の更新
 
-- 判断・承認・制約の追加・重要な発見が出たら、同じターンで追跡ドキュメントの `## 現在の状況` を更新し、`updated_at` を書き換える（compact 後に、この節と直近のやり取りが本文として注入される）
+- 判断・承認・制約の追加・重要な発見が出たら、同じターンで追跡ドキュメントの `## 現在の状況` を更新し、`updated_at` を書き換える（compact 後に、この節と直近のやり取りが本文として注入される）。`updated_at` の値は `date -u +%Y-%m-%dT%H:%M:%SZ` の出力を書き、推測で書かない
 
 ### セッション終了
 
@@ -162,7 +162,7 @@ G-* は「入口（`bin/quality-gate <段>`）・実体（段ごとの argv。`q
 
 `Context Budget Protocol` は統一設計書の正式見出しではなく、「追跡ドキュメント / 検証ゲート / 再開プロトコル」、コンテキストの即時外部化、コンテキスト保護、Context/Session/State SoT を本基盤向けに束ねた運用名である。
 
-RED / YELLOW / CHECKPOINT の自動警告と、新規チャットへの誘導は行わない（ADR-0003）。compact が起きても、同じチャットで作業を続ける。ユーザー操作・失敗モード・handoff パス規約は [`docs/CONTEXT_BUDGET.md`](docs/CONTEXT_BUDGET.md) を SoT とし、固定値・Hook 技術詳細は [`.cursor/hooks/README.md`](.cursor/hooks/README.md) を参照する。
+RED / YELLOW / CHECKPOINT の自動警告と、新規チャットへの誘導は行わない。compact が起きても、同じチャットで作業を続ける。ユーザー操作・失敗モード・handoff パス規約は [`docs/CONTEXT_BUDGET.md`](docs/CONTEXT_BUDGET.md) を SoT とし、固定値・Hook 技術詳細は [`.cursor/hooks/README.md`](.cursor/hooks/README.md) を参照する。
 
 - **再注入**: compact 直後の最初の親ツール呼び出しで、Hook（`session-compact-reread.sh`）が追跡ドキュメントの「現在の状況」と直近のやり取りを `additional_context` として渡す。内容を確認し、実際の作業と食い違っていれば更新する
 - **催促**: 追跡ドキュメントの「現在の状況」が一定時間更新されないと、Hook（`session-tracker-nudge.sh`）が `additional_context` で更新を促す。判断・承認・制約・重要な発見のたびに、催促を待たずに更新する（Session Protocol の「作業中の更新」）
@@ -219,10 +219,6 @@ RED / YELLOW / CHECKPOINT の自動警告と、新規チャットへの誘導は
 {{#if deep_thinking.enabled}}
 ### 多角評価（deep_thinking 有効時）
 - **`.cursor/skills/deep-thinking/SKILL.md`**: 内部で A/B 並列分析 + C 統合裁定を行い、通常のチャット返答と同じ体裁で応答する多角評価スキル
-{{/if}}
-{{#if agent_kaizen.enabled}}
-### 整合性検査（agent_kaizen 有効時）
-- **`.cursor/skills/agent-kaizen/SKILL.md`**: kit 内部の manifest→生成物チェーンの整合性を 18 評価観点で検査し、defect を `.cursor/plans/` に出力する読み取り専用スキル
 {{/if}}
 
 ### Domain 層（このリポ固有の業務・実装 / kebab-case）

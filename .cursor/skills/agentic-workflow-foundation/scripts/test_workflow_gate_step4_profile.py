@@ -79,7 +79,7 @@ def _stage_gate_tree(tmp: Path, profile: str) -> Path:
     gate.write_text(text, encoding="utf-8")
     gate.chmod(0o755)
     if profile == "application":
-        # G-GEN は bin/_quality-gate-run.py と設定を実行時に読む（ADR-0001）。段の実行は stub が担う。
+        # G-GEN は bin/_quality-gate-run.py と設定を実行時に読む。段の実行は stub が担う。
         shutil.copy2(ROOT / "bin" / "_quality-gate-run.py", bin_dir / "_quality-gate-run.py")
         config = tmp / "quality-gate.yaml"
         config.parent.mkdir(parents=True, exist_ok=True)
@@ -198,7 +198,7 @@ def test_application_template_always_runs_gen() -> None:
     # gen が application profile で実行される契約は、下の gen コマンド行と GEN_DIRTY 不在で担保する。
     assert "GEN_DIRTY" not in content
     assert '"$ROOT_DIR/bin/quality-gate" gen' in content
-    # ADR-0001: 生成物のパスはスクリプトへ埋め込まない（G-GEN は冪等性検査）
+    # 生成物のパスはスクリプトへ埋め込まない（G-GEN は冪等性検査）
     assert "GEN_PATHS" not in content
     assert "gen_artifact_paths" not in content
 

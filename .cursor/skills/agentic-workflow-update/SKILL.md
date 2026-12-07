@@ -33,7 +33,7 @@ cloneとの直接比較でミラー同期し、生成成果物を反映する更
   `--root-manifest` で明示したパスの欠落は `KU-OVERLAY-001` / exit 2で停止する。
 - 対象アプリ直下に `manifest.yaml` が無く、`--root-manifest` も未指定のときだけ、plan は `scope: kit_body_only`（kit本体のみ）になる。
   kit本体のミラー同期とホスト個人スキルの配置だけを行い、生成成果物、`mode: split` の出力、lock、適用後の `check`、quality gate は対象外とする
-  （ADR-0001）。manifest がある場合の挙動は変わらない（`scope: full`）。
+  。manifest がある場合の挙動は変わらない（`scope: full`）。
 - 承認前に対象アプリへ書き込まない。
 - kit本体（`KIT_BODY_ROOTS`: foundation / engine / technology-stack-unified-design / upstream design docs 2本）は、
   kit cloneとの直接比較でミラー同期する。cloneに無いファイルは削除対象になる。
@@ -154,7 +154,7 @@ host配置などが例外で失敗した場合は、アプリと host を適用�
 
 ## manifest.yaml が無いアプリ（kit 本体のみ）
 
-kit本体（foundation / engine など）の最新同期は、root `manifest.yaml` を必要としない（ADR-0001）。
+kit本体（foundation / engine など）の最新同期は、root `manifest.yaml` を必要としない。
 `--root-manifest` を指定せず、アプリ直下に `manifest.yaml` が存在しない（壊れた symlink も存在とみなす）ときだけ、
 `plan` は clone との直接比較だけで plan を作る（`scope: kit_body_only`）。
 

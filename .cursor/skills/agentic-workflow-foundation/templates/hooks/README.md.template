@@ -19,8 +19,8 @@ Cursor の [Hooks](https://cursor.com/docs/hooks) 機能で利用するスクリ
 | [session-response-tracker.sh](session-response-tracker.sh) | `afterAgentResponse` / `afterAgentThought` | AI 応答 / thinking テキストの先頭 1000 bytes を `{session_id}.turns.jsonl` に追記するゼロコスト会話ログ | Observation | fail_open |
 | [session-progress-emitter.sh](session-progress-emitter.sh) | `beforeSubmitPrompt` / `afterAgentThought` / `afterAgentResponse` / `afterShellExecution` / `subagentStart` / `subagentStop` | 構造化されたセッション観測イベントを `{session_id}.progress.jsonl` に追記する | Observation | fail_open |
 | [session-compact-observer.sh](session-compact-observer.sh) | `preCompact` | compact 直前の token% を state に記録し、state.campaign_id の tracker を参照して `compact-events.jsonl` に観測データを追記し、`pending-reread` マーカー（親セッションの compact のときだけ）を書き、包括的構造化スナップショット（tracker の「現在の状況」ブロック + progress.jsonl の直近のやり取り + state）を自動退避する。tracker が無ければ、manifest の `framework.plan_required_sections` から必須節の骨格を生成する | Observation | fail_open |
-| [session-compact-reread.sh](session-compact-reread.sh) | `postToolUse` / `postToolUseFailure` / `stop` | compact 直後の最初の親ツール呼び出しで `additional_context` により、tracker の「現在の状況」ブロックと `progress.jsonl` の直近のやり取り（ユーザー入力 5 件・応答 3 件、合計 8KB まで）を本文として AI に渡す（`pending-reread` を rename して消費。鮮度は `updated_at` と compact 時刻の差で 1 行にして示す）。tracker が旧形式（「現在の状況」が無い・プレースホルダのみ）なら、従来どおり tracker の Read を指示する後退経路に入り、Read を確認して `compact-reread-outcomes.jsonl` に結果を記録し、`stop` で未確認の分を確定する（初回は次ターンへ 1 回だけ再差し込みを予約）。subagent 内のイベントは対象外。注入文の末尾には「「## 現在の状況」が実際の作業と食い違っていれば更新し `updated_at` を書き換えよ」の更新指示を付ける（合計上限での切り詰めの後に付けるため消えない）。compact を警告や新規チャット誘導の契機にしない（ADR-0003） | Advisory (additional_context) | fail_open |
-| [session-tracker-nudge.sh](session-tracker-nudge.sh) | `postToolUse` | 親のツール呼び出しで、tracker の `## 現在の状況` の `updated_at`（取れなければ mtime）が {{framework.budget_thresholds.tracker_nudge_stale_minutes}} 分以上前なら、`additional_context` で更新を促す（再催促の間隔 {{framework.budget_thresholds.tracker_nudge_interval_minutes}} 分）。`{session_id}.tracker-nudge` マーカーに「次に判定してよい時刻」を持ち、時刻前は `jq` を起動せずに `{}` を返す。compact 直後の状況注入が進行中（`pending-reread` / `reread-inflight`）のときは重ねない。画面に見える新しいターンは作らない（ADR-0003） | Advisory (additional_context) | fail_open |
+| [session-compact-reread.sh](session-compact-reread.sh) | `postToolUse` / `postToolUseFailure` / `stop` | compact 直後の最初の親ツール呼び出しで `additional_context` により、tracker の「現在の状況」ブロックと `progress.jsonl` の直近のやり取り（ユーザー入力 5 件・応答 3 件、合計 8KB まで）を本文として AI に渡す（`pending-reread` を rename して消費。鮮度は `updated_at` と compact 時刻の差で 1 行にして示す）。tracker が旧形式（「現在の状況」が無い・プレースホルダのみ）なら、従来どおり tracker の Read を指示する後退経路に入り、Read を確認して `compact-reread-outcomes.jsonl` に結果を記録し、`stop` で未確認の分を確定する（初回は次ターンへ 1 回だけ再差し込みを予約）。subagent 内のイベントは対象外。注入文の末尾には「「## 現在の状況」が実際の作業と食い違っていれば更新し `updated_at` を書き換えよ」の更新指示を付ける（合計上限での切り詰めの後に付けるため消えない）。compact を警告や新規チャット誘導の契機にしない | Advisory (additional_context) | fail_open |
+| [session-tracker-nudge.sh](session-tracker-nudge.sh) | `postToolUse` | 親のツール呼び出しで、tracker の `## 現在の状況` の `updated_at`（取れなければ mtime）が {{framework.budget_thresholds.tracker_nudge_stale_minutes}} 分以上前なら、`additional_context` で更新を促す（再催促の間隔 {{framework.budget_thresholds.tracker_nudge_interval_minutes}} 分）。`{session_id}.tracker-nudge` マーカーに「次に判定してよい時刻」を持ち、時刻前は `jq` を起動せずに `{}` を返す。compact 直後の状況注入が進行中（`pending-reread` / `reread-inflight`）のときは重ねない。画面に見える新しいターンは作らない | Advisory (additional_context) | fail_open |
 
 ## 明示実行 helper（Hook ではない）
 
@@ -33,7 +33,7 @@ Cursor の [Hooks](https://cursor.com/docs/hooks) 機能で利用するスクリ
 
 `session-byte-count.sh` は `hooks.json` に登録しない。source 時に stdin を消費せず、出力・`exit`・shell option 変更を行わない。`session_byte_count TEXT` は byte 数を stdout へ返し、`session_byte_prefix MAX_BYTES TEXT` / `session_byte_suffix MAX_BYTES TEXT` は UTF-8 code point の途中で切断せず上限以下の文字列を返す。成功は return 0、引数不正または不正 UTF-8 は return 2、実行時依存の欠落は return 127 とする。観測 Hook は helper の失敗時に fail-open、`session-progress-append.sh` は fail-closed で停止する。
 
-> `stop` Hook に登録されるのは `session-compact-reread.sh`（後退経路の inflight 確定）だけである。RED / YELLOW / CHECKPOINT の判定を行う stop Hook は廃止した（ADR-0003）。同一チャットで作業を続け、新規チャットへの移行はユーザーが手動で行う場合だけとする。
+> `stop` Hook に登録されるのは `session-compact-reread.sh`（後退経路の inflight 確定）だけである。RED / YELLOW / CHECKPOINT の判定を行う stop Hook は廃止した。同一チャットで作業を続け、新規チャットへの移行はユーザーが手動で行う場合だけとする。
 
 ## 仕組みの全体像
 
@@ -101,7 +101,7 @@ Context Budget の byte フィールドはすべて UTF-8 byte-count で記録�
 
 ## tracker 書き込み催促
 
-RED / YELLOW / CHECKPOINT の判定と、stop の `followup_message` による新規チャットへの誘導は行わない（ADR-0003）。`prompt_count` / `shell_bytes` / `compact_count` は compact でリセットされないため、一部を残すと長い同一チャットでいずれ「新規チャットへ」が戻るからである。劣化の観測は `compact-events.jsonl` と `compact-reread-outcomes.jsonl` で続ける。
+RED / YELLOW / CHECKPOINT の判定と、stop の `followup_message` による新規チャットへの誘導は行わない。`prompt_count` / `shell_bytes` / `compact_count` は compact でリセットされないため、一部を残すと長い同一チャットでいずれ「新規チャットへ」が戻るからである。劣化の観測は `compact-events.jsonl` と `compact-reread-outcomes.jsonl` で続ける。
 
 代わりに、追跡ドキュメント（tracker）の `## 現在の状況` をモデルが更新し続けるよう、`postToolUse` の `additional_context`（進行中ターンへの差し込み。画面に見える新ターンを作らない）で催促する。
 
@@ -112,11 +112,13 @@ RED / YELLOW / CHECKPOINT の判定と、stop の `followup_message` による�
 
 催促の値（{{framework.budget_thresholds.tracker_nudge_stale_minutes}} 分 / {{framework.budget_thresholds.tracker_nudge_interval_minutes}} 分）は暫定で、`stale_minutes` の実測で見直す（値の調整は ADR 不要）。
 
+AI は時計を持たずに `updated_at` を書くため、催促と注入の 2 つの Hook は、tracker の mtime（実際の書込み時刻）より後の `updated_at` を mtime で頭打ちにして判定する。未来の値で催促が止まったり、古い状況が「compact 直前」と表示されたりするのを防ぐためである。頭打ちにしたときは、催促文と鮮度の行にその旨を書く。更新指示には `date -u +%Y-%m-%dT%H:%M:%SZ` の出力を書くよう添える。
+
 `session-tracker-nudge.sh` は全ツール呼び出しで走るため、速い経路を持つ。`{session_id}.tracker-nudge` マーカーに「次に判定してよい時刻（UNIX 秒）」を 1 行で書き、時刻前なら `jq` を起動せずに `{}` を返す。催促したときは「現在 + 再催促間隔」、tracker が新しいときは「更新時刻 + 催促までの分数」、campaign や tracker が無い・compact 直後の注入が進行中のときは「現在 + 60 秒」を書く。subagent 内のイベントと別セッションのイベントは対象外。
 
 ### compact 直後の状況注入（pending-reread パターン）
 
-ターンの途中で compact 前の状況を本文として差し込み、同じチャットで作業を続けさせる（ADR-0002 / ADR-0003）。compact は警告や新規チャット誘導の契機にしない。
+ターンの途中で compact 前の状況を本文として差し込み、同じチャットで作業を続けさせる。compact は警告や新規チャット誘導の契機にしない。
 
 1. `session-compact-observer.sh` が preCompact 発火時に `{session_id}.pending-reread` を書く（`parent_agent_id` がある subagent の compact、または入力の `session_id` が `CTX_BUDGET_SESSION_ID` と異なる場合は書かない。使用率は使わない）
 2. `session-compact-reread.sh`（postToolUse / postToolUseFailure）が最初の**親**ツール呼び出しで、`additional_context` に次を渡す。親かどうかは `parent_agent_id` / `parent_tool_call_id` が空であることだけで判定する
@@ -199,7 +201,7 @@ RED / YELLOW / CHECKPOINT の判定と、stop の `followup_message` による�
 変更は kit 本体の seed を更新し、kit updater（`agentic-workflow-update`）の plan → 計画全体承認 → apply で再生成する。Hook スクリプトを直接編集しない。
 {{/if}}
 
-警告閾値（compact の token% / proxy / thrashing）は ADR-0003 で撤去した。現行の固定値は次のとおり。
+警告閾値（compact の token% / proxy / thrashing）は撤去した。現行の固定値は次のとおり。
 
 | キー | 値 | 参照元 |
 |---|---|---|

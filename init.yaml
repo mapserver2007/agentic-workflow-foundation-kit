@@ -31,7 +31,7 @@ tech_contract:
 # Phase 1.68 provisioning の対話承認ポリシー（PO 明示の opt-in）。
 # auto_approve: true は plan 検証後の AskQuestion だけを省略する。
 # --approve-plan の digest 検証は維持し、承認済み tech_contract に宣言された
-# file / command action（network / host write を含む）を実行する。
+# 宣言されたすべての file action を実行する。コマンドは実行しない。
 # sealed tech_contract.provisioning.preflight_checks とは別の対話ポリシー。
 provisioning:
   auto_approve: true
@@ -81,7 +81,7 @@ github_access:
 gen:
   # 生成する skills の選択（PO 明示の設定）。キーは生成される skill のディレクトリ名。
   # - gen / gen.skills を書かない場合、root manifest.yaml の feature フラグには触れない。
-  # - gen.skills を書いた場合は、下記 10 項目すべての SoT になる。省略したキーは true。
+  # - gen.skills を書いた場合は、下記 9 項目すべての SoT になる。省略したキーは true。
   # - true / false のみ指定できる。未知のキーはエラー。
   # - session-planning / session-handover / campaign-cleanup / domain-docs は
   #   常時生成のため指定できない（指定するとエラー）。
@@ -99,5 +99,4 @@ gen:
     maintenance-gotchas-workflow: true
     requirement-analysis: true
     deep-thinking: true
-    agent-kaizen: false
     cross-repository-knowledge-link: true

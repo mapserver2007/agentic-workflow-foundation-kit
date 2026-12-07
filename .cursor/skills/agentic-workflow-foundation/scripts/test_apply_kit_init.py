@@ -306,8 +306,6 @@ requirement_analysis:
     normalize: "composer-2.5-fast"
 deep_thinking:
   enabled: true
-agent_kaizen:
-  enabled: true
 cross_repo_knowledge:
   enabled: true
   clone_base_path: "/tmp/cross-repo-knowledge"
@@ -317,7 +315,7 @@ cross_repo_knowledge:
 MANIFEST_WITH_FEATURES_PARTLY_OFF = MANIFEST_WITH_FEATURES.replace(
     "deep_thinking:\n  enabled: true", "deep_thinking:\n  enabled: false"
 ).replace(
-    "agent_kaizen:\n  enabled: true", "agent_kaizen:\n  enabled: false"
+    "github_issue:\n  enabled: true", "github_issue:\n  enabled: false"
 )
 
 # 投影先（skill 名 → manifest のパス）。apply_kit_init の対応表とは独立に、リテラルで持つ。
@@ -330,7 +328,6 @@ EXPECTED_SKILL_PATHS = {
     "maintenance-gotchas-workflow": ("agent_workflow", "maintenance_gotchas", "enabled"),
     "requirement-analysis": ("requirement_analysis", "enabled"),
     "deep-thinking": ("deep_thinking", "enabled"),
-    "agent-kaizen": ("agent_kaizen", "enabled"),
     "cross-repository-knowledge-link": ("cross_repo_knowledge", "enabled"),
 }
 WORKFLOW_BASE_PATH = ("agent_workflow", "enabled")
@@ -379,7 +376,7 @@ def _run(manifest_text: str, init_text: str, extra_args: list[str] | None = None
 
 
 def _flags(manifest_text: str) -> dict:
-    """manifest の feature フラグ（10 項目 + 土台 + code_review.report）を path 文字列 → 値で返す。"""
+    """manifest の feature フラグ（9 項目 + 土台 + code_review.report）を path 文字列 → 値で返す。"""
     engine_scripts = str(HERE.parents[1] / "agentic-workflow-engine" / "scripts")
     if engine_scripts not in sys.path:
         sys.path.insert(0, engine_scripts)
@@ -400,7 +397,7 @@ def _flags(manifest_text: str) -> dict:
 
 
 def _expected_flags(skills: dict, workflow_base: bool) -> dict:
-    """skills（skill 名 → bool、全 10 項目）と土台の期待値から、_flags と同形式の期待値を作る。"""
+    """skills（skill 名 → bool、全 9 項目）と土台の期待値から、_flags と同形式の期待値を作る。"""
     expected = {".".join(EXPECTED_SKILL_PATHS[name]): value for name, value in skills.items()}
     expected[".".join(WORKFLOW_BASE_PATH)] = workflow_base
     expected[".".join(CODE_REVIEW_REPORT_PATH)] = True
@@ -520,7 +517,7 @@ def _test_gen_skills() -> list[str]:
         errors.append(f"gen omitted: expected exit 0, got {rc}\n{log}")
     else:
         check_flags(
-            "gen omitted", out, _all_skills(deep_thinking=False, agent_kaizen=False), True
+            "gen omitted", out, _all_skills(deep_thinking=False, agent_github_issue=False), True
         )
         if "gen.skills 未指定" not in log:
             errors.append("gen omitted: INFO about untouched flags missing")
@@ -565,6 +562,7 @@ def _test_gen_skills() -> list[str]:
     }
     for always_on in ("session-planning", "session-handover", "campaign-cleanup", "domain-docs"):
         bad_cases[f"always-on {always_on}"] = _init_with_skills({always_on: False})
+    bad_cases["retired agent-kaizen"] = _init_with_skills({"agent-kaizen": False})
     for label, init_text in bad_cases.items():
         rc, out, log = _run(MANIFEST_WITH_FEATURES, init_text)
         if rc != 2:
@@ -576,6 +574,9 @@ def _test_gen_skills() -> list[str]:
     rc, _, log = _run(MANIFEST_WITH_FEATURES, bad_cases["top-level skills"])
     if "gen.skills" not in log:
         errors.append("gen.skills top-level skills: message does not point to gen.skills")
+    rc, _, log = _run(MANIFEST_WITH_FEATURES, bad_cases["retired agent-kaizen"])
+    if "廃止" not in log or "削除" not in log:
+        errors.append("gen.skills retired agent-kaizen: message does not explain the retirement")
 
     # G12. 投影先ブロックが root に無い → 無音でスキップせず exit 2、manifest は無変更
     rc, out, log = _run(MANIFEST_FIXTURE, _init_with_skills(_all_skills()))

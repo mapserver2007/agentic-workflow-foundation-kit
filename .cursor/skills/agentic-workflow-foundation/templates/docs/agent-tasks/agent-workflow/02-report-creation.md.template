@@ -149,7 +149,7 @@ implementation_approval:
   decider: PO
 ```
 
-PO が完成レポートのレビューと実装開始を承認したとき、親オーケストレータが envelope とこの転記を同時に `status: approved` へ更新する。Step③ dispatch 前の `--check-implementation-approval`（checker）は状態を書き換えず exit 非0で停止する。親は非0時に承認を `pending` に戻し R1/R2 に分類する。 <!-- contract: step3-checker-does-not-mutate-state -->
+PO が完成レポートのレビューと実装開始を承認したとき、親オーケストレータが envelope とこの転記を同時に `status: approved` へ更新する。Step③ dispatch 前の `--check-implementation-approval`（checker）は状態を書き換えず exit 非0で停止する。親は非0時に承認を `pending` に戻し R1/R2 に分類する。ただし detail が `G-PREDISPATCH-DOMAIN-CLEAN-001`（Domain docs の未コミット）のときは承認を維持し、Domain docs をコミットしてから checker を再実行する。detail が `G-PREDISPATCH-DOMAIN-CHECK-001`（検査不能）のときも承認を維持し、コミットではなく detail の原因を解消してから再実行する。`G-PREDISPATCH-DOMAIN-CLEAN-001` は未コミットのときだけ使う。 <!-- contract: step3-checker-does-not-mutate-state -->
 
 `implementation-base-commit:` は R3 の payload 外記録である。親は Step③ worker を dispatch する直前に pre-dispatch で得た `base_commit_sha` をここへ保存し、Step④・Step⑤再検査・archive 前の実差分ゲートが同じ基準を使う。
 ````
@@ -169,6 +169,8 @@ PO が完成レポートのレビューと実装開始を承認したとき、�
 - **名前決定表に行がある種別の行**: `docs/architecture.md` の名前決定表に行がある種別のファイル（API 定義や入口層のファイルなど）は、ワイルドカード（`**`）で書かず、ファイルごとに 1 行ずつ書く（例: `path/to/<feature>.<ext>`）。行の数と名前が名前決定表の該当行と一致していることを、PO が表から読み取れるようにする。配置根拠には、その名前決定表の行を併記する。名前決定表と異なる分け方にするときは、「5. 実装方針」の注意事項に理由を明記する。
 
 PO の承認前に、表のパスが `docs/tech-stack.md` の必読節の配置規則に適合することを確認する。既存踏襲により、ブループリントから外れる点がある場合は、「5. 実装方針」の注意事項に明記する（外れの是正は別タスクにする）。この確認は助言（Advisory）で、機械ゲートはない（`gate-report.py` は配置根拠を検査しない）。承認 payload が使う列は、先頭列（変更対象ファイル）と末尾列（変更内容）だけで、配置根拠の列は含まれない。
+
+`.cursorignore` を変更する行は、kit の入口（`bin/` の wrapper、`quality-gate.yaml`、`manifest.yaml`、`.cursor/skills/`）を除外しない内容で書く。ブループリントが `bin/` などの除外を求める場合は、成果物だけ（例: `/bin/<アプリ名>`）に絞り、そのことを「5. 実装方針」の注意事項に書く（理由と検査は [03-implementation.md](03-implementation.md) §3.1）。
 
 {{#if cross_repo_knowledge.enabled}}
 ### 関連リポジトリ参照の記録

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Meta 層の不変性テスト（ADR-0001）。
+"""Meta 層の不変性テスト。
 
 技術ブループリントが Go でも TypeScript でも、Meta 層の生成物が変わらないことを確認する。
 Go 相当と TypeScript 相当の 2 種類の承認済み tech_contract で実エンジンを走らせ、
@@ -10,7 +10,6 @@ Meta 出力集合は、シード manifest の outputs から、技術依存が�
 - Domain docs（`docs/spec.md` など 6 種と `docs/spec/README.md`）: 対象別（Domain 層）
 - `docs/tech-stack/` と `docs/tech-stack.md`: ブループリントの分割出力
 - `.coderabbit.yaml`: レビュー設定は対象別
-- `.gitignore` と `.cursorignore`: contract の ignore_dirs を取り込む marker ブロック
 - `.cursor/skills/domain-docs/SKILL.md`: Domain docs 生成系。別プランで扱う（議論メモ U19）
 - `quality-gate.yaml`: 対象別のデータ（実行時に読む設定）
 
@@ -45,8 +44,6 @@ NON_META_EXACT = frozenset({
     "docs/coding-standards.md",
     "docs/workflows.md",
     ".coderabbit.yaml",
-    ".gitignore",
-    ".cursorignore",
     ".cursor/skills/domain-docs/SKILL.md",
     "quality-gate.yaml",
 })

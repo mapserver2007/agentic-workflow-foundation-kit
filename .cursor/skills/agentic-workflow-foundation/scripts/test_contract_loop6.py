@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Step④ loop6: 監査再現テスト（root不変/command/postcondition/schema/isolated E2E）。"""
+"""Step④ loop6: 監査再現テスト（root不変/schema/preflight/isolated E2E）。"""
 from __future__ import annotations
 
 import contextlib
@@ -14,7 +14,6 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
 sys.path.insert(0, str(HERE))
-import check_tech_stack_conformance as conf  # noqa: E402
 import provision_runtime as prov  # noqa: E402
 import resolve_coderabbit as rc  # noqa: E402
 import resolve_domain_docs as rd  # noqa: E402
@@ -22,10 +21,8 @@ import resolve_quality_gate as rq  # noqa: E402
 import runtime_plan as rp  # noqa: E402
 import tech_contract as tc  # noqa: E402
 from test_contract_fixture import (  # noqa: E402
-    FIXTURE_RUNNER,
     MINIMAL_SEED,
     base_contract,
-    fixture_command_action,
     go_lifecycle_contract,
     web_lifecycle_contract,
     write_sealed_manifest,
@@ -111,57 +108,6 @@ def duplicate_preflight_rejected() -> bool:
         return False
 
 
-def command_missing_declared_write_fails() -> bool:
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        design = root / "docs" / "TECH.md"
-        design.parent.mkdir(parents=True, exist_ok=True)
-        design.write_text("# x\nGo\n", encoding="utf-8")
-        fp = tc.source_fingerprint(design)
-        contract = base_contract(fp, with_file_action=False)
-        contract["provisioning"]["policy"] = "explicit"
-        contract["runtime_materialization"]["actions"] = []
-        contract["provisioning"]["command_actions"] = [{
-            "argv": [sys.executable, str(FIXTURE_RUNNER), "touch", "--root", ".", "--writes", ".provision-marker"],
-            "cwd": ".",
-            "effects": ["project_write"],
-            "writes": [".provision-marker", ".state/provision-state.json"],
-            "postconditions": [{
-                "kind": "record-state-digest",
-                "marker": ".state/provision-state.json",
-                "paths": [".provision-marker"],
-                "evidence_ref": "x",
-            }],
-            "evidence_ref": "x",
-        }]
-
-        def runner_no_write(_argv, _cwd):
-            return 0
-
-        manifest, design = write_sealed_manifest(root, contract, "# x\nGo\n")
-        approved = tc.load_approved(manifest, design)
-        plan = rp.build_plan(approved, root)
-        code, report = rp.apply_plan(plan, approved, root, command_runner=runner_no_write)
-        if code != 2 or "declared writes missing" not in report.get("recovery", ""):
-            print("FAIL: missing declared write", code, report, file=sys.stderr)
-            return False
-    return True
-
-
-def command_only_allowed() -> bool:
-    with tempfile.TemporaryDirectory() as tmp:
-        doc = Path(tmp) / "TECH.md"
-        doc.write_text("# x\n", encoding="utf-8")
-        fp = tc.source_fingerprint(doc)
-        contract = base_contract(fp, with_file_action=False)
-        contract["provisioning"]["policy"] = "explicit"
-        contract["runtime_materialization"]["actions"] = []
-        contract["provisioning"]["command_actions"] = [fixture_command_action(".provision-marker")]
-        contract["provisioning"]["preflight_checks"] = []
-        tc.validate(contract, doc, require_approval=False, check=True)
-    return True
-
-
 def marker_version_mismatch() -> bool:
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -188,35 +134,6 @@ def marker_version_mismatch() -> bool:
             print("FAIL: version mismatch not detected", errors, file=sys.stderr)
             return False
     return True
-
-
-def all_required_packages_covered() -> bool:
-    with tempfile.TemporaryDirectory() as tmp:
-        doc = Path(tmp) / "TECH.md"
-        doc.write_text("# x\n", encoding="utf-8")
-        fp = tc.source_fingerprint(doc)
-        contract = base_contract(fp, with_file_action=False)
-        contract["runtime_materialization"]["reality"] = {
-            "required_packages": ["pkg-a", "pkg-b"],
-            "forbidden_packages": [],
-        }
-        contract["provisioning"]["preflight_checks"] = [{
-            "kind": "installed-marker",
-            "target": "markers/pkg-a.ok",
-            "covers_packages": ["pkg-a"],
-            "validation": {"kind": "json-field", "pointer": "name", "expected": "pkg-a"},
-            "evidence_ref": "x",
-            "guidance": "fixture",
-        }]
-        try:
-            tc.validate(contract, doc, require_approval=False)
-        except tc.SchemaError as exc:
-            if "preflight 未カバー" in str(exc):
-                return True
-            print("FAIL: unexpected schema error", exc, file=sys.stderr)
-            return False
-        print("FAIL: uncovered required_packages accepted", file=sys.stderr)
-        return False
 
 
 def _engine_stack(label: str, contract_builder, design_text: str, *, assert_no_package_json: bool) -> bool:
@@ -278,7 +195,7 @@ def _engine_stack(label: str, contract_builder, design_text: str, *, assert_no_p
         if not qg.is_file():
             print(f"FAIL {label}: bin/quality-gate missing", file=sys.stderr)
             return False
-        # argv は bin/quality-gate に埋め込まず、実行時に読む設定ファイルへ投影する（ADR-0001）
+        # argv は bin/quality-gate に埋め込まず、実行時に読む設定ファイルへ投影する
         if "cmd=(" in qg.read_text(encoding="utf-8"):
             print(f"FAIL {label}: bin/quality-gate に argv が埋め込まれています", file=sys.stderr)
             return False
@@ -359,9 +276,6 @@ def real_isolated_engine_outputs_web_go() -> bool:
         if prov.main(["--preflight", "--manifest", str(manifest), "--design-doc", str(design)]) != 0:
             print("FAIL: isolated provision preflight", file=sys.stderr)
             return False
-        if conf.main(["--manifest", str(manifest)]) != 0:
-            print("FAIL: isolated provision conformance", file=sys.stderr)
-            return False
         go_mod = root / "go.mod"
         expected = "module example.com/go-fixture\n\ngo 1.22\n"
         if not go_mod.is_file() or go_mod.read_text(encoding="utf-8") != expected:
@@ -392,10 +306,7 @@ def profile_each_line_checked() -> bool:
 def main() -> int:
     checks = {
         "duplicate_preflight_rejected": duplicate_preflight_rejected,
-        "command_missing_declared_write_fails": command_missing_declared_write_fails,
-        "command_only_allowed": command_only_allowed,
         "marker_version_mismatch": marker_version_mismatch,
-        "all_required_packages_covered": all_required_packages_covered,
         "real_isolated_engine_outputs_web_go": real_isolated_engine_outputs_web_go,
         "profile_each_line_checked": profile_each_line_checked,
         "runner_root_immutable_twice": runner_root_immutable_twice,

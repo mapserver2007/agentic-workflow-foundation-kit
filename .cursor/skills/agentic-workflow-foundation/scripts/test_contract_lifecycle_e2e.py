@@ -17,7 +17,7 @@ import resolve_domain_docs as rd  # noqa: E402
 import resolve_quality_gate as rq  # noqa: E402
 import runtime_plan as rp  # noqa: E402
 import tech_contract as tc  # noqa: E402
-from test_contract_fixture import base_contract, fixture_command_action, write_sealed_manifest  # noqa: E402
+from test_contract_fixture import base_contract, write_sealed_manifest  # noqa: E402
 
 
 def invoke_prov(args: list[str]) -> tuple[int, str, str]:
@@ -39,7 +39,7 @@ def main() -> int:
         contract = base_contract(fp)
         contract["runtime_materialization"]["actions"] = [
             {
-                "kind": "json-key-merge",
+                "kind": "json-key-default",
                 "target": "package.json",
                 "ownership": "project",
                 "conflict_policy": "merge_owned",
@@ -48,7 +48,7 @@ def main() -> int:
                 "values": {"name": "fixture", "scripts.test": "echo ok"},
             },
             {
-                "kind": "owned-text-render",
+                "kind": "create-if-missing",
                 "target": "extra.txt",
                 "ownership": "tool",
                 "conflict_policy": "fail",
@@ -56,7 +56,6 @@ def main() -> int:
                 "content": "line1\nline2\n",
             },
         ]
-        contract["provisioning"]["command_actions"] = [fixture_command_action(".provision-marker")]
         manifest, design = write_sealed_manifest(root, contract, design_text)
 
         # A — provision apply only (no materialize write path)
@@ -110,7 +109,7 @@ def main() -> int:
             bare_root,
         )
         if code != 2:
-            print("FAIL B: empty file+command actions should exit 2", report)
+            print("FAIL B: empty file actions should exit 2", report)
             return 1
 
         # B2 — none + 空 actions は no-op として validate / plan / apply / preflight を通す
@@ -134,35 +133,19 @@ def main() -> int:
             print("FAIL B2: none empty preflight should pass")
             return 1
 
-        # B3 — none は action と non-empty-workspace を schema で拒否する
+        # B3 — none は file action を schema で拒否する
         none_file = base_contract(fp, with_file_action=False)
         none_file["runtime_materialization"]["actions"] = [contract["runtime_materialization"]["actions"][0]]
-        none_command = base_contract(fp, with_file_action=False)
-        none_command["provisioning"]["command_actions"] = [fixture_command_action(".provision-marker")]
-        none_workspace = base_contract(fp, with_file_action=False)
-        none_workspace["provisioning"]["preflight_checks"] = [{
-            "kind": "non-empty-workspace",
-            "evidence_ref": "design §9",
-            "guidance": "fixture",
-        }]
-        for label, invalid_none in (
-            ("file action", none_file),
-            ("command action", none_command),
-            ("non-empty-workspace", none_workspace),
-        ):
-            try:
-                tc.validate(invalid_none, design, require_approval=False, check=True)
-            except tc.SchemaError:
-                continue
-            print(f"FAIL B3: none {label} accepted")
+        try:
+            tc.validate(none_file, design, require_approval=False, check=True)
+        except tc.SchemaError:
+            pass
+        else:
+            print("FAIL B3: none file action accepted")
             return 1
 
-        # B4 — none の preflight-only reality/marker 契約は評価される
+        # B4 — none の preflight-only 契約は評価される
         marker_none = base_contract(fp, with_file_action=False)
-        marker_none["runtime_materialization"]["reality"] = {
-            "required_packages": ["pkg-a"],
-            "forbidden_packages": ["pkg-b"],
-        }
         marker_none["provisioning"]["preflight_checks"] = [
             {
                 "kind": "path-exists",
@@ -171,43 +154,23 @@ def main() -> int:
                 "guidance": "fixture path",
             },
             {
-                "kind": "installed-marker",
+                "kind": "json-key-present",
                 "target": "markers/pkg-a.json",
-                "covers_packages": ["pkg-a"],
-                "validation": {"kind": "json-field", "pointer": "name", "expected": "pkg-a"},
+                "key": "name",
                 "evidence_ref": "design §9",
-                "guidance": "fixture required marker",
-            },
-            {
-                "kind": "absent-marker",
-                "target": "markers/pkg-b",
-                "covers_packages": ["pkg-b"],
-                "evidence_ref": "design §9",
-                "guidance": "fixture forbidden marker",
+                "guidance": "fixture json key",
             },
         ]
         tc.validate(marker_none, design, require_approval=False, check=True)
         if not rp.run_preflight(marker_none, bare_root):
-            print("FAIL B4: missing none preflight-only markers accepted")
+            print("FAIL B4: missing none preflight-only targets accepted")
             return 1
         (bare_root / "runtime.marker").write_text("ok\n", encoding="utf-8")
         markers = bare_root / "markers"
         markers.mkdir(exist_ok=True)
         (markers / "pkg-a.json").write_text('{"name":"pkg-a"}\n', encoding="utf-8")
         if rp.run_preflight(marker_none, bare_root):
-            print("FAIL B4: valid none preflight-only markers rejected")
-            return 1
-        invalid_reality = base_contract(fp, with_file_action=False)
-        invalid_reality["runtime_materialization"]["reality"] = {
-            "required_packages": ["pkg-a"],
-            "forbidden_packages": [],
-        }
-        try:
-            tc.validate(invalid_reality, design, require_approval=False, check=True)
-        except tc.SchemaError:
-            pass
-        else:
-            print("FAIL B4: uncovered none required package accepted")
+            print("FAIL B4: valid none preflight-only targets rejected")
             return 1
 
         # C
@@ -238,15 +201,21 @@ def main() -> int:
         drift = base_contract(fp, with_file_action=False)
         drift["provisioning"]["policy"] = "explicit"
         drift["runtime_materialization"]["actions"] = [{
-            "kind": "json-key-merge", "target": "package.json", "ownership": "project",
-            "conflict_policy": "fail", "evidence_ref": "x", "owned_keys": ["name"],
+            "kind": "create-if-missing", "target": "package.json", "ownership": "project",
+            "conflict_policy": "fail", "evidence_ref": "x",
             "values": {"name": "fixture"},
         }]
         write_sealed_manifest(root, drift, design_text)
-        plan = rp.build_plan(tc.load_approved(manifest, design), root)
-        code, report = rp.apply_plan(plan, tc.load_approved(manifest, design), root)
-        if code != 2:
-            print("FAIL E: conflict not exit 2")
+        before = pkg.read_bytes()
+        try:
+            rp.build_plan(tc.load_approved(manifest, design), root)
+        except ValueError:
+            pass
+        else:
+            print("FAIL E: conflict not rejected at plan")
+            return 1
+        if pkg.read_bytes() != before:
+            print("FAIL E: plan wrote the conflicting target")
             return 1
 
         # F
@@ -254,19 +223,23 @@ def main() -> int:
         merge = base_contract(fp, with_file_action=False)
         merge["provisioning"]["policy"] = "explicit"
         merge["runtime_materialization"]["actions"] = [{
-            "kind": "json-key-merge", "target": "package.json", "ownership": "project",
+            "kind": "json-key-default", "target": "package.json", "ownership": "project",
             "conflict_policy": "merge_owned", "evidence_ref": "x",
-            "owned_keys": ["name", "scripts.test"],
-            "values": {"name": "fixture", "scripts.test": "echo ok"},
+            "owned_keys": ["name", "scripts.test", "scripts.lint"],
+            "values": {"name": "fixture", "scripts.test": "echo ok", "scripts.lint": "echo lint"},
         }]
         write_sealed_manifest(root, merge, design_text)
         rp.apply_file_action(merge["runtime_materialization"]["actions"][0], root)
         data = json.loads(pkg.read_text())
-        if data.get("extra") is not True or data.get("name") != "fixture":
-            print("FAIL F: non-owned keys not preserved")
+        if data.get("extra") is not True or data.get("name") != "old":
+            print("FAIL F: existing keys not preserved")
             return 1
-        if data.get("scripts", {}).get("dev") != "keep":
-            print("FAIL F: nested scripts.dev not preserved")
+        scripts = data.get("scripts", {})
+        if scripts.get("dev") != "keep" or scripts.get("test") != "x":
+            print("FAIL F: nested existing scripts not preserved")
+            return 1
+        if scripts.get("lint") != "echo lint":
+            print("FAIL F: missing nested key not added")
             return 1
 
         if rc.main(["--manifest", str(manifest)]) != 0 or rd.main(["--manifest", str(manifest)]) != 0:

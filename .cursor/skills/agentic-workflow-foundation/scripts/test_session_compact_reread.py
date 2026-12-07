@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""compact 直後の状況注入（A1 改訂 / ADR-0002）の Hook 契約を検査する。
+"""compact 直後の状況注入（A1 改訂）の Hook 契約を検査する。
 
 対象: session-compact-reread.sh（postToolUse / postToolUseFailure / stop）と
 session-compact-observer.sh の pending-reread マーカー書き込み。
@@ -691,7 +691,7 @@ def test_observer_writes_pending_reread() -> None:
             "tracker path",
         )
         assert marker["tracker"].startswith("/"), "tracker must be an absolute path"
-        # compact を警告の契機にしない（ADR-0003）: pending-handoff は書かない。観測ログは従来どおり記録する
+        # compact を警告の契機にしない: pending-handoff は書かない。観測ログは従来どおり記録する
         assert not (env.session_dir / f"{SID}.pending-handoff").exists(), "observer must not write pending-handoff"
         assert (env.session_dir / "compact-events.jsonl").is_file()
         # observer が書いたマーカーを reread Hook がそのまま消費して差し込む
@@ -790,7 +790,7 @@ def test_static_registration_contract() -> None:
         commands = [entry["command"] for entry in hooks[event]]
         assert command in commands, f"{event} must register {command}"
         assert all(entry["timeout"] == 5 for entry in hooks[event] if entry["command"] == command)
-    # ADR-0003: stop には compact-reread だけを登録する（evaluator は廃止）
+    # stop には compact-reread だけを登録する（evaluator は廃止）
     assert_equal([entry["command"] for entry in hooks["stop"]], [command], "stop registers only compact-reread")
     nudge = ".cursor/hooks/session-tracker-nudge.sh"
     assert_equal(
@@ -860,7 +860,7 @@ def test_templates_render_and_are_valid_bash() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 本文注入（A1 改訂 / ADR-0002）
+# 本文注入（A1 改訂）
 # ---------------------------------------------------------------------------
 UPDATED_AT = "2026-12-05T03:00:00Z"
 UPDATED_EPOCH = calendar.timegm(time.strptime(UPDATED_AT, "%Y-%m-%dT%H:%M:%SZ"))
@@ -961,6 +961,29 @@ def test_restore_freshness_line_and_stale_minutes() -> None:
             if stale is not None and stale > 5:
                 assert "それ以降の内容は要約を優先せよ" in context
             assert_equal(env.deliveries()[0]["stale_minutes"], stale, f"stale_minutes for {updated_at!r}")
+
+
+def test_restore_freshness_caps_future_updated_at_at_write_time() -> None:
+    """updated_at が tracker の書込み時刻より後なら、書込み時刻で鮮度を判定する。"""
+    with tempfile.TemporaryDirectory(prefix="restore-fresh-future-") as tmp:
+        env = Env(tmp)
+        env.write_tracker(status_tracker())
+        written = UPDATED_EPOCH - 40 * 60
+        os.utime(env.tracker, (written, written))
+        env.write_marker(env.pending, compacted_at=written + 30 * 60)
+        context = env.hook(FIXTURE_POST_TOOL_USE_PARENT)["additional_context"]
+        assert "compact の 30 分前の状況" in context, context
+        assert "実際の書込み時刻より後のため、書込み時刻で判定" in context, context
+        assert "compact 直前の状況" not in context, "a future updated_at must not look fresh"
+        assert_equal(env.deliveries()[0]["stale_minutes"], 30, "stale_minutes from the write time")
+        assert "date -u +%Y-%m-%dT%H:%M:%SZ" in context, "the restore context tells how to write updated_at"
+    with tempfile.TemporaryDirectory(prefix="restore-fresh-past-") as tmp:
+        env = Env(tmp)
+        env.write_tracker(status_tracker())
+        env.write_marker(env.pending, compacted_at=UPDATED_EPOCH + 5 * 60)
+        context = env.hook(FIXTURE_POST_TOOL_USE_PARENT)["additional_context"]
+        assert "compact 直前の状況" in context
+        assert "書込み時刻で判定" not in context, "a past updated_at is used as written"
 
 
 def test_restore_exchanges_from_progress_log() -> None:
@@ -1201,7 +1224,7 @@ def test_restore_lib_is_identical_in_reread_and_observer() -> None:
 
 
 def test_update_instruction_is_appended_and_survives_truncation() -> None:
-    """注入文の末尾に更新指示（ADR-0003）が付く。合計上限での切り詰めの後に付けるため、消えない。"""
+    """注入文の末尾に更新指示が付く。合計上限での切り詰めの後に付けるため、消えない。"""
     instruction = "「## 現在の状況」が実際の作業内容と食い違っていれば更新し、updated_at を書き換えよ"
     with tempfile.TemporaryDirectory(prefix="restore-update-instruction-") as tmp:
         env = Env(tmp)
@@ -1281,6 +1304,7 @@ def main() -> int:
         test_restore_injects_status_block_and_stops_at_next_section,
         test_restore_truncates_oversized_block,
         test_restore_freshness_line_and_stale_minutes,
+        test_restore_freshness_caps_future_updated_at_at_write_time,
         test_restore_exchanges_from_progress_log,
         test_restore_exchanges_respect_byte_limits,
         test_restore_exchanges_scale_with_long_progress_log,

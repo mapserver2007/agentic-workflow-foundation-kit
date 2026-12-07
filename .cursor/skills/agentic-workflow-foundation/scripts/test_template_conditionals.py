@@ -421,6 +421,55 @@ def test_session_start_report_conditionals_and_runtime_contract() -> None:
     assert direct_result.archive_argument.endswith("TICKET-1-direct.md")  # type: ignore[attr-defined]
 
 
+def test_session_start_warns_when_cursorignore_excludes_kit_entries() -> None:
+    script_text = _render(
+        SKILL_DIR / "templates" / "skills" / "session-handover" / "scripts" / "session-start-gate.sh.template",
+        _manifest(),
+    )
+    with tempfile.TemporaryDirectory(prefix="session-start-cursorignore-") as td:
+        tmp = Path(td)
+        project = tmp / "project"
+        (project / "docs" / "agent-tasks" / "reports").mkdir(parents=True)
+        (project / "bin").mkdir()
+        (project / "bin" / "quality-gate").write_text("", encoding="utf-8")
+        script = tmp / "session-start-gate.sh"
+        script.write_text(script_text, encoding="utf-8")
+        subprocess.run(["git", "init", "-q", str(project)], check=True)
+        env = {**os.environ, "CURSOR_PROJECT_DIR": str(project)}
+
+        def run() -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                ["/bin/bash", str(script)], cwd=tmp, env=env, text=True, capture_output=True, check=False
+            )
+
+        (project / ".cursorignore").write_text("bin/\n", encoding="utf-8")
+        warned = run()
+        assert warned.returncode == 0, warned.stdout + warned.stderr
+        assert "[WARN]" in warned.stdout and "G-SESSION-CURSORIGNORE-001" in warned.stdout
+        assert "bin/quality-gate" in warned.stdout
+
+        (project / ".cursorignore").write_text("/bin/app\n", encoding="utf-8")
+        passed = run()
+        assert passed.returncode == 0
+        assert "[PASS] kit の入口は .cursorignore で除外されていない (G-SESSION-CURSORIGNORE-001)" in passed.stdout
+
+        assert "gate-artifact.py" in script_text
+        nogit = tmp / "nogit"
+        (nogit / "docs" / "agent-tasks" / "reports").mkdir(parents=True)
+        (nogit / ".cursorignore").write_text("bin/\n", encoding="utf-8")
+        failed = subprocess.run(
+            ["/bin/bash", str(script)],
+            cwd=tmp,
+            env={**os.environ, "CURSOR_PROJECT_DIR": str(nogit)},
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        assert failed.returncode == 0, failed.stdout + failed.stderr
+        assert "評価できません" in failed.stdout
+        assert "[PASS] kit の入口は .cursorignore で除外されていない" not in failed.stdout
+
+
 def main() -> int:
     tests = (
         test_foundation_false_removes_self_validation_references,
@@ -428,6 +477,7 @@ def main() -> int:
         test_agents_optional_sections_are_empty_or_rendered_as_configured,
         test_agents_and_claude_fixed_boundaries_render_from_seed_and_resolved_manifest,
         test_session_start_report_conditionals_and_runtime_contract,
+        test_session_start_warns_when_cursorignore_excludes_kit_entries,
     )
     for test in tests:
         test()

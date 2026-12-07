@@ -54,7 +54,7 @@ POレビュー + 実装開始承認（唯一の実装開始 STOP）
 
 | ステップ | 詳細ファイル | 主要成果物 | 対応フェーズ境界 |
 | --- | --- | --- | --- |
-| ① 調査・分析 | [agent-workflow/01-investigation.md](agent-workflow/01-investigation.md) | 調査結果の整理 + step1 envelope | {{#if agent_workflow.gate_scripts}}`workflow-gate.sh step1 <step1-envelope>`{{else}}`gate-artifact.py <step1-envelope>`{{/if}} |
+| ① 調査・分析 | [agent-workflow/01-investigation.md](agent-workflow/01-investigation.md) | 調査結果の整理 + step1 envelope | {{#if agent_workflow.gate_scripts}}`workflow-gate.sh step1 --campaign-id <campaign_id> <step1-envelope>`{{else}}`gate-artifact.py <step1-envelope>`{{/if}} |
 | ② タスクレポートの作成 | [agent-workflow/02-report-creation.md](agent-workflow/02-report-creation.md) | report + step2 envelope + 機械ゲートPASS | {{#if agent_workflow.gate_scripts}}`workflow-gate.sh step2-report` → {{/if}}`step2` PASS → PO待ち |
 | ③ 実装の実行 | [agent-workflow/03-implementation.md](agent-workflow/03-implementation.md) | コード変更 + reports 完了チェック更新 | {{#if agent_workflow.gate_scripts}}`workflow-gate.sh step3`{{else}}親の実差分検査{{/if}} → ④ dispatch |
 | ④ テスト実装 | [agent-workflow/04-testing.md](agent-workflow/04-testing.md) | テストコード + コードゲート + G-TEST-COMP-001/002/003 PASS | 実装 → 検証（{{#if agent_workflow.gate_scripts}}`workflow-gate.sh step4`{{else}}コードゲート{{/if}}） <!-- contract: matrix-step4-impl-then-verify --> |

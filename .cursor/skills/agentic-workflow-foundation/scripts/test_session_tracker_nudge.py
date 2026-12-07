@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""tracker 書き込み催促 Hook（session-tracker-nudge.sh / ADR-0003）の契約を検査する。
+"""tracker 書き込み催促 Hook（session-tracker-nudge.sh）の契約を検査する。
 
 対象: postToolUse で、追跡ドキュメント（tracker）の「## 現在の状況」の updated_at が古いとき
 additional_context で更新を促す。全ツール呼び出しで走るため、tracker-nudge マーカー
@@ -203,10 +203,30 @@ def test_updated_at_is_read_only_from_the_status_section() -> None:
         # 「現在の状況」の updated_at が古い。後ろの節には古い値、ファイルの mtime は新しい。
         env.write_tracker(tracker_text(iso(time.time() - 60 * 60)), mtime=time.time())
         assert nudged(env.run(FIXTURE_POST_TOOL_USE_PARENT)), "updated_at wins over mtime when present"
-        # updated_at が新しければ、mtime が古くても出ない
+
+
+def test_updated_at_later_than_the_write_time_is_capped_at_mtime() -> None:
+    with tempfile.TemporaryDirectory(prefix="nudge-future-") as tmp:
+        env = Env(tmp)
+        # 書込みは 20 分前なのに、updated_at は 33 分先（丸めた時刻を手で書いた）。書込み時刻で判定して催促する
+        future = time.time() + 33 * 60
+        env.write_tracker(tracker_text(iso(future)), mtime=time.time() - 20 * 60)
+        result = env.run(FIXTURE_POST_TOOL_USE_PARENT)
+        assert nudged(result), "a future updated_at must not suppress the nudge"
+        context = result["additional_context"]
+        assert iso(future) in context and "実際の書込み時刻より後" in context, context
+        assert "date -u +%Y-%m-%dT%H:%M:%SZ" in context, context
+        # 書込み時刻より後でも、書込みが新しければ出ない。次回判定は書込み時刻 + 15 分
         env.marker.unlink()
-        env.write_tracker(tracker_text(iso(time.time() - 60)), mtime=time.time() - 3 * 3600)
-        assert_equal(env.run(FIXTURE_POST_TOOL_USE_PARENT), {}, "fresh updated_at wins over an old mtime")
+        written = int(time.time()) - 60
+        env.write_tracker(tracker_text(iso(written + 3 * 3600)), mtime=written)
+        assert_equal(env.run(FIXTURE_POST_TOOL_USE_PARENT), {}, "recent write with a future updated_at")
+        assert_equal(env.read_marker(), written + STALE_MINUTES * 60, "next check from the write time")
+        # 書込み時刻より前の updated_at には、未来の注記を付けない
+        env.marker.unlink()
+        env.write_tracker(tracker_text(iso(time.time() - 60 * 60)))
+        result = env.run(FIXTURE_POST_TOOL_USE_PARENT)
+        assert nudged(result) and "実際の書込み時刻より後" not in result["additional_context"]
 
 
 def test_missing_or_placeholder_updated_at_falls_back_to_mtime() -> None:
@@ -385,7 +405,7 @@ def test_template_renders_and_is_valid_bash() -> None:
     assert source.index("速い経路") < source.index("command -v jq"), "fast path must precede the jq check"
     assert source.index("速い経路") < source.index("input_field()"), "fast path must precede jq parsing"
     assert "flock" not in source, "the nudge must not rely on flock"
-    assert "followup_message:" not in source, "the nudge never returns a followup (ADR-0003)"
+    assert "followup_message:" not in source, "the nudge never returns a followup "
     assert "additional_context: $c" in source, "the nudge returns additional_context only"
 
 
@@ -394,6 +414,7 @@ def main() -> int:
         test_fresh_tracker_does_not_nudge_and_defers_next_check,
         test_stale_tracker_nudges_then_interval_suppresses,
         test_updated_at_is_read_only_from_the_status_section,
+        test_updated_at_later_than_the_write_time_is_capped_at_mtime,
         test_missing_or_placeholder_updated_at_falls_back_to_mtime,
         test_without_campaign_or_tracker_returns_empty_and_rechecks_shortly,
         test_subagent_foreign_session_and_other_events_are_ignored,

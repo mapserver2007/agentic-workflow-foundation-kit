@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""bin/quality-gate の実行時設定読込（ADR-0001）の回帰テスト。
+"""bin/quality-gate の実行時設定読込の回帰テスト。
 
 実エンジンで下流構成（foundation.enabled: false）を生成し、生成された bin/quality-gate と
 bin/_quality-gate-run.py を、設定ファイルを差し替えて実行する。

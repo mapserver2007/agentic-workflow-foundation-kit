@@ -293,7 +293,7 @@ def test_prompt_and_session_failures() -> None:
 
 
 def test_legacy_red_state_does_not_retire_session() -> None:
-    """旧版の evaluator が書いた last_warning_level=red の state があっても、退役扱いにしない（ADR-0003 後の互換処理の削除）。"""
+    """旧版の evaluator が書いた last_warning_level=red の state があっても、退役扱いにしない（互換処理の削除）。"""
     temporary, root, report = _setup()
     with temporary:
         progress = _write_progress(root, "s1", [_prompt_event("s1")])
@@ -478,7 +478,7 @@ printf '%s\n' "$*" >> "{quality_log}"
 exit "${{STUB_QUALITY_GATE_EXIT:-0}}"
 """,
     )
-    # G-GEN は bin/_quality-gate-run.py と設定を実行時に読む（ADR-0001）。段の実行は上の stub が担う。
+    # G-GEN は bin/_quality-gate-run.py と設定を実行時に読む。段の実行は上の stub が担う。
     shutil.copy2(SKILL_DIR.parents[2] / "bin" / "_quality-gate-run.py", root / "bin" / "_quality-gate-run.py")
     config = root / "quality-gate.yaml"
     config.parent.mkdir(parents=True, exist_ok=True)
