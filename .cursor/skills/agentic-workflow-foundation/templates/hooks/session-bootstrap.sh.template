@@ -410,6 +410,30 @@ AI への指示:
   fi
 fi
 
+# ---- campaign_id の常時提示（state は AI のサンドボックスから読めないため、注入で渡す） ----
+CONTEXT_TRACKER_PATTERN="{{project.tracking_artifact}}"
+CONTEXT_TRACKER_REL="${CONTEXT_TRACKER_PATTERN//\{campaign_id\}/$CAMPAIGN_ID}"
+if [[ -f "$PROJECT_DIR/$CONTEXT_TRACKER_REL" ]]; then
+  CONTEXT_TRACKER_STATE="存在する"
+else
+  CONTEXT_TRACKER_STATE="未作成（Step ① 冒頭で骨格を作る）"
+fi
+if (( HANDOFF_COUNT >= 2 )); then
+  CONTEXT_CAMPAIGN_NOTE="仮の ID。handoff の選択後に bind する"
+elif [[ "$CAMPAIGN_ID_SOURCE" == "session_start" ]]; then
+  CONTEXT_CAMPAIGN_NOTE="新規 campaign の創設 ID"
+else
+  CONTEXT_CAMPAIGN_NOTE="${CAMPAIGN_ID_SOURCE} から bind 済み"
+fi
+CONTEXT_SESSION_BLOCK="[CONTEXT_SESSION] campaign_id: ${CAMPAIGN_ID}（${CONTEXT_CAMPAIGN_NOTE}）/ tracker: ${CONTEXT_TRACKER_REL}（${CONTEXT_TRACKER_STATE}）。state は読めないため、この campaign_id から tracker を解決せよ。"
+if [[ -n "$ADDITIONAL_CONTEXT" ]]; then
+  ADDITIONAL_CONTEXT="${CONTEXT_SESSION_BLOCK}
+
+${ADDITIONAL_CONTEXT}"
+else
+  ADDITIONAL_CONTEXT="$CONTEXT_SESSION_BLOCK"
+fi
+
 # ---- 出力 ----
 if [[ -n "$ADDITIONAL_CONTEXT" ]]; then
   jq -n \

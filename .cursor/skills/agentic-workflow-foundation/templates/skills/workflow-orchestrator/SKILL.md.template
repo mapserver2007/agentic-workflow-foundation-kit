@@ -61,6 +61,7 @@ AI エージェントがタスク実行依頼を受けた際の **6 段階標準
 1. ユーザーとの対話で問題・要件を把握する（親が担当）
 2. **campaign_slug の凍結**: 親が `02-report-creation.md §2.1` の既存命名規約を一度だけ実行し、最初の worker dispatch 前に `campaign_slug` を決定する。要求正規化・深度判定・standard/deep 調査・Step②へ同値を渡し、以後変更しない
    - `campaign_slug` は report / step envelope の命名専用で、runtime の親 ID ではない。親 = campaign、子 = session は `state.campaign_id` が表し、再採番しない（tracker は `state.campaign_id` から解決。`campaign_id` の mint / bind は [`references/worker-dispatch.md`](references/worker-dispatch.md) §Subagent 起動方式 手順 1 と同じ）
+   - **tracker の骨格（worker dispatch より前）**: 親は `[CONTEXT_SESSION]` の `campaign_id` から追跡ドキュメント（`{{project.tracking_artifact}}`）を解決する。存在しなければ、`framework.plan_required_sections` の必須節を含む骨格を作る（調査結果はまだ書かない）。{{#if agent_workflow.gate_scripts}}`workflow-gate.sh step1` は追跡ドキュメントの存在を検査するため、この手順を飛ばすと退出時に `G-STEP1-TRACKER-001` で FAIL（exit 1）になる。{{/if}}
 3. **要求正規化**: Subagent（`requirement-analysis/config.yaml > models.normalize`）で要求を構造化する
 4. **要求の完全性チェック（Gate A）**: 正規化結果のタスク種別対応マトリクスで検査。`INCOMPLETE` → 親が [`user-presentation.md`](../requirement-analysis/references/user-presentation.md) のテンプレに従いユーザーに質問
 4. **docs-first**: `AGENTS.md > Documentation Navigation` の参照順序に従い docs を先に確認する
@@ -115,7 +116,7 @@ AI エージェントがタスク実行依頼を受けた際の **6 段階標準
 
 [`references/worker-dispatch.md`](references/worker-dispatch.md) に従い Subagent を dispatch する（`config.yaml > models.step3_implementation`）。Step doc: [03-implementation.md](../../../docs/agent-tasks/agent-workflow/03-implementation.md)。
 
-**親 pre-dispatch（必須の親 pre-dispatch fail-closed 検査）**: 全文は [`references/worker-dispatch.md`](references/worker-dispatch.md) の「Step②→③ 承認境界」。`implementation_approval.status: approved` かつ digest 一致のときだけ exit 0 で dispatch する。exit 非0 のとき親は承認を `pending` に戻して R1/R2 に分類する。R3 は digest と承認を維持する。 <!-- contract: step3-parent-pre-dispatch-fail-closed -->
+**親 pre-dispatch（必須の親 pre-dispatch fail-closed 検査）**: 全文は [`references/worker-dispatch.md`](references/worker-dispatch.md) の「Step②→③ 承認境界」。`implementation_approval.status: approved` かつ digest 一致のときだけ exit 0 で dispatch する。exit 非0 のとき親は承認を `pending` に戻して R1/R2 に分類する。ただし detail が `G-PREDISPATCH-DOMAIN-CLEAN-001`（Domain docs の未コミット）のときは承認内容の不一致ではないため、承認を維持し、Domain docs をコミットしてから checker を再実行する。R3 は digest と承認を維持する。 <!-- contract: step3-parent-pre-dispatch-fail-closed -->
 
 - 既存実装パターンを踏襲する
 - `AGENTS.md > Boundaries` を遵守する（Always / Ask First / Never）

@@ -209,6 +209,8 @@ def test_validated_report_snapshot_binds_worker_input() -> None:
     gate = _gate()
     digest = gate.compute_approved_plan_digest(REPORT)
     with tempfile.TemporaryDirectory() as tmp:
+        # checker は cwd の git 作業ツリーを見る（Domain docs の未コミット検査）。実リポジトリの状態に依存させない。
+        subprocess.run(["git", "init", "-q"], cwd=tmp, check=True)
         report_path = Path(tmp) / "report.md"
         envelope_path = Path(tmp) / "step2.md"
         report_path.write_text(REPORT, encoding="utf-8")
@@ -232,6 +234,7 @@ def test_validated_report_snapshot_binds_worker_input() -> None:
             ],
             capture_output=True,
             check=False,
+            cwd=tmp,
             text=True,
         )
         assert result.returncode == 0, result.stdout
@@ -246,6 +249,94 @@ def test_validated_report_snapshot_binds_worker_input() -> None:
         )
         assert payload["validated_report_snapshot"] != report_path.read_text(encoding="utf-8")
         assert gate.compute_approved_plan_digest(payload["validated_report_snapshot"]) == digest
+
+
+def _git(repo: Path, *args: str) -> None:
+    subprocess.run(["git", *args], cwd=str(repo), check=True, capture_output=True, text=True)
+
+
+def test_domain_docs_uncommitted_blocks_pre_dispatch() -> None:
+    """Domain docs の未追跡・未コミットは承認 checker で止める。除外パス（reports/）は止めない。"""
+    gate = _gate()
+    sys.path.insert(0, str(GATE.parent))
+    import domain_doc_scope as domain  # noqa: E402  gate と同じ生成物を参照する
+
+    saved = domain.POLICY_ENABLED
+    domain.POLICY_ENABLED = True
+    identity = ("-c", "user.email=test@example.com", "-c", "user.name=test")
+    try:
+        probe = domain.DOMAIN_PATHS[0]
+        if probe.endswith("/"):
+            probe = probe + "probe.md"
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            _git(repo, "init", "-q")
+            _git(repo, *identity, "commit", "--allow-empty", "-qm", "init")
+            target = repo / probe
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("x", encoding="utf-8")
+            ok, detail = gate.check_domain_docs_committed(repo)
+            assert not ok and probe in detail, detail
+
+            _git(repo, "add", "-A")
+            _git(repo, *identity, "commit", "-qm", "domain")
+            ok, detail = gate.check_domain_docs_committed(repo)
+            assert ok, detail
+
+            excluded = repo / "docs/agent-tasks/reports/probe.md"
+            excluded.parent.mkdir(parents=True, exist_ok=True)
+            excluded.write_text("x", encoding="utf-8")
+            ok, detail = gate.check_domain_docs_committed(repo)
+            assert ok, detail
+    finally:
+        domain.POLICY_ENABLED = saved
+
+
+def test_domain_docs_dirty_cli_detail_has_gate_id() -> None:
+    """CLI は Domain docs 未コミット時に exit 1 とし、detail を固定 ID で始める（親が承認維持を判別する）。"""
+    gate = _gate()
+    sys.path.insert(0, str(GATE.parent))
+    import domain_doc_scope as domain  # noqa: E402
+
+    if not domain.POLICY_ENABLED:
+        print("  SKIP: 生成済み domain_doc_scope の policy が無効（CLI では切り替えられない）", file=sys.stderr)
+        return
+    digest = gate.compute_approved_plan_digest(REPORT)
+    probe = domain.DOMAIN_PATHS[0]
+    if probe.endswith("/"):
+        probe = probe + "probe.md"
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = Path(tmp)
+        _git(repo, "init", "-q")
+        report_path = repo / "report.md"
+        envelope_path = repo / "step2.md"
+        report_path.write_text(REPORT, encoding="utf-8")
+        envelope_path.write_text(
+            "---\n" + json.dumps(_approved_envelope(digest, report_path), ensure_ascii=False) + "\n---\n",
+            encoding="utf-8",
+        )
+        target = repo / probe
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("x", encoding="utf-8")
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(GATE),
+                "--check-implementation-approval",
+                str(envelope_path),
+                str(report_path),
+                "--emit-validated-report-json",
+            ],
+            capture_output=True,
+            check=False,
+            cwd=tmp,
+            text=True,
+        )
+        assert result.returncode == 1, result.stdout
+        payload = json.loads(result.stdout)
+        assert payload["valid"] is False
+        assert payload["detail"].startswith(gate.DOMAIN_CLEAN_GATE_ID + ":"), payload["detail"]
+        assert "validated_report_snapshot" not in payload
 
 
 def _contract_sources() -> list:
@@ -282,7 +373,10 @@ BOUNDARY_MARKERS = (
     (
         "skills/workflow-orchestrator/SKILL.md",
         "step3-parent-pre-dispatch-fail-closed",
-        ("implementation_approval.status: approved", "digest", "pending", "R1/R2"),
+        (
+            "implementation_approval.status: approved", "digest", "pending", "R1/R2",
+            "G-PREDISPATCH-DOMAIN-CLEAN-001",
+        ),
     ),
     (
         "skills/workflow-orchestrator/SKILL.md",
@@ -317,7 +411,7 @@ BOUNDARY_MARKERS = (
     (
         "docs/agent-tasks/agent-workflow/02-report-creation.md",
         "step3-checker-does-not-mutate-state",
-        ("--check-implementation-approval", "pending", "R1/R2"),
+        ("--check-implementation-approval", "pending", "R1/R2", "G-PREDISPATCH-DOMAIN-CLEAN-001"),
     ),
 )
 
@@ -423,6 +517,8 @@ def main() -> int:
         test_step_status_report_path_binding,
         test_pre_dispatch_subcommand_rejects_wrong_position,
         test_validated_report_snapshot_binds_worker_input,
+        test_domain_docs_uncommitted_blocks_pre_dispatch,
+        test_domain_docs_dirty_cli_detail_has_gate_id,
         test_template_and_generated_boundary_contract,
         test_approval_copy_remains_within_ten_required_sections,
     ]

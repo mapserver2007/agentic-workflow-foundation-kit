@@ -9,6 +9,9 @@ gate-artifact.py:
   - --expect-status 不一致で FAIL (exit 1)
   - オプションなしの既存検査は維持（complete / incomplete / blocked / fatal 全対応）
 
+workflow-gate.sh step1:
+  - tracker 未作成で G-STEP1-TRACKER-001（exit 1）、作成済みなら gate-artifact.py の結果
+
 workflow-gate.sh step2-report:
   - step1/step2 envelope 欠落で exit 1
   - 有効な step1/step2 + report_path 一致で gate-report.py へ進む
@@ -21,6 +24,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -271,6 +275,35 @@ def _assert_missing_envelope_exit1(
             assert token not in result.stdout, f"[{label}] stdout must not contain {token!r}{out}"
 
 
+def test_step1_requires_tracker():
+    """step1: tracker が無ければ G-STEP1-TRACKER-001 で exit 1、あれば gate-artifact.py の結果になる。"""
+    if not _find_workflow_gate().exists():
+        print("  SKIP: workflow-gate.sh not found (pre-generate)", file=sys.stderr)
+        return
+    envelope = FIXTURES_DIR / "sample-report--step1.md"
+    expected_rc = _run_gate_artifact_cli([str(envelope)])
+
+    with tempfile.TemporaryDirectory() as tmp_str:
+        tmp = Path(tmp_str)
+        staged = _stage_gate(tmp)
+        match = re.search(r'^\s*TRACKER_REL="([^"]+)"', staged.read_text(encoding="utf-8"), re.MULTILINE)
+        assert match, "workflow-gate.sh に TRACKER_REL がありません"
+        tracker = tmp / match.group(1).replace("{campaign_id}", "C1")
+
+        missing = subprocess.run(["bash", str(staged), "step1", str(envelope)], capture_output=True, text=True)
+        out = f"\nstdout: {missing.stdout}\nstderr: {missing.stderr}"
+        assert missing.returncode == 1, f"tracker 未作成で exit 1 になるべき (got {missing.returncode}){out}"
+        assert "G-STEP1-TRACKER-001" in missing.stdout, out
+        assert "envelope 検査通過" not in missing.stdout, f"tracker 未作成なのに gate-artifact.py へ進んだ{out}"
+
+        tracker.parent.mkdir(parents=True, exist_ok=True)
+        tracker.write_text("# tracker\n", encoding="utf-8")
+        present = subprocess.run(["bash", str(staged), "step1", str(envelope)], capture_output=True, text=True)
+        out = f"\nstdout: {present.stdout}\nstderr: {present.stderr}"
+        assert "G-STEP1-TRACKER-001" not in present.stdout, out
+        assert present.returncode == expected_rc, f"gate-artifact.py と同じ結果になるべき (expected {expected_rc}){out}"
+
+
 def test_step2_report_envelope_missing_step1():
     """step2-report: step1 envelope 欠落で exit 1。"""
     _assert_missing_envelope_exit1(
@@ -458,6 +491,7 @@ def main() -> int:
         test_file_not_found_still_exit_2,
         test_step2_report_slug_binding_template_contract,
         # workflow-gate.sh envelope enforcement
+        test_step1_requires_tracker,
         test_step2_report_envelope_missing_step1,
         test_step2_report_envelope_missing_step2,
         test_step4_envelope_missing_step3,

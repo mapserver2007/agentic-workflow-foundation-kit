@@ -3,7 +3,7 @@
 # workflow-orchestrator フェーズ境界ゲートの統一ディスパッチャー。
 # 仕様: docs/QUALITY_GATE.md §1.7（ワークフローゲートディスパッチャー）/ §3（フェーズ境界）
 # 用法: workflow-gate.sh <step1|step2|step2-report|step3|step4|step5|review-start|step6|adr|artifact|redispatch|maintenance-docs|archive> [args...]
-#   step1        = ①→② 調査→レポート境界（gate-artifact.py 拡張済み Step① schema）
+#   step1        = ①→② 調査→レポート境界（tracker 存在検査 G-STEP1-TRACKER-001 → gate-artifact.py 拡張済み Step① schema）
 #   step2        = ② 機械退出（追跡必須セクション充足。実装開始承認は扱わない）
 #   step2-report = ② レポート構造・envelope検査（必須10セクション充足）
 #   step3        = ③→④ 実装→検証（step3 envelope + base 一致 + 実差分）
@@ -133,7 +133,18 @@ fi
 
 case "$STEP" in
   step1)
-    # ①→② 調査→レポート境界: gate-artifact.py（拡張済み Step① schema）
+    # ①→② 調査→レポート境界: 追跡ドキュメント（tracker）の存在 → gate-artifact.py（拡張済み Step① schema）
+    # tracker は Step① 冒頭で骨格を作る前提。無ければ G-STEP1-TRACKER-001 で止め、作成してから再実行させる。
+    ROOT_DIR="$(cd "$SCRIPT_DIR/../../../.." && pwd)"
+    TRACKER_REL="{{project.tracking_artifact}}"
+    TRACKER_DIR="$ROOT_DIR/$(dirname "$TRACKER_REL")"
+    TRACKER_GLOB="$(basename "$TRACKER_REL")"
+    TRACKER_GLOB="${TRACKER_GLOB//\{campaign_id\}/*}"
+    if ! find "$TRACKER_DIR" -maxdepth 1 -type f -name "$TRACKER_GLOB" 2>/dev/null | grep -q .; then
+      log "FAIL: [G-STEP1-TRACKER-001] 追跡ドキュメント（${TRACKER_REL}）が存在しません。"
+      log "  対処: [CONTEXT_SESSION] の campaign_id でこの tracker を作成し、framework.plan_required_sections の必須節を含む骨格を書いてから step1 を再実行してください。"
+      exit 1
+    fi
     exec python3 "$SCRIPT_DIR/gate-artifact.py" "$@"
     ;;
   step2)
