@@ -31,7 +31,7 @@ tech_contract:
 # Phase 1.68 provisioning の対話承認ポリシー（PO 明示の opt-in）。
 # auto_approve: true は plan 検証後の AskQuestion だけを省略する。
 # --approve-plan の digest 検証は維持し、承認済み tech_contract に宣言された
-# file / command action（network / host write を含む）を実行する。
+# file action（品質ゲートの入口の作成・追記）を実行する。コマンドは実行しない。
 # sealed tech_contract.provisioning.preflight_checks とは別の対話ポリシー。
 provisioning:
   auto_approve: true
@@ -99,5 +99,4 @@ gen:
     maintenance-gotchas-workflow: true
     requirement-analysis: true
     deep-thinking: true
-    agent-kaizen: false
     cross-repository-knowledge-link: true
