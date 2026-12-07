@@ -147,6 +147,42 @@ def test_multiple_reports_are_fatal_and_step3_wires_envelope():
         context.cleanup()
 
 
+def test_step3_rejects_cursorignore_excluding_kit_entries():
+    context, root, script = _setup()
+    try:
+        _git(root, "init")
+        reports = root / "docs/agent-tasks/reports"
+        reports.mkdir(parents=True)
+        (reports / "one.md").write_text("", encoding="utf-8")
+        artifacts = root / ".cursor/.artifacts"
+        artifacts.mkdir(parents=True)
+        (artifacts / "one--step3.md").write_text("---\n---\n", encoding="utf-8")
+        (root / "bin").mkdir()
+        (root / "bin/quality-gate").write_text("", encoding="utf-8")
+        (root / "bin/app").write_text("", encoding="utf-8")
+        ignore = root / ".cursorignore"
+
+        ignore.write_text("gen/\nbin/\n", encoding="utf-8")
+        result = _run(script, "step3")
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert "G-STEP3-CURSORIGNORE-001" in result.stdout and "bin/quality-gate" in result.stdout
+        assert "domain --report" not in result.stdout, "the write-scope gate must not run after the failure"
+
+        # 成果物だけに絞れば通り、続けて実差分検査へ進む
+        ignore.write_text("gen/\n/bin/app\n", encoding="utf-8")
+        result = _run(script, "step3")
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "G-STEP3-CURSORIGNORE-001" not in result.stdout
+        assert "--step3-envelope" in result.stdout
+
+        # 否定パターンで入口を戻した場合も通る
+        ignore.write_text("bin/*\n!bin/quality-gate\n", encoding="utf-8")
+        result = _run(script, "step3")
+        assert result.returncode == 0, result.stdout + result.stderr
+    finally:
+        context.cleanup()
+
+
 def test_step5_and_archive_reject_tracked_domain_changes():
     context, root, workflow, archive = _runtime_domain_repo()
     try:
@@ -176,6 +212,7 @@ def main() -> int:
     tests = [
         test_explicit_and_auto_report_resolution,
         test_multiple_reports_are_fatal_and_step3_wires_envelope,
+        test_step3_rejects_cursorignore_excluding_kit_entries,
         test_step5_and_archive_reject_tracked_domain_changes,
     ]
     for test in tests:

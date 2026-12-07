@@ -49,6 +49,30 @@ if [[ "$HANDOFF_FOUND" == "false" ]]; then
   echo "[PASS] handoff manifest 残存なし (G-SESSION-HANDOFF-001)"
 fi
 
+# --- G-SESSION-CURSORIGNORE-001: kit の入口が .cursorignore で除外されていない (WARN) ---
+# Cursor のサンドボックスは .cursorignore の対象を読めないため、除外されるとゲートが動かなくなる。
+# workflow-gate.sh の同名の配列と同じ内容に保つ。
+KIT_ENTRY_PATHS=(
+  bin/quality-gate
+  bin/_quality-gate-run.py
+  bin/project-setup
+  bin/foundation-gate
+  quality-gate.yaml
+  manifest.yaml
+  .cursor/skills/session-handover/scripts/workflow-gate.sh
+)
+IGNORED_ENTRIES=""
+if [[ -f "$PROJECT_DIR/.cursorignore" ]]; then
+  IGNORED_ENTRIES="$(git -C "$PROJECT_DIR" ls-files -c -o -i --exclude-from=.cursorignore -- "${KIT_ENTRY_PATHS[@]}" 2>/dev/null)" || IGNORED_ENTRIES=""
+fi
+if [[ -n "$IGNORED_ENTRIES" ]]; then
+  while IFS= read -r entry; do
+    echo "[WARN] kit の入口が .cursorignore で除外され、サンドボックスから読めない (G-SESSION-CURSORIGNORE-001): $entry"
+  done <<<"$IGNORED_ENTRIES"
+else
+  echo "[PASS] kit の入口は .cursorignore で除外されていない (G-SESSION-CURSORIGNORE-001)"
+fi
+
 # --- 追跡ドキュメント列挙 ---
 tracked=()
 while IFS= read -r f; do

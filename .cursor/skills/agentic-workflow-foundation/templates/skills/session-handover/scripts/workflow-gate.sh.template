@@ -6,7 +6,7 @@
 #   step1        = ①→② 調査→レポート境界（tracker 存在検査 G-STEP1-TRACKER-001 → gate-artifact.py 拡張済み Step① schema）
 #   step2        = ② 機械退出（追跡必須セクション充足。実装開始承認は扱わない）
 #   step2-report = ② レポート構造・envelope検査（必須10セクション充足）
-#   step3        = ③→④ 実装→検証（step3 envelope + base 一致 + 実差分）
+#   step3        = ③→④ 実装→検証（step3 envelope + kit 入口の .cursorignore 除外 + base 一致 + 実差分）
 #   step4        = ④ 実装→検証（profile selector: foundation=self / application=G-*）
 #   step5        = ④→⑤ 検証→PR（verification-gate.sh）
 #   review-start = 初回 Step⑤レビュー開始（prompt/session/PR/readback の fail-closed 境界）
@@ -21,6 +21,16 @@ set -u
 STEP="${1:-}"
 shift || true
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# kit の入口（ゲートの実行時に読むファイル）。session-start-gate.sh の同名の配列と同じ内容に保つ。
+KIT_ENTRY_PATHS=(
+  bin/quality-gate
+  bin/_quality-gate-run.py
+  bin/project-setup
+  bin/foundation-gate
+  quality-gate.yaml
+  manifest.yaml
+  .cursor/skills/session-handover/scripts/workflow-gate.sh
+)
 
 JSON_MODE=0
 EXPECT_FORMAT_VALUE=0
@@ -324,6 +334,20 @@ PY
     run_logged python3 "$SCRIPT_DIR/gate-artifact.py" "$STEP3_ENV" --expect-step step3 --expect-status complete
     rc=$?
     [[ $rc -eq 0 ]] || exit "$rc"
+    # G-STEP3-CURSORIGNORE-001: Cursor のサンドボックスは .cursorignore の対象を読めないため、
+    # kit の入口が除外されるとゲートが動かなくなる。ブループリントの bin/ 除外などで起きる。
+    if [[ -f "$ROOT_DIR/.cursorignore" ]]; then
+      if ! IGNORED_ENTRIES="$(git -C "$ROOT_DIR" ls-files -c -o -i --exclude-from=.cursorignore -- "${KIT_ENTRY_PATHS[@]}" 2>/dev/null)"; then
+        log "FATAL: [G-STEP3-CURSORIGNORE-001] .cursorignore を git で評価できません（git リポジトリか確認してください）"
+        exit 2
+      fi
+      if [[ -n "$IGNORED_ENTRIES" ]]; then
+        log "FAIL: [G-STEP3-CURSORIGNORE-001] .cursorignore が kit の入口を除外しています。サンドボックスから読めなくなり、ゲートが動きません:"
+        while IFS= read -r entry; do log "  $entry"; done <<<"$IGNORED_ENTRIES"
+        log "  対処: .cursorignore から該当するパターンを外すか、対象を成果物だけに絞ってから step3 を再実行してください（例: bin/ ではなく /bin/<アプリ名>）。"
+        exit 1
+      fi
+    fi
     # Step③→④ 実差分検査: G-WRITE-SCOPE-BASE-001 + G-WRITE-SCOPE-DOMAIN-001
     run_logged python3 "$SCRIPT_DIR/gate-domain-write-scope.py" --report "$REPORT_FILE" --repo "$ROOT_DIR" --step3-envelope "$STEP3_ENV"
     exit $?

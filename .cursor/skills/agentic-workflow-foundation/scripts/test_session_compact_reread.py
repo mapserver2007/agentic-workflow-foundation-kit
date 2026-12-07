@@ -963,6 +963,29 @@ def test_restore_freshness_line_and_stale_minutes() -> None:
             assert_equal(env.deliveries()[0]["stale_minutes"], stale, f"stale_minutes for {updated_at!r}")
 
 
+def test_restore_freshness_caps_future_updated_at_at_write_time() -> None:
+    """updated_at が tracker の書込み時刻より後なら、書込み時刻で鮮度を判定する。"""
+    with tempfile.TemporaryDirectory(prefix="restore-fresh-future-") as tmp:
+        env = Env(tmp)
+        env.write_tracker(status_tracker())
+        written = UPDATED_EPOCH - 40 * 60
+        os.utime(env.tracker, (written, written))
+        env.write_marker(env.pending, compacted_at=written + 30 * 60)
+        context = env.hook(FIXTURE_POST_TOOL_USE_PARENT)["additional_context"]
+        assert "compact の 30 分前の状況" in context, context
+        assert "実際の書込み時刻より後のため、書込み時刻で判定" in context, context
+        assert "compact 直前の状況" not in context, "a future updated_at must not look fresh"
+        assert_equal(env.deliveries()[0]["stale_minutes"], 30, "stale_minutes from the write time")
+        assert "date -u +%Y-%m-%dT%H:%M:%SZ" in context, "the restore context tells how to write updated_at"
+    with tempfile.TemporaryDirectory(prefix="restore-fresh-past-") as tmp:
+        env = Env(tmp)
+        env.write_tracker(status_tracker())
+        env.write_marker(env.pending, compacted_at=UPDATED_EPOCH + 5 * 60)
+        context = env.hook(FIXTURE_POST_TOOL_USE_PARENT)["additional_context"]
+        assert "compact 直前の状況" in context
+        assert "書込み時刻で判定" not in context, "a past updated_at is used as written"
+
+
 def test_restore_exchanges_from_progress_log() -> None:
     with tempfile.TemporaryDirectory(prefix="restore-exchanges-") as tmp:
         env = Env(tmp)
@@ -1281,6 +1304,7 @@ def main() -> int:
         test_restore_injects_status_block_and_stops_at_next_section,
         test_restore_truncates_oversized_block,
         test_restore_freshness_line_and_stale_minutes,
+        test_restore_freshness_caps_future_updated_at_at_write_time,
         test_restore_exchanges_from_progress_log,
         test_restore_exchanges_respect_byte_limits,
         test_restore_exchanges_scale_with_long_progress_log,

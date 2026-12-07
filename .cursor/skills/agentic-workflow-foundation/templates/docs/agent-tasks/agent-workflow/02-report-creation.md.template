@@ -170,6 +170,8 @@ PO が完成レポートのレビューと実装開始を承認したとき、�
 
 PO の承認前に、表のパスが `docs/tech-stack.md` の必読節の配置規則に適合することを確認する。既存踏襲により、ブループリントから外れる点がある場合は、「5. 実装方針」の注意事項に明記する（外れの是正は別タスクにする）。この確認は助言（Advisory）で、機械ゲートはない（`gate-report.py` は配置根拠を検査しない）。承認 payload が使う列は、先頭列（変更対象ファイル）と末尾列（変更内容）だけで、配置根拠の列は含まれない。
 
+`.cursorignore` を変更する行は、kit の入口（`bin/` の wrapper、`quality-gate.yaml`、`manifest.yaml`、`.cursor/skills/`）を除外しない内容で書く。ブループリントが `bin/` などの除外を求める場合は、成果物だけ（例: `/bin/<アプリ名>`）に絞り、そのことを「5. 実装方針」の注意事項に書く（理由と検査は [03-implementation.md](03-implementation.md) §3.1）。
+
 {{#if cross_repo_knowledge.enabled}}
 ### 関連リポジトリ参照の記録
 

@@ -171,6 +171,7 @@ G-{GATE}-{CATEGORY}-{NNN}
 | G-SESSION-STALE-001 | `{{project.tracking_artifact}}` がファイル mtime 基準で 24 時間以上未更新でない | WARN（exit 0）で停滞ファイル列挙（注意喚起のみ） |
 | G-SESSION-DONE-001 | 完了チェックがすべて `[x]` の追跡ドキュメントが残存していない | WARN（exit 0）で残存ファイル列挙（整理が必要であることを通知） |
 | G-SESSION-TRACKER-001 | 同一 campaign の session で prompt_count >= {{framework.budget_thresholds.tracker_stale_prompt_count}} に達しているのに、追跡ドキュメントが session 開始前から未更新でない | WARN（exit 0）で追跡ドキュメント未更新を注意喚起 |
+| G-SESSION-CURSORIGNORE-001 | kit の入口（`bin/quality-gate` / `bin/project-setup` / `quality-gate.yaml` / `manifest.yaml`{{#if agent_workflow.gate_scripts}} / `workflow-gate.sh`{{/if}} など）が `.cursorignore` で除外されていない（Cursor のサンドボックスは除外対象を読めず、ゲートが動かなくなるため） | WARN（exit 0）で除外された入口を列挙 |
 {{#if agent_workflow.enabled}}| G-SESSION-ARCH-001 | 完了チェック 6 項目が `[x]` のレポートで archive 検査が exit 0 | FAIL（exit 1）。検査は移動しない。表示された `git mv` を実行する |
 | G-SESSION-ARCH-002 | 同じ完了レポートの対象パス付き archive 検査が exit 1 になる | WARN（exit 0）。archive 検査 exit 2 は session-start も exit 2。完了チェック見出しの重複も exit 2 |
 | G-SESSION-REPORT-001 | `docs/agent-tasks/reports/` 直下の通常 `.md`（`*-review.md` / archives 除外）が mtime 基準で24時間以上未更新でない | WARN（exit 0）で停滞ファイル列挙。未追跡ファイルも対象で、git log は使用しない |
@@ -345,7 +346,7 @@ workflow-gate.sh step6 {{agent_workflow.ticket.example}}
 
 **step2-report envelope 必須検査**: `workflow-gate.sh step2-report` はレポート構造検査（`gate-report.py`）の前に、対応する step1/step2 の complete envelope（G-ARTIFACT）の存在と妥当性を検査する。report basename、step1/step2 envelope prefix、両 front matter の `campaign_slug`、step2 の `report_path` stem、`report_slug` を同じ campaign slug に束縛する。envelope 欠落・不正・不一致は exit 1（`gate-report.py` を実行しない）。
 
-**step3 / step4 envelope 必須検査**: `workflow-gate.sh step3` は Step③ complete を検査し、`G-WRITE-SCOPE-BASE-001` と `G-WRITE-SCOPE-DOMAIN-001` が PASS の場合だけ④ worker を dispatch できる。`workflow-gate.sh step4` は防御層として同じ Step③基準 SHA・実差分検査を再実行した後、対応する step3/step4 の complete envelope（G-ARTIFACT）の存在と妥当性を検査する。Step③ complete は `untracked_files` が必須（G-ARTIFACT-STEP3-UNTRACKED-001）。envelope 欠落・不正または実差分違反は exit 1（profile に応じた code gate と `gate-test.py` を実行しない）。`foundation` profile では `bin/foundation-gate self`、`application` profile では G-GEN + `bin/quality-gate verify` を実行し、コードゲート成功後に完了チェック3項目を検査する。
+**step3 / step4 envelope 必須検査**: `workflow-gate.sh step3` は Step③ complete を検査し、`G-STEP3-CURSORIGNORE-001`（kit の入口が `.cursorignore` で除外されていない。違反は exit 1、`.cursorignore` を git で評価できなければ exit 2）、`G-WRITE-SCOPE-BASE-001`、`G-WRITE-SCOPE-DOMAIN-001` が PASS の場合だけ④ worker を dispatch できる。`workflow-gate.sh step4` は防御層として同じ Step③基準 SHA・実差分検査を再実行した後、対応する step3/step4 の complete envelope（G-ARTIFACT）の存在と妥当性を検査する。Step③ complete は `untracked_files` が必須（G-ARTIFACT-STEP3-UNTRACKED-001）。envelope 欠落・不正または実差分違反は exit 1（profile に応じた code gate と `gate-test.py` を実行しない）。`foundation` profile では `bin/foundation-gate self`、`application` profile では G-GEN + `bin/quality-gate verify` を実行し、コードゲート成功後に完了チェック3項目を検査する。
 {{/if}}
 {{/if}}
 
@@ -422,11 +423,11 @@ campaign tracker `{{project.tracking_artifact}}`（1キャンペーン = 1追跡
 {{#if agent_workflow.gate_scripts}}
 | フェーズ境界 | 前フェーズの出口条件 | 後フェーズの入口条件 | 出口検査 |
 | --- | --- | --- | --- |
-| **セッション開始** | （前セッション終了時）handoff manifest 消費済み | 新セッションの整合性確認完了 | `session-start-gate.sh`（§1.5：handoff / tracker 停滞{{#if agent_workflow.enabled}} / ARCH-001・ARCH-002 / reports 停滞{{/if}}） |
+| **セッション開始** | （前セッション終了時）handoff manifest 消費済み | 新セッションの整合性確認完了 | `session-start-gate.sh`（§1.5：handoff / kit 入口の `.cursorignore` 除外 / tracker 停滞{{#if agent_workflow.enabled}} / ARCH-001・ARCH-002 / reports 停滞{{/if}}） |
 | **Step① 調査 → レポート** | Step① envelope complete + 調査結果の整理完了 + 追跡ドキュメント（tracker）が存在する | Step② worker dispatch 可 | `workflow-gate.sh step1 <step1-envelope>`（tracker 存在検査 G-STEP1-TRACKER-001 → envelope 完全検査） |
 | **Step② 機械退出** | report + step2 envelope complete + `step2-report` PASS + `step2` PASS | 完成レポートを PO に提示して待機 | `workflow-gate.sh step2-report` → `workflow-gate.sh step2`。PO承認はこの機械ゲートに含めない |
 | **Step③ 親 pre-dispatch** | step2 envelope の `step=step2` + `status=complete` + CLI `report_path` と `envelope.report_path` の resolve 一致 + `implementation_approval.status: approved` + `decider: PO` + 必須payload抽出成功 + 現在reportからの digest 再計算一致 + Domain docs に未コミットの変更・未追跡ファイルが無い（`G-PREDISPATCH-DOMAIN-CLEAN-001`。違反時は承認を維持してコミット後に再実行） + 実装開始指示 | Step③ worker dispatch 可（exit 0 のみ） | 全文は worker-dispatch「Step②→③ 承認境界」。必須の親 pre-dispatch fail-closed 検査を実行し、exit 0 のときだけ dispatch する。 |
-| **実装 → 検証** | Step③ worker complete | ④ worker dispatch 可 | `workflow-gate.sh step3`（step3 complete → G-WRITE-SCOPE-BASE-001 → G-WRITE-SCOPE-DOMAIN-001） |
+| **実装 → 検証** | Step③ worker complete | ④ worker dispatch 可 | `workflow-gate.sh step3`（step3 complete → G-STEP3-CURSORIGNORE-001 → G-WRITE-SCOPE-BASE-001 → G-WRITE-SCOPE-DOMAIN-001） |
 | **Step④ コード検証** | step3 境界 PASS + Step④ worker complete | コードゲート + 完了チェック3項目を実行できる状態 | `workflow-gate.sh step4`（step3/step4 envelope + defense-in-depth の SHA/実差分検査 → profile selector → `gate-test.py`） |
 | **検証 → PR レビュー** | §1.1 コードゲート全 PASS（G-GEN / G-BUILD / G-LINT / G-TEST）| PR が `{{project.tracking_artifact}}` にリンクされ、初回 Mode A の `review-start` が PASS | `workflow-gate.sh step5`（G-WRITE-SCOPE-DOMAIN-001 による Domain 実差分検査後、`session.verification.gate_command` 実行）→ `workflow-gate.sh review-start`（Step③/④ + prompt/session/PR/readback 再検証） |
 | **PR レビュー → 完了** | レビュー指摘対応完了 + 「レビュー完了承認」記録（`承認取得済み`）+ `{{project.tracking_artifact}}` 完了チェックすべて `[x]` | 完了報告へ進行可 | `workflow-gate.sh step6`{{#if agent_workflow.step6.project_gate_command}}（プロジェクトゲート → `plan-gate.sh review`）{{/if}}。Step⑤の出口かつStep⑥の入口 |

@@ -112,6 +112,8 @@ RED / YELLOW / CHECKPOINT の判定と、stop の `followup_message` による�
 
 催促の値（{{framework.budget_thresholds.tracker_nudge_stale_minutes}} 分 / {{framework.budget_thresholds.tracker_nudge_interval_minutes}} 分）は暫定で、`stale_minutes` の実測で見直す（値の調整は ADR 不要）。
 
+AI は時計を持たずに `updated_at` を書くため、催促と注入の 2 つの Hook は、tracker の mtime（実際の書込み時刻）より後の `updated_at` を mtime で頭打ちにして判定する。未来の値で催促が止まったり、古い状況が「compact 直前」と表示されたりするのを防ぐためである。頭打ちにしたときは、催促文と鮮度の行にその旨を書く。更新指示には `date -u +%Y-%m-%dT%H:%M:%SZ` の出力を書くよう添える。
+
 `session-tracker-nudge.sh` は全ツール呼び出しで走るため、速い経路を持つ。`{session_id}.tracker-nudge` マーカーに「次に判定してよい時刻（UNIX 秒）」を 1 行で書き、時刻前なら `jq` を起動せずに `{}` を返す。催促したときは「現在 + 再催促間隔」、tracker が新しいときは「更新時刻 + 催促までの分数」、campaign や tracker が無い・compact 直後の注入が進行中のときは「現在 + 60 秒」を書く。subagent 内のイベントと別セッションのイベントは対象外。
 
 ### compact 直後の状況注入（pending-reread パターン）

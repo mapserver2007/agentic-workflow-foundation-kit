@@ -121,6 +121,7 @@ STALE_SECONDS=$(( STALE_MINUTES * 60 ))
 INTERVAL_SECONDS=$(( INTERVAL_MINUTES * 60 ))
 
 # ---- 最終更新時刻: 「## 現在の状況」節の updated_at。取れなければ（旧形式・未記入）tracker の mtime ----
+# AI は時計を持たずに updated_at を書くため、mtime（実際の書込み時刻）より後の値は mtime で頭打ちにする。
 UPDATED_AT_LINE="$(awk '
   /^## / {
     if (inblock) exit
@@ -134,8 +135,13 @@ BASE_EPOCH=""
 if [[ -n "$UPDATED_ISO" ]]; then
   BASE_EPOCH="$(jq -n -r --arg t "$UPDATED_ISO" '$t | fromdateiso8601' 2>/dev/null)" || BASE_EPOCH=""
 fi
+MTIME_EPOCH="$(date -r "$TRACKER_FILE" +%s 2>/dev/null)" || MTIME_EPOCH=""
+FUTURE_UPDATED_AT=false
 if ! [[ "$BASE_EPOCH" =~ ^[0-9]+$ ]]; then
-  BASE_EPOCH="$(date -r "$TRACKER_FILE" +%s 2>/dev/null)" || BASE_EPOCH=""
+  BASE_EPOCH="$MTIME_EPOCH"
+elif [[ "$MTIME_EPOCH" =~ ^[0-9]+$ ]] && (( BASE_EPOCH > MTIME_EPOCH )); then
+  BASE_EPOCH="$MTIME_EPOCH"
+  FUTURE_UPDATED_AT=true
 fi
 if ! [[ "$BASE_EPOCH" =~ ^[0-9]+$ ]]; then
   write_marker $(( NOW + SHORT_RECHECK_SECONDS ))
@@ -157,7 +163,10 @@ fi
 write_marker $(( NOW + INTERVAL_SECONDS ))
 AGE_MINUTES=$(( AGE_SECONDS / 60 ))
 NUDGE="[CONTEXT_TRACKER_NUDGE] 追跡ドキュメント（${TRACKER_FILE}）の「## 現在の状況」が ${AGE_MINUTES} 分以上更新されていない。"
-NUDGE+=$'\n'"作業の区切りで、現在地と次の一手 / 有効な判断 / ユーザーの回答と承認 / 追加の制約 / 作業中の発見を反映して「## 現在の状況」を更新し、updated_at（UTC。例: 2026-12-05T03:00:00Z）を書き換えよ。撤回・置換した判断は「判断履歴」へ移す。"
+NUDGE+=$'\n'"作業の区切りで、現在地と次の一手 / 有効な判断 / ユーザーの回答と承認 / 追加の制約 / 作業中の発見を反映して「## 現在の状況」を更新し、updated_at を書き換えよ（値は date -u +%Y-%m-%dT%H:%M:%SZ の出力を書き、推測で書かない）。撤回・置換した判断は「判断履歴」へ移す。"
+if [[ "$FUTURE_UPDATED_AT" == "true" ]]; then
+  NUDGE+=$'\n'"記入済みの updated_at（${UPDATED_ISO}）は、実際の書込み時刻より後になっていた。書込み時刻で判定した。"
+fi
 NUDGE+=$'\n'"更新したら元の作業に戻る。ユーザーへの言及は不要。"
 
 jq -n --arg c "$NUDGE" '{ additional_context: $c }'

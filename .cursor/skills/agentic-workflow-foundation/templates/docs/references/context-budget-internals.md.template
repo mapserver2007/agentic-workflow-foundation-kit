@@ -139,7 +139,7 @@ compact が起きても作業を同じチャットで続けられるよう、com
 設計上の注意:
 
 - 状態はマーカーファイルだけで持ち、state JSON には書かない。flock が無い macOS で、他の Hook の state 更新と競合させないため
-- 鮮度は tracker の `updated_at`（UTC・ISO 8601）と compact 時刻の差で 1 行にして示す。`updated_at` が無ければ「鮮度は不明」。5 分以内なら「compact 直前の状況」、それより古ければ「compact の X 分前の状況。それ以降の内容は要約を優先せよ」とする
+- 鮮度は tracker の `updated_at`（UTC・ISO 8601）と compact 時刻の差で 1 行にして示す。`updated_at` が無ければ「鮮度は不明」。5 分以内なら「compact 直前の状況」、それより古ければ「compact の X 分前の状況。それ以降の内容は要約を優先せよ」とする。`updated_at` が tracker の mtime（実際の書込み時刻）より後なら、mtime で判定し、その旨を鮮度の行に書く（AI は時計を持たずに `updated_at` を書くため。催促の `session-tracker-nudge.sh` も同じ扱い）
 - 直近のやり取りは、`progress.jsonl` を 1 行ずつパースして取り出す（並行追記で壊れた行があるため、ファイル全体を 1 回の `jq` に渡さない）。思考の二重記録は `(at, kind, summary)` で重複を除く（種別ごとの末尾 100 件に絞ってから除く。長いログでもフックの timeout に収めるため）。応答（`response`）はターンの終了時に記録されるので、ターンの途中で compact した場合、進行中ターンの応答は含まれない
 - 状況ブロックの抽出と直近のやり取りの組み立ては、reread と observer で同一の関数群（`restore-lib`）を持つ。変更時は両方を同じ内容に直す（テストが一致を検査する）
 - 確認の回数は数えない（後退経路）。並列に呼ばれた同じバッチのツールは、AI が差し込み文を見る前に postToolUse を終えるため、回数で打ち切ると読む前に `unverified` になりうる。打ち切りは stop で行う
