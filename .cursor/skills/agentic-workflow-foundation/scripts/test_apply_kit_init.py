@@ -623,6 +623,129 @@ def _test_gen_skills() -> list[str]:
     return errors
 
 
+def _init_with_github_pr(body: str | None) -> str:
+    """github_pr セクションを持つ init.yaml。body が None なら github_pr を書かない。"""
+    text = (
+        "version: 1\n"
+        "project:\n"
+        "  name: github-pr-test\n"
+        "tech_stack_design:\n"
+        "  filename: APP_DESIGN_BESTPRACTICE.md\n"
+    )
+    return text if body is None else text + "github_pr:\n" + body
+
+
+def _test_github_pr() -> list[str]:
+    """github_pr.mode（PR 発行手段）→ root manifest の github_pr.wrapper_mode（bool）の投影。"""
+    errors: list[str] = []
+    inserted_prompt = "github_pr:\n  enabled: true\n  wrapper_mode: false\n"
+    inserted_wrapper = "github_pr:\n  enabled: true\n  wrapper_mode: true\n"
+
+    # P1. mode: prompt → wrapper_mode: false を enabled の直後へ挿入（旧 root manifest に当該キーが無い場合）
+    rc, out_prompt, log = _run(MANIFEST_WITH_FEATURES, _init_with_github_pr("  mode: prompt\n"))
+    if rc != 0:
+        errors.append(f"github_pr prompt: expected exit 0, got {rc}\n{log}")
+    if inserted_prompt not in out_prompt:
+        errors.append(f"github_pr prompt: wrapper_mode: false not inserted after enabled\n{out_prompt}")
+    if out_prompt.count("wrapper_mode:") != 1:
+        errors.append("github_pr prompt: wrapper_mode must appear exactly once")
+    # 隣のブロックを壊さない
+    if "github_issue:\n  enabled: true\n" not in out_prompt:
+        errors.append("github_pr prompt: neighbouring github_issue block was damaged")
+
+    # P2. mode: wrapper → wrapper_mode: true
+    rc, out_wrapper, log = _run(MANIFEST_WITH_FEATURES, _init_with_github_pr("  mode: wrapper\n"))
+    if rc != 0:
+        errors.append(f"github_pr wrapper: expected exit 0, got {rc}\n{log}")
+    if inserted_wrapper not in out_wrapper:
+        errors.append(f"github_pr wrapper: wrapper_mode: true not inserted\n{out_wrapper}")
+
+    # P3. 冪等（2 回目は byte-identical）と、既存の wrapper_mode 行の更新（挿入ではなく置換）
+    with tempfile.TemporaryDirectory(prefix="test-github-pr-") as tmp:
+        m = Path(tmp) / "manifest.yaml"
+        i = Path(tmp) / "init.yaml"
+
+        def apply_mode(mode: str) -> tuple[int, str]:
+            i.write_text(_init_with_github_pr(f"  mode: {mode}\n"), encoding="utf-8")
+            r = subprocess.run(
+                [sys.executable, str(APPLY), "--manifest", str(m), "--init", str(i)],
+                check=False, capture_output=True, text=True, env=dict(os.environ),
+            )
+            return r.returncode, m.read_text(encoding="utf-8")
+
+        m.write_text(out_prompt, encoding="utf-8")
+        rc, again = apply_mode("prompt")
+        if rc != 0 or again != out_prompt:
+            errors.append("github_pr idempotency: second apply changed manifest or failed")
+        rc, switched = apply_mode("wrapper")
+        if rc != 0 or inserted_wrapper not in switched or switched.count("wrapper_mode:") != 1:
+            errors.append(f"github_pr switch prompt -> wrapper: expected in-place update\n{switched}")
+
+    # P4. 省略時は root の github_pr に触れない（seed 既定の wrapper_mode: true が使われる）
+    rc, out, log = _run(MANIFEST_WITH_FEATURES, _init_with_github_pr(None))
+    if rc != 0:
+        errors.append(f"github_pr omitted: expected exit 0, got {rc}\n{log}")
+    if "wrapper_mode" in out:
+        errors.append("github_pr omitted: wrapper_mode must not be written when github_pr.mode is omitted")
+    # 省略時は、手編集で prompt にした root の値を戻さない
+    hand_edited = MANIFEST_WITH_FEATURES.replace(
+        "github_pr:\n  enabled: true\n", inserted_prompt
+    )
+    rc, out, log = _run(hand_edited, _init_with_github_pr(None))
+    if rc != 0 or inserted_prompt not in out:
+        errors.append("github_pr omitted: hand-edited wrapper_mode: false must be kept")
+    # 省略時でも、root に wrapper_mode: null が明示されている場合はキー不在と区別して exit 1
+    null_wrapper_mode = MANIFEST_WITH_FEATURES.replace(
+        "github_pr:\n  enabled: true\n",
+        "github_pr:\n  enabled: true\n  wrapper_mode: null\n",
+    )
+    rc, _, log = _run(null_wrapper_mode, _init_with_github_pr(None))
+    if rc != 1 or "github_pr.wrapper_mode は bool 必須" not in log:
+        errors.append(f"github_pr omitted with null wrapper_mode: expected exit 1, got {rc}\n{log}")
+
+    # P5. gen.skills の agent-github-pr（enabled）と、github_pr.mode（wrapper_mode）は独立
+    rc, out, log = _run(
+        MANIFEST_WITH_FEATURES,
+        _init_with_skills({"agent-github-pr": False}) + "github_pr:\n  mode: prompt\n",
+    )
+    if rc != 0:
+        errors.append(f"github_pr with gen.skills: expected exit 0, got {rc}\n{log}")
+    if "github_pr:\n  enabled: false\n  wrapper_mode: false\n" not in out:
+        errors.append(f"github_pr with gen.skills: enabled / wrapper_mode must be independent\n{out}")
+
+    # P6. 不正入力 → exit 2、manifest は無変更
+    bad_cases = {
+        "unknown mode": "  mode: gh\n",
+        "bool mode": "  mode: true\n",
+        "null mode": "  mode: null\n",
+        "unknown key": "  mode: prompt\n  extra: bad\n",
+    }
+    for label, body in bad_cases.items():
+        rc, out, log = _run(MANIFEST_WITH_FEATURES, _init_with_github_pr(body))
+        if rc != 2:
+            errors.append(f"github_pr {label}: expected exit 2, got {rc}\n{log}")
+        if out != MANIFEST_WITH_FEATURES:
+            errors.append(f"github_pr {label}: manifest changed although validation failed")
+    not_mapping = _init_with_github_pr(None) + "github_pr: prompt\n"
+    rc, out, log = _run(MANIFEST_WITH_FEATURES, not_mapping)
+    if rc != 2 or out != MANIFEST_WITH_FEATURES:
+        errors.append(f"github_pr not mapping: expected exit 2 and unchanged manifest, got {rc}\n{log}")
+
+    # P7. 投影先の github_pr ブロックが root に無い → 無音でスキップせず exit 2、manifest は無変更
+    rc, out, log = _run(MANIFEST_FIXTURE, _init_with_github_pr("  mode: prompt\n"))
+    if rc != 2 or "github_pr" not in log:
+        errors.append(f"github_pr missing block: expected exit 2 naming github_pr, got {rc}\n{log}")
+    if out != MANIFEST_FIXTURE:
+        errors.append("github_pr missing block: manifest changed on projection failure")
+
+    # P8. --check は書き込まない
+    rc, out, log = _run(MANIFEST_WITH_FEATURES, _init_with_github_pr("  mode: prompt\n"), ["--check"])
+    if rc != 0 or out != MANIFEST_WITH_FEATURES:
+        errors.append("github_pr --check: expected exit 0 and unchanged manifest")
+
+    return errors
+
+
 def _expect_exit2(errors: list[str], cases: tuple, prefix: str = "") -> None:
     """(label, init) の各行を MANIFEST_FIXTURE へ apply し、exit 2 を検査する。"""
     for label, init_text in cases:
@@ -894,6 +1017,9 @@ def main() -> int:
 
     # 35. gen.skills（生成 skill の選択）
     errors.extend(_test_gen_skills())
+
+    # 36. github_pr.mode（PR 発行手段）→ github_pr.wrapper_mode
+    errors.extend(_test_github_pr())
 
     if errors:
         for e in errors:
