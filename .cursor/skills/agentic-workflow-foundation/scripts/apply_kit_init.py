@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""init.yaml から root manifest.yaml の project.*、github_access、
+"""init.yaml から root manifest.yaml の project.*、github_access、github_pr.wrapper_mode、
 生成 skill の feature フラグ（gen.skills）を適用する（Phase 1.5）。
 
 init.yaml は生成物ではなく、初回実行前から存在する初期入力 SoT。
 workflow_pattern は "開発型" 固定。
 feature フラグは gen.skills を書いた場合だけ書き換える（省略時は root manifest に触れない）。
+github_pr.mode（wrapper / prompt）は、書いた場合だけ root manifest の github_pr.wrapper_mode（bool）へ
+投影する（省略時は root manifest に触れず、seed 既定の wrapper_mode: true が使われる）。
+テンプレートの条件分岐は truthiness のみ評価するため、文字列ではなく bool で持つ。
 tech_stack_design.filename は必須で、project.tech_stack_design_filename に書き込む。
 旧版が書いた root manifest の project.context_budget（および旧形式のトップレベル context_budget）は、
 apply のたびに取り除く（無ければ何もしない）。init.yaml の context_budget は廃止済みで、残っていればエラーにする。
@@ -35,7 +38,7 @@ DEFAULT_INIT = os.path.join(ROOT, "init.yaml")
 
 ALLOWED_TOP_KEYS = {
     "version", "project", "tech_stack_design",
-    "tech_contract", "provisioning", "github_access", "gen",
+    "tech_contract", "provisioning", "github_access", "github_pr", "gen",
 }
 ALLOWED_GEN_KEYS = {"skills"}
 ALLOWED_PROJECT_KEYS = {"name"}
@@ -44,6 +47,9 @@ ALLOWED_TECH_CONTRACT_KEYS = {"auto_approve"}
 ALLOWED_PROVISIONING_KEYS = {"auto_approve"}
 ALLOWED_GITHUB_ACCESS_KEYS = {"api_credential_provider", "keychain"}
 ALLOWED_GITHUB_KEYCHAIN_KEYS = {"service", "account"}
+ALLOWED_GITHUB_PR_KEYS = {"mode"}
+# github_pr.mode の値。wrapper は wrapper_mode: true、prompt は wrapper_mode: false に投影する。
+GITHUB_PR_MODES = ("wrapper", "prompt")
 FORBIDDEN_TOP_KEYS = {"workflow_pattern", "features", "deep_thinking", "cross_repo_knowledge"}
 # 禁止キーのうち、移行先を案内するもの。
 FORBIDDEN_TOP_KEY_HINTS = {
@@ -244,8 +250,33 @@ def _validate_init(init: dict) -> list[str]:
                         "provider=keychain では github_access.keychain.account は非空必須"
                     )
 
+    errors.extend(_validate_github_pr(init))
     errors.extend(_validate_gen(init))
 
+    return errors
+
+
+def _validate_github_pr(init: dict) -> list[str]:
+    """github_pr（PR 発行手段）のバリデーション。github_pr が無ければ検査しない。"""
+    errors: list[str] = []
+    if "github_pr" not in init:
+        return errors
+    github_pr = init["github_pr"]
+    if not isinstance(github_pr, dict):
+        errors.append(
+            f"github_pr はマッピング必須（実際: {type(github_pr).__name__}）。"
+            "使わないなら github_pr ごと削除すること"
+        )
+        return errors
+    for key in github_pr:
+        if key not in ALLOWED_GITHUB_PR_KEYS:
+            errors.append(f"未知キー github_pr.{key}")
+    if "mode" in github_pr:
+        mode = github_pr["mode"]
+        if not isinstance(mode, str) or mode not in GITHUB_PR_MODES:
+            errors.append(
+                f"github_pr.mode は {list(GITHUB_PR_MODES)} のいずれか必須（実際: {mode!r}）"
+            )
     return errors
 
 
@@ -359,6 +390,10 @@ def _resolve_values(init: dict, manifest_dir: str) -> dict:
     )
     github_keychain_account = keychain.get("account", "")
 
+    # github_pr.mode を書いた場合だけ bool に解決する。省略時は None（root manifest に触れない）。
+    github_pr_mode = (init.get("github_pr") or {}).get("mode")
+    github_pr_wrapper_mode = None if github_pr_mode is None else github_pr_mode == "wrapper"
+
     skills = _resolve_skills(init)
     agent_workflow_enabled = None
     agent_workflow_causes: list[str] = []
@@ -378,6 +413,7 @@ def _resolve_values(init: dict, manifest_dir: str) -> dict:
         "github_credential_provider": github_credential_provider,
         "github_keychain_service": github_keychain_service,
         "github_keychain_account": github_keychain_account,
+        "github_pr_wrapper_mode": github_pr_wrapper_mode,
     }
 
 
@@ -474,6 +510,25 @@ def _set_github_access(lines: list[str], values: dict) -> list[str]:
     prefix = [] if insert_at == 0 or lines[insert_at - 1].strip() == "" else [""]
     suffix = [] if insert_at >= len(lines) or lines[insert_at].strip() == "" else [""]
     return lines[:insert_at] + prefix + block + suffix + lines[insert_at:]
+
+
+def _set_github_pr_wrapper_mode(lines: list[str], values: dict) -> list[str]:
+    """github_pr.mode を root manifest の github_pr.wrapper_mode（bool）へ投影する。
+
+    github_pr.mode を書いていない場合は何もしない。wrapper_mode 行が無い既存の root manifest でも
+    enabled の直後へ挿入する（github_pr ブロック自体が無い場合は ProjectionError）。
+    """
+    wrapper_mode = values.get("github_pr_wrapper_mode")
+    if wrapper_mode is None:
+        return lines
+    start, _ = _find_top_block(lines, "github_pr")
+    if start is None:
+        raise ProjectionError("root manifest に github_pr ブロックが無いため、github_pr.mode を投影できない")
+    return _set_or_insert_scalar(
+        lines, "github_pr", "wrapper_mode",
+        "true" if wrapper_mode else "false",
+        after_key="enabled",
+    )
 
 
 class ProjectionError(ValueError):
@@ -656,6 +711,7 @@ def _render_manifest(content: str, values: dict) -> str:
     )
     lines = _remove_legacy_context_budget(lines)
     lines = _set_github_access(lines, values)
+    lines = _set_github_pr_wrapper_mode(lines, values)
     lines = _set_skill_features(lines, values)
 
     return newline.join(lines)
@@ -711,6 +767,19 @@ def _verify_owned_keys(manifest: dict, expected: dict | None = None) -> list[str
         issues.append("github_access.keychain.account が不正")
     if actual["github_credential_provider"] == "keychain" and account == "":
         issues.append("provider=keychain で github_access.keychain.account が空")
+
+    # github_pr.wrapper_mode は seed 既定で存在するが、旧 root manifest には無いことがある。
+    # 存在する場合のみ bool 必須とし、init.yaml で github_pr.mode を書いた場合は投影結果と一致を要求する。
+    wrapper_mode = _manifest_value_at(manifest, ("github_pr", "wrapper_mode"))
+    if wrapper_mode is not None and not isinstance(wrapper_mode, bool):
+        issues.append(f"github_pr.wrapper_mode は bool 必須: {wrapper_mode!r}")
+    expected_wrapper_mode = (expected or {}).get("github_pr_wrapper_mode")
+    if expected_wrapper_mode is not None and wrapper_mode is not expected_wrapper_mode:
+        issues.append(
+            "github_pr.wrapper_mode の投影不一致: "
+            f"expected={expected_wrapper_mode!r}, actual={wrapper_mode!r}"
+        )
+
     if expected is not None:
         for key, actual_value in actual.items():
             if actual_value != expected[key]:
@@ -771,6 +840,15 @@ def _report_skills(values: dict) -> None:
         )
 
 
+def _report_github_pr(values: dict) -> None:
+    """github_pr.mode の解決結果を表示する。"""
+    wrapper_mode = values.get("github_pr_wrapper_mode")
+    if wrapper_mode is None:
+        _out("INFO", "github_pr.mode 未指定。github_pr.wrapper_mode（root manifest）には触れない")
+        return
+    _out("INFO", f"github_pr.mode={'wrapper' if wrapper_mode else 'prompt'}（wrapper_mode={wrapper_mode}）")
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="init.yaml → root manifest.yaml の project 適用")
     parser.add_argument("--manifest", default=DEFAULT_MANIFEST)
@@ -819,6 +897,7 @@ def main(argv=None) -> int:
          f"github_keychain_service={values['github_keychain_service']!r} "
          f"github_keychain_account={values['github_keychain_account']!r}")
     _report_skills(values)
+    _report_github_pr(values)
 
     if args.check:
         _out("INFO", "--check モード。書き込みスキップ")

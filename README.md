@@ -217,12 +217,13 @@ AI の push/fetch/clone/pull は `bin/*-safe` wrapper 経由の HTTPS に限定�
 
 ## seed default（オプション機能）
 
-seed / root `manifest.yaml` では、オプション機能の seed default がすべて `enabled: true` です。無効化は root manifest の直接編集 → 再生成で行います（`init.yaml` では設定しない）。
+seed / root `manifest.yaml` では、オプション機能の seed default がすべて `enabled: true` です。無効化は `init.yaml > gen.skills`、または root manifest の直接編集 → 再生成で行います。`init.yaml` で設定できるオプション設定は、`gen.skills`（skill の有効・無効）と `github_pr.mode`（PR 発行手段。下記）だけです。
 
 | 設定キー | seed default | 生成物 |
 | --- | --- | --- |
 | `code_review.enabled` | `true` | `agent-code-review`、`bin/github-git-fetch-safe`、`bin/github-pr-{reviews,comment,reply}-safe` |
-| `github_pr.enabled` | `true` | `agent-github-pr`、`bin/github-pr-create-safe` |
+| `github_pr.enabled` | `true` | `agent-github-pr`、`agent-github-pr/pr-prompt.md`（seed）、`bin/github-pr-create-safe` |
+| `github_pr.wrapper_mode` | `true` | `agent-github-pr` の PR 発行手段。`true` は wrapper 経由、`false` は `pr-prompt.md` を展開した任意プロンプトを出力。`init.yaml > github_pr.mode` から投影される |
 | `github_issue.enabled` | `true` | `agent-github-issue`、`bin/github-issue-{create,read}-safe` |
 | `coderabbit.enabled` | `true` | `.coderabbit.yaml` |
 | `agent_workflow.enabled` | `true` | `docs/agent-tasks/**`、`workflow-orchestrator`、`requirement-analysis`、各種 gate スクリプト |
@@ -234,6 +235,19 @@ seed / root `manifest.yaml` では、オプション機能の seed default が�
 
 `bin/_github-auth.sh` と `bin/_github-{app,keychain}-auth.sh` は、`code_review` / `github_pr` / `github_issue` / `cross_repo_knowledge` のいずれかが有効な場合に共通 backend として生成されます。
 
+### PR 発行手段（`github_pr.mode`）
+
+`agent-github-pr` が PR をどう発行するかは、`init.yaml > github_pr.mode` で選びます。スキル自体の有効・無効（`gen.skills.agent-github-pr`）とは別の設定です。
+
+| `mode` | root manifest への投影 | 動作 |
+| --- | --- | --- |
+| `wrapper`（既定） | `github_pr.wrapper_mode: true` | `bin/github-pr-create-safe` 経由で GitHub PR を作成する（`github_access` の provider を使用） |
+| `prompt` | `github_pr.wrapper_mode: false` | GitHub API / push を行わず、`.cursor/skills/agent-github-pr/pr-prompt.md` のプレースホルダ（`{base}` `{head}` `{title}` `{body}`）を展開した任意プロンプトを出力する。GitHub App を使えない環境（Devin など）向け |
+
+- `github_pr` を書かない場合、root manifest の `wrapper_mode` には触れません（seed 既定の `true` = wrapper）。
+- `pr-prompt.md` は `mode: seed` で、初回生成のみです。ユーザーが任意のプロンプトに編集でき、再生成で上書きされません。audit も必須文字列を要求しません。
+- `prompt` モードでも `bin/github-pr-create-safe` と共通 backend は生成されます（`agent-code-review` などが共有するため）。AI は push しないので、ヘッドブランチはユーザーが事前に push します。PR を作成した後は、PR URL をチャットで共有すると、`agent-code-review` や workflow-orchestrator の Step ⑤ に進めます。
+
 > Phase 1.68 は承認済み `tech_contract.runtime_materialization.actions` を扱います。kit の provisioning は品質ゲートの入口（器）を作ることだけで、依存の install・lockfile 更新・ツールチェーンの導入は行いません（雛形モードは廃止しました）。`bin/project-setup --plan` は書込みをせず、描画と所有権の競合を検査して計画を提示します。入口の作成・追記は、その計画を明示承認した後の `--apply` だけが実行します。`Makefile` / `package.json` 等はアプリ所有ファイルであり `outputs[]` / audit の対象外です。
 
 ## 生成ワークフロー
@@ -242,7 +256,7 @@ Cursor では対象プロジェクトで「Agentic 基盤を生成して」「�
 
 1. **Phase 1**: seed manifest / templates / resolver を変更する必要がある場合だけ更新する
 2. **Phase 1.45**: `run_resolved_engine.py bootstrap` で root `manifest.yaml` を作成、または `framework:` ブロックを seed から同期する
-3. **Phase 1.5**: `init.yaml` → `apply_kit_init.py` で project / `github_access`（API と AI HTTPS Git の単一 credential provider）を確定する
+3. **Phase 1.5**: `init.yaml` → `apply_kit_init.py` で project / `github_access`（API と AI HTTPS Git の単一 credential provider）/ `github_pr.mode`（PR 発行手段）を確定する
 4. **Phase 1.55**: 廃止。`min_context_window_tokens` は警告閾値の撤去後に使い道が無くなったため、入力（`init.yaml > context_budget`）ごと削除した。`framework.budget_thresholds` は seed manifest の固定値
 5. **Phase 1.6**: 廃止。技術ブループリントは Phase 2 の `mode: split` の出力（`docs/tech-stack/` と索引 `docs/tech-stack.md`）に置き換えた
 6. **Contract lifecycle**: SoT fingerprint 不一致時だけ対話 SKILL が draft を起案し、schema・安全性検証と PO 承認後に root `manifest.yaml > tech_contract` へ pinする

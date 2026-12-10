@@ -84,6 +84,98 @@ def test_github_pr_false_removes_wrapper_guidance() -> None:
         assert "gh pr create --base" not in rendered
 
 
+def _github_pr_output(manifest: dict, path: str) -> dict:
+    matches = [out for out in manifest["outputs"] if out.get("path") == path]
+    assert len(matches) == 1, path
+    return copy.deepcopy(matches[0])
+
+
+def test_github_pr_wrapper_mode_switches_skill_branches() -> None:
+    skill_template = SKILL_DIR / "templates" / "skills" / "agent-github-pr" / "SKILL.md.template"
+    seed = _manifest()
+    # seed 既定は wrapper（init.yaml で github_pr を書かない場合に使われる）
+    assert seed["github_pr"]["wrapper_mode"] is True
+
+    prompt_manifest = copy.deepcopy(seed)
+    prompt_manifest["github_pr"]["wrapper_mode"] = False
+    wrapper = _render(skill_template, seed)
+    prompt = _render(skill_template, prompt_manifest)
+
+    for label, rendered in (("wrapper", wrapper), ("prompt", prompt)):
+        assert "{{" not in rendered and "}}" not in rendered, label
+        assert rendered.startswith("---\nname: agent-github-pr\n"), label
+        assert "## 前提条件" in rendered, label
+        # 両モード共通の Step 1〜3
+        for step in ("### Step 1:", "### Step 2:", "### Step 3:", "### Step 4:"):
+            assert step in rendered, f"{label}: {step}"
+
+    # wrapper モード: 従来どおり wrapper 経由（fail-closed 前提・mktemp・wrapper 実行を維持）
+    assert 'test -x bin/github-pr-create-safe || { echo "GitHub wrapper not found" >&2; exit 1; }' in wrapper
+    assert "bin/github-pr-create-safe {base}" in wrapper
+    assert 'mktemp "${TMPDIR:-/tmp}/pr-title.XXXXXX"' in wrapper
+    assert "references/pr-commands.md" in wrapper
+    assert "pr-prompt.md" not in wrapper
+
+    # prompt モード: wrapper / gh / push を使わず、pr-prompt.md を展開して出力する
+    assert "pr-prompt.md" in prompt
+    assert "test -f .cursor/skills/agent-github-pr/pr-prompt.md" in prompt
+    assert "git push -u origin {head}" in prompt
+    for forbidden in (
+        "github-pr-create-safe",
+        "GitHub wrapper not found",
+        "mktemp",
+        "TITLE_FILE",
+        "references/pr-commands.md",
+    ):
+        assert forbidden not in prompt, forbidden
+    assert "### Step 4: 依頼文の出力" in prompt
+    assert "### Step 4: PR 作成" not in prompt
+
+
+def test_github_pr_required_sections_follow_wrapper_mode() -> None:
+    skill_template = SKILL_DIR / "templates" / "skills" / "agent-github-pr" / "SKILL.md.template"
+    seed = _manifest()
+    for wrapper_mode in (True, False):
+        manifest = copy.deepcopy(seed)
+        manifest["github_pr"]["wrapper_mode"] = wrapper_mode
+        out = _github_pr_output(manifest, ".cursor/skills/agent-github-pr/SKILL.md")
+        run_resolved_engine._resolve_required_sections(manifest, out)
+        resolved = out["required_sections"]
+        assert ("github-pr-create-safe" in resolved) is wrapper_mode
+        # audit は部分文字列で検査する。どちらのモードでも、解決後の必須文字列は生成物に含まれる
+        rendered = _render(skill_template, manifest)
+        for section in resolved:
+            assert section in rendered, f"wrapper_mode={wrapper_mode}: {section}"
+
+
+def test_github_pr_prompt_seed_is_freely_editable_and_renders() -> None:
+    manifest = _manifest()
+    out = _github_pr_output(manifest, ".cursor/skills/agent-github-pr/pr-prompt.md")
+    assert out["mode"] == "seed"
+    assert out["feature"] == "github_pr"
+    # ユーザーが自由に編集する前提のため、audit に必須文字列を持たせない
+    assert not out.get("required_sections")
+
+    template = SKILL_DIR / "templates" / "skills" / "agent-github-pr" / "pr-prompt.md.template"
+    rendered = _render(template, manifest)
+    assert "{{" not in rendered and "}}" not in rendered
+    for placeholder in ("{base}", "{head}", "{title}", "{body}"):
+        assert placeholder in rendered
+    assert rendered.count("<!-- prompt:begin -->") == 1
+    assert rendered.count("<!-- prompt:end -->") == 1
+
+    # wrapper_mode に関わらず、github_pr が有効な間は生成対象（モード切替後も雛形が存在する）
+    for wrapper_mode in (True, False):
+        variant = copy.deepcopy(manifest)
+        variant["github_pr"]["wrapper_mode"] = wrapper_mode
+        paths = {o["path"] for o in run_resolved_engine._filter_outputs_by_features(variant)["outputs"]}
+        assert ".cursor/skills/agent-github-pr/pr-prompt.md" in paths
+    disabled = copy.deepcopy(manifest)
+    disabled["github_pr"]["enabled"] = False
+    paths = {o["path"] for o in run_resolved_engine._filter_outputs_by_features(disabled)["outputs"]}
+    assert ".cursor/skills/agent-github-pr/pr-prompt.md" not in paths
+
+
 def test_agents_optional_sections_are_empty_or_rendered_as_configured() -> None:
     manifest = _manifest()
     empty = _conditionals(
@@ -474,6 +566,9 @@ def main() -> int:
     tests = (
         test_foundation_false_removes_self_validation_references,
         test_github_pr_false_removes_wrapper_guidance,
+        test_github_pr_wrapper_mode_switches_skill_branches,
+        test_github_pr_required_sections_follow_wrapper_mode,
+        test_github_pr_prompt_seed_is_freely_editable_and_renders,
         test_agents_optional_sections_are_empty_or_rendered_as_configured,
         test_agents_and_claude_fixed_boundaries_render_from_seed_and_resolved_manifest,
         test_session_start_report_conditionals_and_runtime_contract,

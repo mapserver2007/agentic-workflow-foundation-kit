@@ -77,6 +77,28 @@ github_access:
     service: agentic-workflow-github-api
     account: agent-github-access
 
+# agent-github-pr の PR 発行手段（root manifest.yaml > github_pr.wrapper_mode へ投影）。
+#
+# gen.skills.agent-github-pr（スキル自体の有効・無効）とは別の設定:
+#   - gen.skills.agent-github-pr: スキルを生成するかどうか
+#   - github_pr.mode:             生成されたスキルが PR をどう発行するか
+#
+# mode:
+#   wrapper:
+#     bin/github-pr-create-safe 経由で GitHub PR を作成する（省略時の既定）。
+#     init.yaml の github_access で選択した provider を使う。
+#   prompt:
+#     GitHub API / push を行わず、.cursor/skills/agent-github-pr/pr-prompt.md を
+#     読んでプレースホルダ（{base} {head} {title} {body}）を展開した任意プロンプトを
+#     出力する（Devin など、GitHub App を使えない環境向け）。
+#     pr-prompt.md は初回生成のみ（mode: seed）。以後はユーザーが自由に編集できる。
+#     AI は push しないため、ヘッドブランチはユーザーが事前に push する。
+#
+# github_pr セクション / mode を書かない場合、root manifest.yaml の github_pr には触れない
+# （seed 既定の wrapper が使われる）。
+github_pr:
+  mode: wrapper
+
 # 生成ファイルの制御。現在のキーは skills のみ。
 gen:
   # 生成する skills の選択（PO 明示の設定）。キーは生成される skill のディレクトリ名。

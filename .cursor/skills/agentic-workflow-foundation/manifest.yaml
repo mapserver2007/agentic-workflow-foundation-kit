@@ -422,9 +422,14 @@ code_review:
 #   init.yaml の gen.skills で制御する（対応は apply_kit_init.py の SKILL_FEATURE_PATHS）。
 #   gen.skills を書かない場合は root manifest を直接編集する。seed default: true。
 #   enabled: true の場合のみ outputs[] の feature: github_pr エントリが生成対象になる。
+#   wrapper_mode: PR 発行手段の分岐フラグ。seed default: true（bin/github-pr-create-safe 経由）。
+#     false の場合は pr-prompt.md（seed）を展開した任意プロンプトを出力する。
+#     init.yaml の github_pr.mode（wrapper / prompt）から apply_kit_init.py が投影する。
+#     テンプレートの条件分岐は truthiness のみ評価するため、文字列ではなく bool で持つ。
 # ------------------------------------------------------------
 github_pr:
   enabled: true
+  wrapper_mode: true
 
 # ------------------------------------------------------------
 # (2h) github_issue — agent-github-issue スキル（オプション生成）
@@ -1371,7 +1376,17 @@ outputs:
     required_sections:
       - "name: agent-github-pr"
       - "## 前提条件"
-      - "github-pr-create-safe"
+      # wrapper 固有の記述。prompt モード（github_pr.wrapper_mode: false）では SKILL.md から外れるため条件付き。
+      - text: "github-pr-create-safe"
+        feature: github_pr.wrapper_mode
+  # agent-github-pr の依頼文雛形（PR 発行手段が prompt のとき、SKILL.md が読み込んで出力する）。
+  # mode: seed — 初回生成のみ。以後はユーザーが任意のプロンプトへ自由に編集する（再生成で上書きしない）。
+  # 自由編集を前提とするため required_sections は付けない（付けると kit 自身の audit が編集で落ちる）。
+  # github_pr.enabled: true の間は wrapper_mode に関わらず生成する（モード切替後に雛形が存在するように）。
+  - path: .cursor/skills/agent-github-pr/pr-prompt.md
+    template: skills/agent-github-pr/pr-prompt.md.template
+    mode: seed
+    feature: github_pr
   - path: .cursor/skills/agent-github-pr/references/pr-commands.md
     template: skills/agent-github-pr/references/pr-commands.md.template
     mode: render
