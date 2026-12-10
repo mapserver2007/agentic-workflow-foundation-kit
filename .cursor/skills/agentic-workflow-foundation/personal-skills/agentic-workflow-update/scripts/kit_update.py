@@ -272,10 +272,23 @@ def _preflight_overlay(path: Path) -> None:
     if not text.strip():
         raise FatalUpdateError(f"KU-OVERLAY-001: root manifest が空です: {path}")
     top_level = []
+    # ブロックスカラー（`|` `|-` `|+`）本体の生タブは内容（Makefile レシピ等）として正規。
+    # ローダ（genlib）と emitter も保持するため、タブ検査だけを本体行で免除する。
+    block_header_indent: int | None = None
     for raw in text.splitlines():
-        if "\t" in raw:
-            raise FatalUpdateError(f"KU-OVERLAY-001: tab indentation は使用できません: {path}")
         indent = len(raw) - len(raw.lstrip(" "))
+        in_block_body = False
+        if block_header_indent is not None:
+            if not raw.strip() or indent > block_header_indent:
+                in_block_body = True
+            else:
+                block_header_indent = None
+        if "\t" in raw and not in_block_body:
+            raise FatalUpdateError(
+                f"KU-OVERLAY-001: ブロックスカラー外のタブは使用できません: {path}"
+            )
+        if not in_block_body and re.search(r"(?:^|[:\-]\s+)\|[+-]?\s*(?:#.*)?$", raw.lstrip(" ")):
+            block_header_indent = indent
         if indent % 2 != 0:
             raise FatalUpdateError(
                 f"KU-OVERLAY-001: indentation は半角スペース2単位です: {path}"

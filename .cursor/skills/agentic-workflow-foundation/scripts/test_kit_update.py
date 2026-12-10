@@ -598,6 +598,32 @@ def test_malformed_overlay_stops_before_fetch() -> None:
         _assert_stops_before_fetch(app, "malformed overlay の後に fetch が呼ばれた")
 
 
+def test_preflight_allows_tab_only_inside_block_scalar() -> None:
+    """Makefile レシピ等のブロックスカラー本体のタブは通し、それ以外のタブは fetch 前に止める。"""
+    block = (
+        "version: 1\n"
+        "tech_contract:\n"
+        "  entries:\n"
+        "    - name: gen\n"
+        "      content: |\n"
+        "        gen:\n"
+        "        \t@exit 1\n"
+        "  after: ok\n"
+    )
+    with _tmp("kit-update-preflight-tab-block-") as base:
+        overlay = base / "manifest.yaml"
+        _write(base, "manifest.yaml", block)
+        UPDATE._preflight_overlay(overlay)
+    with _tmp("kit-update-preflight-tab-indent-") as base:
+        app = _app_repo(base)
+        _write(app, "manifest.yaml", "project:\n\tname: x\n")
+        _assert_stops_before_fetch(app, "インデントのタブの後に fetch が呼ばれた")
+    with _tmp("kit-update-preflight-tab-outside-") as base:
+        app = _app_repo(base)
+        _write(app, "manifest.yaml", block + "  other: a\tb\n")
+        _assert_stops_before_fetch(app, "ブロック外のタブの後に fetch が呼ばれた")
+
+
 def test_divergent_external_overlay_stops_before_fetch() -> None:
     with _tmp("kit-update-overlay-") as base:
         app = _app_repo(base)
@@ -1875,6 +1901,7 @@ def main() -> int:
         ("missing manifest reaches fetch", test_missing_manifest_reaches_fetch_as_kit_body_only),
         ("explicit or unusable overlay", test_explicit_or_unusable_overlay_still_stops_before_fetch),
         ("malformed overlay preflight", test_malformed_overlay_stops_before_fetch),
+        ("preflight tab only in block scalar", test_preflight_allows_tab_only_inside_block_scalar),
         ("divergent external overlay", test_divergent_external_overlay_stops_before_fetch),
         ("same digest overlay", test_same_digest_overlay_copies_work_tree_only),
         ("plan digest and preimage", test_plan_digest_and_preimage_reject_unapproved_apply),
