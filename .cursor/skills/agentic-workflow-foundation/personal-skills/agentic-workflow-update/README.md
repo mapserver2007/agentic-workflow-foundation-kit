@@ -20,7 +20,7 @@
 
 kit 本体と split の削除は、plan に表示し、`retirement=delete` の承認があるときだけ実行します。`keep` はミラーが収束しないため使えません。
 
-**廃止した kit 同梱スキル `technology-stack-unified-design`**: このスキルは kit 本体の同期対象（`KIT_BODY_ROOTS`）から外れました。updater は廃止したルートを同期対象として知らないため、以前の更新で配置済みの対象アプリの `.cursor/skills/technology-stack-unified-design/` を削除候補にも出さず、そのまま残します。不要なら、対象アプリで `.cursor/skills/technology-stack-unified-design/` を手動で削除してください。また、旧 host updater はこのルートを clone に求めて `KU-KITBODY-001` で停止するため、この版への更新前に、SKILL.md の「初回利用時の host updater bootstrap」で host updater を更新してください。
+**廃止した kit 同梱スキル `technology-stack-unified-design`**: このスキルは kit 本体の同期対象（`KIT_BODY_ROOTS`）から外れました。updater は廃止したルートを同期対象として知らないため、以前の更新で配置済みの対象アプリの `.cursor/skills/technology-stack-unified-design/` を削除候補にも出さず、そのまま残します。不要なら、対象アプリで `.cursor/skills/technology-stack-unified-design/` を手動で削除してください。また、旧 host updater は、clone にこのルートが残っている間は旧ルートを引き続き同期してしまい、clone からルートも削除された場合は `KU-KITBODY-001` で停止するため、この版への更新前に、SKILL.md の「初回利用時の host updater bootstrap」で host updater を更新してください。
 
 適用後は、対象アプリ内の foundation で `run_resolved_engine.py check` を実行し、再生成差分がゼロであることを確認します（`generate` は実行しません）。ただし、アプリ直下に root `manifest.yaml` が無い `kit_body_only` の plan では実行しません（次項）。
 

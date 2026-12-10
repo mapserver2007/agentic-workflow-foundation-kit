@@ -113,8 +113,8 @@ updater の正本を `.cursor/skills/agentic-workflow-update` から
 この移設リリースでは、上の bootstrap が必須である。
 
 同様に、kit本体のルート（`KIT_BODY_ROOTS`）から `technology-stack-unified-design` を外したリリースでも、
-上の bootstrap が必須である。旧 host updater は、cloneに無いそのルートを `KU-KITBODY-001`
-（clone に kit 本体のルートがありません）で致命停止するためである。
+上の bootstrap が必須である。旧 host updater は、cloneにそのルートが残っている間は旧ルートを引き続き同期してしまい、
+cloneからルートも削除された場合は `KU-KITBODY-001`（clone に kit 本体のルートがありません）で致命停止するためである。
 
 orphan、rename、またはkit本体・splitの削除候補がある場合は、計画全体の承認の前に delete か keep を選ぶ。
 kit本体とsplitの削除候補がある plan では、`keep` を選べない（`delete` のときだけ plan が通る）。
