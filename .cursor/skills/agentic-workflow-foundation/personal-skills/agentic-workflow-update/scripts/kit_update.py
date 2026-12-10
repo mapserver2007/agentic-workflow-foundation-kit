@@ -561,6 +561,8 @@ def _collect_files(base: Path, root: Path) -> dict[Path, Path]:
             if _is_ignored_name(name):
                 continue
             path = current_path / name
+            if _in_roots(path.relative_to(base), EXCLUDED):
+                continue
             if path.is_symlink() or not path.is_file():
                 raise UpdateError(
                     "KU-KITBODY-001: symlink または通常ファイルでないものは同期できません: "

@@ -1357,6 +1357,22 @@ def test_personal_skills_are_excluded_from_foundation_mirror() -> None:
         assert (app / FOUNDATION_SKILL / "scripts/run_resolved_engine.py").is_file()
 
 
+def test_personal_skills_regular_file_is_excluded_from_foundation_mirror() -> None:
+    """対象アプリに personal-skills が通常ファイルとして存在しても比較・削除候補から除外し、警告のみで維持する。"""
+    with _sandbox() as (app, clone, work, _):
+        _write(app, str(PERSONAL_SKILLS), "regular-file\n")
+        plan = _plan(app, clone, work, kit_body_roots=(FOUNDATION_SKILL,))
+        prefix = str(PERSONAL_SKILLS)
+        assert not any(item["path"].startswith(prefix) for item in plan["changes"]), plan["changes"]
+        assert not any(path.startswith(prefix) for path in plan["kit_body_removed"]), plan["kit_body_removed"]
+        assert not plan["blocking_issues"], plan["blocking_issues"]
+        assert any("KU-HOST-001" in item and prefix in item for item in plan["warnings"]), plan["warnings"]
+        UPDATE._validate_plan(plan, app, plan["plan_digest"])
+        UPDATE._apply_plan(plan)
+        assert _text(app, PERSONAL_SKILLS) == "regular-file\n"
+        assert (app / FOUNDATION_SKILL / "scripts/run_resolved_engine.py").is_file()
+
+
 def test_legacy_updater_in_app_still_warns_and_is_untouched() -> None:
     with _sandbox() as (app, clone, work, _):
         _write(app, f"{LEGACY_UPDATER_SKILL}/SKILL.md", "legacy-copy\n")
@@ -1816,6 +1832,7 @@ def main() -> int:
         ("kit body deletion needs delete", test_kit_body_deletion_without_delete_approval_cannot_apply),
         ("kit body excludes updater", test_kit_body_never_includes_updater_or_outside_roots),
         ("personal-skills excluded from mirror", test_personal_skills_are_excluded_from_foundation_mirror),
+        ("personal-skills regular file excluded", test_personal_skills_regular_file_is_excluded_from_foundation_mirror),
         ("legacy updater warns", test_legacy_updater_in_app_still_warns_and_is_untouched),
         ("kit body catalog roots", test_kit_body_catalog_rejects_kit_roots),
         ("kit body clone root missing", test_kit_body_clone_root_missing_is_fatal),
