@@ -76,7 +76,6 @@ DENY_PREFIXES = (
 KIT_BODY_ROOTS = (
     Path(".cursor/skills/agentic-workflow-foundation"),
     Path(".cursor/skills/agentic-workflow-engine"),
-    Path(".cursor/skills/technology-stack-unified-design"),
     Path(".cursor/docs/AI_AGENT_UNIFIED_DESIGN.md"),
     Path(".cursor/docs/AI_BUSINESS_AGENT_SUITE.md"),
 )

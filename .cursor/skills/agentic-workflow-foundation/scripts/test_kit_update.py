@@ -1392,14 +1392,17 @@ def test_kit_body_catalog_rejects_kit_roots() -> None:
 
 def test_kit_body_clone_root_missing_is_fatal() -> None:
     with _sandbox() as (app, clone, work, _):
-        with _fails(UPDATE.FatalUpdateError, "clone に無い kit 本体のルートが受理された", "KU-KITBODY-001"):
-            _plan(
-                app,
-                clone,
-                work,
-                kit_body_roots=(Path(".cursor/skills/technology-stack-unified-design"),),
-            )
-        assert not (app / ".cursor/skills/technology-stack-unified-design").exists()
+        missing_root = Path(".cursor/docs/AI_BUSINESS_AGENT_SUITE.md")
+        assert missing_root in UPDATE.KIT_BODY_ROOTS
+        assert not (clone / missing_root).exists()
+        with _fails(
+            UPDATE.FatalUpdateError,
+            "clone に無い kit 本体のルートが受理された",
+            "KU-KITBODY-001",
+            "clone に kit 本体のルートがありません",
+        ):
+            _plan(app, clone, work, kit_body_roots=(missing_root,))
+        assert not (app / missing_root).exists()
 
 
 def test_kit_body_ignores_bytecode_and_rejects_symlinks() -> None:
@@ -1447,9 +1450,14 @@ def test_mirror_kit_body_makes_work_equal_to_clone() -> None:
         _write(work / ENGINE_SCRIPTS, "genlib.py", "stale\n")
         UPDATE._mirror_kit_body(clone, work, (ENGINE_SCRIPTS,))
         assert _read_tree(work / ENGINE_SCRIPTS) == _read_tree(clone / ENGINE_SCRIPTS)
-        with _fails(UPDATE.FatalUpdateError, "clone に無いルートのミラーが受理された", "KU-KITBODY-001"):
+        with _fails(
+            UPDATE.FatalUpdateError,
+            "clone に無いルートのミラーが受理された",
+            "KU-KITBODY-001",
+            "clone に kit 本体のルートがありません",
+        ):
             UPDATE._mirror_kit_body(
-                clone, work, (Path(".cursor/skills/technology-stack-unified-design"),)
+                clone, work, (Path(".cursor/docs/AI_BUSINESS_AGENT_SUITE.md"),)
             )
 
 

@@ -169,10 +169,6 @@ agentic-workflow-foundation-kit/
         │       ├── genlib.py
         │       ├── generate.py
         │       └── audit.py
-        ├── technology-stack-unified-design/  # ── キット同梱（生成しない）──
-        │   ├── SKILL.md                      # 既存実装から技術スタック設計書を起こす
-        │   ├── references/
-        │   └── scripts/
         │
         └── （生成スキル）                     # session-planning, session-handover,
                                                # campaign-cleanup, domain-docs,
@@ -190,7 +186,6 @@ agentic-workflow-foundation-kit/
 | [`agentic-workflow-foundation`](.cursor/skills/agentic-workflow-foundation/SKILL.md) | 基盤の設定スキル。root `manifest.yaml` の生成、tech stack 事実取り込み、`tech_contract` の承認・投影、明示承認付き Provisioning、一時 resolved skill-dir 作成、生成・監査を担う（Domain 層本文の充填は担わない） |
 | [`agentic-workflow-engine`](.cursor/skills/agentic-workflow-engine/SKILL.md) | 生成・監査エンジン。設定スキルから渡された `manifest.yaml + templates/` を決定論的に変換する |
 | [`agentic-workflow-update`](.cursor/skills/agentic-workflow-foundation/personal-skills/agentic-workflow-update/SKILL.md) | 固定 public URL から kit を取得し、対象アプリの overlay で候補生成・差分承認・安全同期を行う更新専用スキル（ホスト個人スキルとして配置。正本は foundation 配下の `personal-skills/`）。更新責務は [README](.cursor/skills/agentic-workflow-foundation/personal-skills/agentic-workflow-update/README.md) |
-| [`technology-stack-unified-design`](.cursor/skills/technology-stack-unified-design/SKILL.md) | 既存実装のローカル snapshot から技術スタック統一設計書の reverse-draft を作るキット同梱スキル。foundation の生成物ではない |
 
 生成先プロジェクトで利用可能になるスキル（本リポジトリでは dogfooding 済み）:
 
@@ -332,7 +327,7 @@ python3 ~/.cursor/skills/agentic-workflow-update/scripts/kit_update.py apply \
 
 同期対象は次の3つと lock です。
 
-- **kit 本体**（foundation / engine / `technology-stack-unified-design` / upstream design docs 2 本）:
+- **kit 本体**（foundation / engine / upstream design docs 2 本）:
   kit の clone と対象アプリを直接比較してミラーします。clone に無いファイルは削除対象です。
   updater（`agentic-workflow-update`）自身は同期しません。
 - **アプリ overlay から再生成された render / marker 成果物**: 従来どおり lock と比較します。
@@ -345,6 +340,12 @@ plan の `retirement` が指定されたときだけ、計画全体の承認後�
 削除は `delete` のときだけ実行し、`keep` は使えません（ミラーが収束しないため）。
 `mode: split` の索引（`docs/tech-stack.md`）は orphan にしません。以前の kit では同じパスが
 `render` で、旧 lock に残っていても、所有が render から split へ移っただけだからです。
+
+廃止した kit 同梱スキル `technology-stack-unified-design` は、同期対象から外れました。updater は
+廃止したルートを知らないため、配置済みの対象アプリの `.cursor/skills/technology-stack-unified-design/` を
+削除候補にせず、そのまま残します。不要なら対象アプリで手動で削除してください。旧 host updater は
+このルートを clone に求めて `KU-KITBODY-001` で停止するため、更新前に host updater の bootstrap
+（updater の SKILL.md「初回利用時の host updater bootstrap」）が必要です。
 
 `scope: full` の適用後は、対象アプリ内の foundation で `run_resolved_engine.py check` を実行し、再生成差分が
 ゼロであることを確認します（`generate` は実行しません）。`scope: kit_body_only` では実行しません。
