@@ -694,6 +694,14 @@ def _test_github_pr() -> list[str]:
     rc, out, log = _run(hand_edited, _init_with_github_pr(None))
     if rc != 0 or inserted_prompt not in out:
         errors.append("github_pr omitted: hand-edited wrapper_mode: false must be kept")
+    # 省略時でも、root に wrapper_mode: null が明示されている場合はキー不在と区別して exit 1
+    null_wrapper_mode = MANIFEST_WITH_FEATURES.replace(
+        "github_pr:\n  enabled: true\n",
+        "github_pr:\n  enabled: true\n  wrapper_mode: null\n",
+    )
+    rc, _, log = _run(null_wrapper_mode, _init_with_github_pr(None))
+    if rc != 1 or "github_pr.wrapper_mode は bool 必須" not in log:
+        errors.append(f"github_pr omitted with null wrapper_mode: expected exit 1, got {rc}\n{log}")
 
     # P5. gen.skills の agent-github-pr（enabled）と、github_pr.mode（wrapper_mode）は独立
     rc, out, log = _run(

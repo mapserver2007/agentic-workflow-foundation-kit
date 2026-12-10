@@ -771,7 +771,12 @@ def _verify_owned_keys(manifest: dict, expected: dict | None = None) -> list[str
     # github_pr.wrapper_mode は seed 既定で存在するが、旧 root manifest には無いことがある。
     # 存在する場合のみ bool 必須とし、init.yaml で github_pr.mode を書いた場合は投影結果と一致を要求する。
     wrapper_mode = _manifest_value_at(manifest, ("github_pr", "wrapper_mode"))
-    if wrapper_mode is not None and not isinstance(wrapper_mode, bool):
+    github_pr = manifest.get("github_pr")
+    if (
+        isinstance(github_pr, dict)
+        and "wrapper_mode" in github_pr
+        and not isinstance(wrapper_mode, bool)
+    ):
         issues.append(f"github_pr.wrapper_mode は bool 必須: {wrapper_mode!r}")
     expected_wrapper_mode = (expected or {}).get("github_pr_wrapper_mode")
     if expected_wrapper_mode is not None and wrapper_mode is not expected_wrapper_mode:
