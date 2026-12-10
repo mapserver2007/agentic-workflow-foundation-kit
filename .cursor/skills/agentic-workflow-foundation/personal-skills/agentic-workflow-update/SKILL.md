@@ -44,7 +44,8 @@ cloneとの直接比較でミラー同期し、生成成果物を反映する更
 - orphan、rename、kit本体またはsplitの削除候補がある plan は、`retirement` が指定されたときだけ apply できる。未指定では apply しない。
   kit本体とsplitの削除は `retirement=delete` のときだけ実行する。`keep` ではミラーが収束しないため `KU-ORPHAN-001` で停止する。
 - preimage不一致、未承認の計画はapplyしない。
-- updater自身（`.cursor/skills/agentic-workflow-update`）は対象アプリへ同期も削除もしない。対象アプリに既にあるときは plan の `warnings` に出す。
+- updater自身の正本（kitのclone内の `.cursor/skills/agentic-workflow-foundation/personal-skills/`）は、foundationの内側にあるが対象アプリへ同期も削除もしない（kit本体のミラーから外す）。
+  旧配置（`.cursor/skills/agentic-workflow-update`）や `personal-skills/` が対象アプリに既にあるときは plan の `warnings` に出す。
 - 適用後の検証は、`scope: full` のとき、対象アプリ内のfoundationの `run_resolved_engine.py check` だけを実行する。`generate` は実行しない
   （manifest移行、legacy cleanup、host配置は承認計画の対象外）。`scope: kit_body_only` では実行しない。
 - 自動 commit / push はしない。
@@ -105,6 +106,11 @@ python3 /tmp/agentic-workflow-foundation-kit/.cursor/skills/agentic-workflow-fou
 原子的に配置される。対象アプリの作業ツリーや root manifest は変更されない。
 host updater が更新されたことを確認してから、対象アプリで `plan` を実行する。
 `apply` は plan が成功した後の更新経路なので、host updater の bootstrap 手段には使わない。
+
+updater の正本を `.cursor/skills/agentic-workflow-update` から
+`.cursor/skills/agentic-workflow-foundation/personal-skills/agentic-workflow-update` へ移したため、
+移設前の host updater は、移設後の clone に対して `plan` が `KU-HOST-001` で止まる（旧パスの正本が clone に無い）。
+この移設リリースでは、上の bootstrap が必須である。
 
 orphan、rename、またはkit本体・splitの削除候補がある場合は、計画全体の承認の前に delete か keep を選ぶ。
 kit本体とsplitの削除候補がある plan では、`keep` を選べない（`delete` のときだけ plan が通る）。

@@ -16,7 +16,7 @@
 - **kit 本体**: kit の clone と対象アプリを直接比較し、上書きと、clone に無いファイルの削除を行います。対象は `.cursor/skills/agentic-workflow-foundation/`、`.cursor/skills/agentic-workflow-engine/`、`.cursor/skills/technology-stack-unified-design/`、`.cursor/docs/AI_AGENT_UNIFIED_DESIGN.md`、`.cursor/docs/AI_BUSINESS_AGENT_SUITE.md` です。`__pycache__` と `*.pyc` は比較しません。
 - **`mode: split` の出力**: 対象アプリ自身のブループリントから生成した結果（plan の一時作業ツリー）と比較し、追加・更新・削除を行います。kit の clone とは比較しません。
 
-`agentic-workflow-update` 自身は、ホスト個人スキルとして配置する前提なので、対象アプリへ同期も削除もしません。対象アプリに既にあるときは、plan の `warnings` に出すだけです。
+`agentic-workflow-update` 自身は、ホスト個人スキルとして配置する前提なので、対象アプリへ同期も削除もしません。正本は foundation 配下の `personal-skills/agentic-workflow-update/` にあり、foundation のミラーから `personal-skills/` を外しています。`personal-skills/` 直下の子ディレクトリ名が、そのまま `~/.cursor/skills/<名前>/` になります。対象アプリに既にあるときは、plan の `warnings` に出すだけです。
 
 kit 本体と split の削除は、plan に表示し、`retirement=delete` の承認があるときだけ実行します。`keep` はミラーが収束しないため使えません。
 
@@ -39,7 +39,7 @@ kit 本体と split の削除は、plan に表示し、`retirement=delete` の�
 | Meta / 生成物（render） | `docs/QUALITY_GATE.md`、`docs/CONTEXT_BUDGET.md`、`docs/AGENT_RUNBOOK.md`、`docs/references/context-budget-internals.md`、`docs/agent-tasks/agent-workflow/**`、`.cursor/skills/domain-docs/SKILL.md`、`.cursor/skills/campaign-cleanup/SKILL.md`、`bin/quality-gate`、`bin/foundation-gate`、`bin/project-setup`、`.cursor/hooks/session-progress-emitter.sh` | 直接編集は drift。次回生成で消える | テンプレートから上書きする |
 | Domain 名でも split | `docs/tech-stack.md`、`docs/tech-stack/` | 直接編集しない。ブループリントの正本（`.cursor/docs/<設計書名>`）を更新して、updater の plan → apply で反映する | 対象アプリのブループリントから生成した結果と比較して、追加・更新・削除する。以前の `render` として lock に残る `docs/tech-stack.md` は、所有が split へ移っただけなので orphan にしない |
 | kit 本体 | `.cursor/skills/agentic-workflow-foundation/**`、`.cursor/skills/agentic-workflow-engine/**`、`.cursor/skills/technology-stack-unified-design/**`、`.cursor/docs/AI_AGENT_UNIFIED_DESIGN.md`、`.cursor/docs/AI_BUSINESS_AGENT_SUITE.md` | 直接編集しない（次回の更新で上書き・削除される） | kit の clone と直接比較してミラーする。削除は `retirement=delete` のときだけ |
-| updater 自身 | `.cursor/skills/agentic-workflow-update/**` | 対象アプリには置かない（ホスト個人スキル） | 同期も削除もしない。対象アプリにあれば `warnings` に出す |
+| updater 自身 | `.cursor/skills/agentic-workflow-foundation/personal-skills/**`（旧配置 `.cursor/skills/agentic-workflow-update/**` も含む） | 対象アプリには置かない（ホスト個人スキル） | 同期も削除もしない（foundation のミラーから外す）。対象アプリにあれば `warnings` に出す |
 
 ## 境界
 

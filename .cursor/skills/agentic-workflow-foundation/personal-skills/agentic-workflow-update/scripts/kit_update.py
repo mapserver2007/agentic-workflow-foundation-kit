@@ -80,9 +80,15 @@ KIT_BODY_ROOTS = (
     Path(".cursor/docs/AI_AGENT_UNIFIED_DESIGN.md"),
     Path(".cursor/docs/AI_BUSINESS_AGENT_SUITE.md"),
 )
+# host 個人スキルの配布元（kit の clone 内の正本）。foundation の内側にあるが、対象アプリへはミラーしない。
+PERSONAL_SKILLS_ROOT = Path(".cursor/skills/agentic-workflow-foundation/personal-skills")
+UPDATER_SOURCE = PERSONAL_SKILLS_ROOT / "agentic-workflow-update"
+# 旧配置（kit リポジトリ直下のスキル）。対象アプリに残っている場合の警告用に残す。
+LEGACY_UPDATER = Path(".cursor/skills/agentic-workflow-update")
 # 同期も削除もしない（host 個人スキルとして配置する前提。対象アプリには置かない）。
 EXCLUDED = (
-    Path(".cursor/skills/agentic-workflow-update"),
+    LEGACY_UPDATER,
+    PERSONAL_SKILLS_ROOT,
 )
 FOUNDATION_ROOT = Path(".cursor/skills/agentic-workflow-foundation")
 POST_APPLY_RUNNER = FOUNDATION_ROOT / "scripts/run_resolved_engine.py"
@@ -523,6 +529,8 @@ def _collect_files(base: Path, root: Path) -> dict[Path, Path]:
     """base 配下の root（ファイルまたはディレクトリ）に含まれる通常ファイルを集める。
 
     戻り値は base からの相対パス → 絶対パス。`__pycache__` と `*.pyc` は無視する。
+    `EXCLUDED`（`personal-skills/` など host 個人スキルの正本）配下は走査しない。
+    clone 側と app 側の両方がここを通るので、ミラーの比較・削除候補から一括して外れる。
     symlink と通常ファイルでないものは KU-KITBODY-001 で拒否する。
     """
     start = base / root
@@ -536,8 +544,13 @@ def _collect_files(base: Path, root: Path) -> dict[Path, Path]:
         raise UpdateError(f"KU-KITBODY-001: 通常ファイルでもディレクトリでもありません: {root}")
     result: dict[Path, Path] = {}
     for current, dir_names, file_names in os.walk(start, followlinks=False):
-        dir_names[:] = sorted(name for name in dir_names if not _is_ignored_name(name))
         current_path = Path(current)
+        dir_names[:] = sorted(
+            name
+            for name in dir_names
+            if not _is_ignored_name(name)
+            and not _in_roots((current_path / name).relative_to(base), EXCLUDED)
+        )
         for name in list(dir_names):
             if (current_path / name).is_symlink():
                 raise UpdateError(
@@ -548,6 +561,8 @@ def _collect_files(base: Path, root: Path) -> dict[Path, Path]:
             if _is_ignored_name(name):
                 continue
             path = current_path / name
+            if _in_roots(path.relative_to(base), EXCLUDED):
+                continue
             if path.is_symlink() or not path.is_file():
                 raise UpdateError(
                     "KU-KITBODY-001: symlink または通常ファイルでないものは同期できません: "
@@ -985,7 +1000,7 @@ def _build_plan(
     # kit_body_only は lock を読まず、書かない（lock は生成成果物の管理状態で、manifest が前提）。
     lock = None if kit_only else _load_lock(app_root, clone_root)
     old_catalog = lock["catalog"] if lock is not None else {}
-    updater_source = clone_root / ".cursor/skills/agentic-workflow-update"
+    updater_source = clone_root / UPDATER_SOURCE
     host_updater_digest = _tree_digest(updater_source)
     if not kit_only:
         _write_lock_candidate(work_root, kit_revision, new_catalog)
@@ -1175,7 +1190,7 @@ def _validate_plan(plan: dict[str, Any], app_root: Path, approved: str) -> None:
         raise UpdateError("KU-PREIMAGE-001: kit clone の revision を検証できません") from exc
     if actual_revision != kit_revision:
         raise UpdateError("KU-PREIMAGE-001: kit clone の revision が計画と不一致です")
-    updater_source = clone_root / ".cursor/skills/agentic-workflow-update"
+    updater_source = clone_root / UPDATER_SOURCE
     if _tree_digest(updater_source) != plan.get("host_updater_digest"):
         raise UpdateError("KU-PREIMAGE-001: host updater の内容が計画後に変更されています")
     changes = plan.get("changes")
@@ -1437,7 +1452,7 @@ def _host_skill_base() -> Path:
 
 def _stage_host_updater(clone_root: Path) -> HostInstallResult:
     """clone の updater を host へ配置し、旧ツリーの退避は成功まで残す。"""
-    source = clone_root / ".cursor/skills/agentic-workflow-update"
+    source = clone_root / UPDATER_SOURCE
     _tree_digest(source)
     base = _host_skill_base()
     try:
