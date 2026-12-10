@@ -13,7 +13,7 @@ disable-model-invocation: true
 
 # agentic-workflow-update — consumer
 
-consumerアプリへ、kit本体（foundation / engine / technology-stack-unified-design / upstream design docs）を
+consumerアプリへ、kit本体（foundation / engine / upstream design docs）を
 cloneとの直接比較でミラー同期し、生成成果物を反映する更新専用スキル。
 適用後は、対象アプリ内のfoundationで再生成差分がゼロ（`check`）であることを確認する。
 ただし、アプリ直下に `manifest.yaml` が無いときは kit本体のミラー同期だけを行い、生成成果物の反映と `check` は行わない
@@ -35,7 +35,7 @@ cloneとの直接比較でミラー同期し、生成成果物を反映する更
   kit本体のミラー同期とホスト個人スキルの配置だけを行い、生成成果物、`mode: split` の出力、lock、適用後の `check`、quality gate は対象外とする
   。manifest がある場合の挙動は変わらない（`scope: full`）。
 - 承認前に対象アプリへ書き込まない。
-- kit本体（`KIT_BODY_ROOTS`: foundation / engine / technology-stack-unified-design / upstream design docs 2本）は、
+- kit本体（`KIT_BODY_ROOTS`: foundation / engine / upstream design docs 2本）は、
   kit cloneとの直接比較でミラー同期する。cloneに無いファイルは削除対象になる。
   `__pycache__` と `*.pyc` は比較に含めない。symlinkと通常ファイルでないものは `KU-KITBODY-001` で拒否する。
 - root `manifest.yaml`、`init.yaml`、技術ブループリント、Domain docs、ADR/GOTCHAS、reports、seed、アプリコードは適用対象外。
@@ -111,6 +111,10 @@ updater の正本を `.cursor/skills/agentic-workflow-update` から
 `.cursor/skills/agentic-workflow-foundation/personal-skills/agentic-workflow-update` へ移したため、
 移設前の host updater は、移設後の clone に対して `plan` が `KU-HOST-001` で止まる（旧パスの正本が clone に無い）。
 この移設リリースでは、上の bootstrap が必須である。
+
+同様に、kit本体のルート（`KIT_BODY_ROOTS`）から `technology-stack-unified-design` を外したリリースでも、
+上の bootstrap が必須である。旧 host updater は、cloneにそのルートが残っている間は旧ルートを引き続き同期してしまい、
+cloneからルートも削除された場合は `KU-KITBODY-001`（clone に kit 本体のルートがありません）で致命停止するためである。
 
 orphan、rename、またはkit本体・splitの削除候補がある場合は、計画全体の承認の前に delete か keep を選ぶ。
 kit本体とsplitの削除候補がある plan では、`keep` を選べない（`delete` のときだけ plan が通る）。
