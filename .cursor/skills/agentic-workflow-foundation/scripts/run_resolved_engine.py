@@ -835,7 +835,7 @@ def _install_update_skill(
     置かれない。その対象アプリ内の generate が、生成後に配置失敗で exit 2 にならないようにする。
     配置先を明示した呼び出し（--update-skill-home）は、正本が無ければ従来どおり失敗させる。
     """
-    source = Path(os.path.dirname(SKILL_DIR)) / "agentic-workflow-update"
+    source = Path(SKILL_DIR) / "personal-skills" / "agentic-workflow-update"
     if skip_if_source_absent and not source.is_dir():
         print(
             "[KU-HOST-001] SKIP: updater 正本が無いため個人スキルの配置を省略します: "

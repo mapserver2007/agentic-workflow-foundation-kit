@@ -137,6 +137,14 @@ agentic-workflow-foundation-kit/
         │   ├── references/
         │   │   ├── source-mapping.md
         │   │   └── design-conformance.md
+        │   ├── personal-skills/              # ── ホスト個人スキルへ配置する正本（対象アプリへはミラーしない）──
+        │   │   └── agentic-workflow-update/  #    子ディレクトリ名が ~/.cursor/skills/<名前>/ になる
+        │   │       ├── README.md             # 更新責務（手管理）
+        │   │       ├── SKILL.md
+        │   │       ├── scripts/
+        │   │       │   ├── kit_update.py
+        │   │       │   └── host_install.py
+        │   │       └── bin/kit-source-fetch-safe
         │   └── scripts/
         │       ├── run_resolved_engine.py
         │       ├── apply_kit_init.py
@@ -161,13 +169,6 @@ agentic-workflow-foundation-kit/
         │       ├── genlib.py
         │       ├── generate.py
         │       └── audit.py
-        ├── agentic-workflow-update/         # ── ホスト個人スキルへ配置する正本 ──
-        │   ├── README.md                     # 更新責務（手管理）
-        │   ├── SKILL.md
-        │   ├── scripts/
-        │   │   ├── kit_update.py
-        │   │   └── host_install.py
-        │   └── bin/kit-source-fetch-safe
         ├── technology-stack-unified-design/  # ── キット同梱（生成しない）──
         │   ├── SKILL.md                      # 既存実装から技術スタック設計書を起こす
         │   ├── references/
@@ -188,7 +189,7 @@ agentic-workflow-foundation-kit/
 | --- | --- |
 | [`agentic-workflow-foundation`](.cursor/skills/agentic-workflow-foundation/SKILL.md) | 基盤の設定スキル。root `manifest.yaml` の生成、tech stack 事実取り込み、`tech_contract` の承認・投影、明示承認付き Provisioning、一時 resolved skill-dir 作成、生成・監査を担う（Domain 層本文の充填は担わない） |
 | [`agentic-workflow-engine`](.cursor/skills/agentic-workflow-engine/SKILL.md) | 生成・監査エンジン。設定スキルから渡された `manifest.yaml + templates/` を決定論的に変換する |
-| [`agentic-workflow-update`](.cursor/skills/agentic-workflow-update/SKILL.md) | 固定 public URL から kit を取得し、対象アプリの overlay で候補生成・差分承認・安全同期を行う更新専用スキル（ホスト個人スキルとして配置）。更新責務は [README](.cursor/skills/agentic-workflow-update/README.md) |
+| [`agentic-workflow-update`](.cursor/skills/agentic-workflow-foundation/personal-skills/agentic-workflow-update/SKILL.md) | 固定 public URL から kit を取得し、対象アプリの overlay で候補生成・差分承認・安全同期を行う更新専用スキル（ホスト個人スキルとして配置。正本は foundation 配下の `personal-skills/`）。更新責務は [README](.cursor/skills/agentic-workflow-foundation/personal-skills/agentic-workflow-update/README.md) |
 | [`technology-stack-unified-design`](.cursor/skills/technology-stack-unified-design/SKILL.md) | 既存実装のローカル snapshot から技術スタック統一設計書の reverse-draft を作るキット同梱スキル。foundation の生成物ではない |
 
 生成先プロジェクトで利用可能になるスキル（本リポジトリでは dogfooding 済み）:
@@ -271,9 +272,13 @@ Cursor では対象プロジェクトで「Agentic 基盤を生成して」「�
 ## 適用済みアプリへの kit 更新
 
 初回導入と継続更新は別の操作です。更新専用スキルの正本
-`.cursor/skills/agentic-workflow-update/` は
-`~/.cursor/skills/agentic-workflow-update/` へ原子的に配置されます。更新専用スキル自体は
-対象アプリへ同期しません（kit 本体のうち、updater だけがホスト個人スキル専用です）。
+`.cursor/skills/agentic-workflow-foundation/personal-skills/agentic-workflow-update/` は
+`~/.cursor/skills/agentic-workflow-update/` へ原子的に配置されます。`personal-skills/` 直下の
+子ディレクトリ名が、そのまま `~/.cursor/skills/<名前>/` になります。`personal-skills/` は
+foundation の内側にありますが、対象アプリへは同期しません（kit 本体のミラーから外れます）。
+
+この正本の移設前の updater（`.cursor/skills/agentic-workflow-update/` を読む版）は、移設後の clone に対して
+`plan` が通りません。移設後の最初の一度は、次の初回 bootstrap で host updater を更新してください。
 
 初回利用時は、clone に root manifest がある場合は throwaway work root へ生成し、
 host updater だけを更新します。公開 clone のように root manifest がない場合は

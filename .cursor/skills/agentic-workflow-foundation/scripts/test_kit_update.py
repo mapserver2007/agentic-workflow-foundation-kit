@@ -17,11 +17,12 @@ from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
-UPDATE_SCRIPT = ROOT / ".cursor/skills/agentic-workflow-update/scripts/kit_update.py"
+UPDATER_DIR = ROOT / ".cursor/skills/agentic-workflow-foundation/personal-skills/agentic-workflow-update"
+UPDATE_SCRIPT = UPDATER_DIR / "scripts/kit_update.py"
 RUNNER_SCRIPT = HERE / "run_resolved_engine.py"
-FETCH_SCRIPT = ROOT / ".cursor/skills/agentic-workflow-update/bin/kit-source-fetch-safe"
-SKILL_FILE = ROOT / ".cursor/skills/agentic-workflow-update/SKILL.md"
-SKILL_README = ROOT / ".cursor/skills/agentic-workflow-update/README.md"
+FETCH_SCRIPT = UPDATER_DIR / "bin/kit-source-fetch-safe"
+SKILL_FILE = UPDATER_DIR / "SKILL.md"
+SKILL_README = UPDATER_DIR / "README.md"
 README_FILE = ROOT / "README.md"
 
 
@@ -255,7 +256,10 @@ def _plan(
 
 ENGINE_SCRIPTS = Path(".cursor/skills/agentic-workflow-engine/scripts")
 FOUNDATION_SKILL = Path(".cursor/skills/agentic-workflow-foundation")
-UPDATER_SKILL = Path(".cursor/skills/agentic-workflow-update")
+# host 個人スキルの正本。foundation の内側にあるが、対象アプリへはミラーしない。
+PERSONAL_SKILLS = FOUNDATION_SKILL / "personal-skills"
+UPDATER_SKILL = PERSONAL_SKILLS / "agentic-workflow-update"
+LEGACY_UPDATER_SKILL = Path(".cursor/skills/agentic-workflow-update")
 
 
 def _copy_tree(source: Path, destination: Path) -> None:
@@ -268,10 +272,14 @@ def _copy_tree(source: Path, destination: Path) -> None:
 
 
 def _read_tree(root: Path) -> dict[str, bytes]:
+    # personal-skills/ は対象アプリへミラーしない（kit 本体の比較に含めない）。
     return {
         str(path.relative_to(root)): path.read_bytes()
         for path in sorted(root.rglob("*"))
-        if path.is_file() and "__pycache__" not in path.parts and path.suffix != ".pyc"
+        if path.is_file()
+        and "__pycache__" not in path.parts
+        and path.suffix != ".pyc"
+        and path.relative_to(root).parts[:1] != (PERSONAL_SKILLS.name,)
     }
 
 
@@ -628,7 +636,7 @@ def test_plan_digest_and_preimage_reject_unapproved_apply() -> None:
 def test_dirty_clone_updater_is_rejected_after_plan() -> None:
     with _sandbox() as (app, clone, work, _):
         plan = _plan(app, clone, work)
-        updater = clone / ".cursor/skills/agentic-workflow-update/SKILL.md"
+        updater = clone / UPDATER_SKILL / "SKILL.md"
         updater.write_text("tampered\n", encoding="utf-8")
         with _fails(UPDATE.UpdateError, "plan 後に変更された host updater が受理された", "KU-PREIMAGE-001"):
             UPDATE._validate_plan(plan, app, plan["plan_digest"])
@@ -1096,7 +1104,7 @@ def test_transaction_success_commits_app_and_host() -> None:
             UPDATE._apply_transaction(plan)
         assert _text(app, "AGENTS.md") == "generated-v2\n"
         installed = _text(host, "agentic-workflow-update/SKILL.md")
-        assert installed == (clone / ".cursor/skills/agentic-workflow-update/SKILL.md").read_text(
+        assert installed == (clone / UPDATER_SKILL / "SKILL.md").read_text(
             encoding="utf-8"
         )
         assert "old-host" not in installed
@@ -1330,6 +1338,34 @@ def test_kit_body_never_includes_updater_or_outside_roots() -> None:
         with _fails(UPDATE.UpdateError, "updater を含む plan が適用された", "KU-KITBODY-001"):
             UPDATE._apply_plan(tampered)
         assert (app / UPDATER_SKILL / "SKILL.md").is_file()
+
+
+def test_personal_skills_are_excluded_from_foundation_mirror() -> None:
+    """foundation をミラーしても、内側の personal-skills/ は clone からも app からも走査しない。"""
+    with _sandbox() as (app, clone, work, _):
+        assert (clone / UPDATER_SKILL / "SKILL.md").is_file(), "clone に updater 正本がない"
+        _write(app, f"{PERSONAL_SKILLS}/stale.md", "app-copy\n")
+        plan = _plan(app, clone, work, kit_body_roots=(FOUNDATION_SKILL,))
+        prefix = str(PERSONAL_SKILLS)
+        assert not any(item["path"].startswith(prefix) for item in plan["changes"]), plan["changes"]
+        assert not any(path.startswith(prefix) for path in plan["kit_body_removed"]), plan["kit_body_removed"]
+        assert any("KU-HOST-001" in item and prefix in item for item in plan["warnings"]), plan["warnings"]
+        UPDATE._validate_plan(plan, app, plan["plan_digest"])
+        UPDATE._apply_plan(plan)
+        assert _text(app, PERSONAL_SKILLS / "stale.md") == "app-copy\n"
+        assert not (app / UPDATER_SKILL).exists()
+        assert (app / FOUNDATION_SKILL / "scripts/run_resolved_engine.py").is_file()
+
+
+def test_legacy_updater_in_app_still_warns_and_is_untouched() -> None:
+    with _sandbox() as (app, clone, work, _):
+        _write(app, f"{LEGACY_UPDATER_SKILL}/SKILL.md", "legacy-copy\n")
+        plan = _plan(app, clone, work)
+        legacy = str(LEGACY_UPDATER_SKILL)
+        assert any("KU-HOST-001" in item and legacy in item for item in plan["warnings"]), plan["warnings"]
+        assert not any(item["path"].startswith(legacy) for item in plan["changes"])
+        UPDATE._apply_plan(plan)
+        assert _text(app, LEGACY_UPDATER_SKILL / "SKILL.md") == "legacy-copy\n"
 
 
 def test_kit_body_catalog_rejects_kit_roots() -> None:
@@ -1779,6 +1815,8 @@ def main() -> int:
         ("kit body add update delete", test_kit_body_add_update_delete_and_mode),
         ("kit body deletion needs delete", test_kit_body_deletion_without_delete_approval_cannot_apply),
         ("kit body excludes updater", test_kit_body_never_includes_updater_or_outside_roots),
+        ("personal-skills excluded from mirror", test_personal_skills_are_excluded_from_foundation_mirror),
+        ("legacy updater warns", test_legacy_updater_in_app_still_warns_and_is_untouched),
         ("kit body catalog roots", test_kit_body_catalog_rejects_kit_roots),
         ("kit body clone root missing", test_kit_body_clone_root_missing_is_fatal),
         ("kit body bytecode and symlink", test_kit_body_ignores_bytecode_and_rejects_symlinks),
