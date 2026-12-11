@@ -624,6 +624,34 @@ def test_preflight_allows_tab_only_inside_block_scalar() -> None:
         _assert_stops_before_fetch(app, "ブロック外のタブの後に fetch が呼ばれた")
 
 
+def test_preflight_comment_pipe_is_not_block_header() -> None:
+    """コメント行・コメント内の `|` をブロックヘッダーと誤認せず、通常スカラーのタブを fetch 前に止める。"""
+    with _tmp("kit-update-preflight-comment-header-") as base:
+        app = _app_repo(base)
+        _write(app, "manifest.yaml", "project:\n  # example: |\n    name: a\tb\n")
+        _assert_stops_before_fetch(app, "コメント内の | をヘッダーと誤認し、通常スカラーのタブを通した")
+    with _tmp("kit-update-preflight-real-header-") as base:
+        overlay = base / "manifest.yaml"
+        _write(base, "manifest.yaml", "project:\n  key: |  # note\n    a\n    \tb\n")
+        UPDATE._preflight_overlay(overlay)
+
+
+def test_preflight_block_scalar_body_indent_and_tab_only_lines() -> None:
+    """本体幅より浅い行・空白のみ行のタブは fetch 前に止め、通常の空行は通す。"""
+    with _tmp("kit-update-preflight-shallow-body-") as base:
+        app = _app_repo(base)
+        _write(app, "manifest.yaml", "project:\n  content: |\n      ok\n    \tname: x\n")
+        _assert_stops_before_fetch(app, "本体幅より浅いタブ付き行の後に fetch が呼ばれた")
+    with _tmp("kit-update-preflight-tab-only-") as base:
+        app = _app_repo(base)
+        _write(app, "manifest.yaml", "project:\n  content: |\n    a\n    \t\n    b\n")
+        _assert_stops_before_fetch(app, "空白のみ本文行のタブが黙って失われる状態で fetch が呼ばれた")
+    with _tmp("kit-update-preflight-plain-blank-") as base:
+        overlay = base / "manifest.yaml"
+        _write(base, "manifest.yaml", "project:\n  content: |\n    a\n\n    b\n")
+        UPDATE._preflight_overlay(overlay)
+
+
 def test_divergent_external_overlay_stops_before_fetch() -> None:
     with _tmp("kit-update-overlay-") as base:
         app = _app_repo(base)
@@ -1902,6 +1930,8 @@ def main() -> int:
         ("explicit or unusable overlay", test_explicit_or_unusable_overlay_still_stops_before_fetch),
         ("malformed overlay preflight", test_malformed_overlay_stops_before_fetch),
         ("preflight tab only in block scalar", test_preflight_allows_tab_only_inside_block_scalar),
+        ("preflight comment with pipe is not a header", test_preflight_comment_pipe_is_not_block_header),
+        ("preflight block body indent and tab-only lines", test_preflight_block_scalar_body_indent_and_tab_only_lines),
         ("divergent external overlay", test_divergent_external_overlay_stops_before_fetch),
         ("same digest overlay", test_same_digest_overlay_copies_work_tree_only),
         ("plan digest and preimage", test_plan_digest_and_preimage_reject_unapproved_apply),
