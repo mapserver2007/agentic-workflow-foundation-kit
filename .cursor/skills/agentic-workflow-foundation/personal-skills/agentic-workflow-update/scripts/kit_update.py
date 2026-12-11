@@ -264,6 +264,36 @@ def _assert_overlay_matches_app_manifest(app_root: Path, overlay_path: Path) -> 
     )
 
 
+def _strip_yaml_comment(line: str) -> str:
+    """引用符の外にある `#` 以降を除去する（genlib の _strip_inline_comment と同じ規則）。"""
+    out: list[str] = []
+    quote: str | None = None
+    prev = ""
+    for ch in line:
+        if quote:
+            out.append(ch)
+            if ch == quote:
+                quote = None
+        elif ch in ('"', "'"):
+            quote = ch
+            out.append(ch)
+        elif ch == "#" and (prev == "" or prev.isspace()):
+            break
+        else:
+            out.append(ch)
+        prev = ch
+    return "".join(out).rstrip()
+
+
+def _is_block_scalar_header(raw: str) -> bool:
+    """コメントを除いた行がブロックスカラーのヘッダー（`|` `|-` `|+`）で終わるかを返す。
+
+    コメント行（`# example: |`）や、コメント内の `|` はヘッダーとみなさない。
+    """
+    code = _strip_yaml_comment(raw.lstrip(" "))
+    return re.search(r"(?:^|[:\-]\s+)\|[+-]?$", code) is not None
+
+
 def _preflight_overlay(path: Path) -> None:
     try:
         text = path.read_text(encoding="utf-8")
@@ -272,10 +302,42 @@ def _preflight_overlay(path: Path) -> None:
     if not text.strip():
         raise FatalUpdateError(f"KU-OVERLAY-001: root manifest が空です: {path}")
     top_level = []
+    # ブロックスカラー（`|` `|-` `|+`）本体の生タブは内容（Makefile レシピ等）として正規。
+    # ローダ（genlib）と emitter も保持するため、タブ検査だけを本体行で免除する。
+    block_header_indent: int | None = None
+    # 本体幅は最初の非空本文行で確定する（ローダ genlib と同じ規則）。
+    block_body_indent: int | None = None
     for raw in text.splitlines():
-        if "\t" in raw:
-            raise FatalUpdateError(f"KU-OVERLAY-001: tab indentation は使用できません: {path}")
         indent = len(raw) - len(raw.lstrip(" "))
+        in_block_body = False
+        if block_header_indent is not None:
+            if not raw.strip():
+                # 空白のみの本文行はローダが空行として扱い、タブが失われるため拒否する。
+                if "\t" in raw:
+                    raise FatalUpdateError(
+                        f"KU-OVERLAY-001: ブロックスカラーの空白のみの行にタブは使用できません: {path}"
+                    )
+                in_block_body = True
+            elif indent > block_header_indent:
+                if block_body_indent is None:
+                    block_body_indent = indent
+                # 本体幅より浅い行は、ローダがブロックを終えて不正な構文として後で拒否する。
+                # fetch 前に止めるため、ここで拒否する。
+                if indent < block_body_indent:
+                    raise FatalUpdateError(
+                        f"KU-OVERLAY-001: ブロックスカラー本文の幅より浅い行があります: {path}"
+                    )
+                in_block_body = True
+            else:
+                block_header_indent = None
+                block_body_indent = None
+        if "\t" in raw and not in_block_body:
+            raise FatalUpdateError(
+                f"KU-OVERLAY-001: ブロックスカラー外のタブは使用できません: {path}"
+            )
+        if not in_block_body and _is_block_scalar_header(raw):
+            block_header_indent = indent
+            block_body_indent = None
         if indent % 2 != 0:
             raise FatalUpdateError(
                 f"KU-OVERLAY-001: indentation は半角スペース2単位です: {path}"
