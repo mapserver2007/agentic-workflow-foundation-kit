@@ -1,0 +1,2067 @@
+# ============================================================
+# manifest.yaml — Agentic Workflow 基盤 seed manifest
+# ============================================================
+# このファイルは agentic-workflow-foundation スキルに内包される汎用 seed。
+# スキル実行時に本 seed をもとに、リポジトリ直下 manifest.yaml が正式生成される。
+# 生成後の root manifest は PO が評価する。
+# 出力ファイルを直接編集してはならない（audit.py が drift として exit 1 にする）。
+#
+# 記法制約（同梱の最小YAMLローダのサブセット）:
+#   - block style のみ（flow の {..} / [..] は使わない）
+#   - インデントは半角スペース2
+#   - 複数行テキストは "|" ブロックリテラルを使う
+# ============================================================
+
+version: 1
+
+# 生成エンジン（agentic-workflow-engine）の marker モードで使うマーカー識別子。
+# 既定値は移設前のハードコード値と一致し、既存 .gitignore / .cursorignore の
+# 管理ブロックとの後方互換を保つ。
+marker_id: agentic-foundation
+
+# ------------------------------------------------------------
+# (1) seed SoT 宣言
+#     本 manifest + templates は root manifest 生成前の汎用 seed / schema / default。
+#     統一設計書 unified/bas は immutable upstream SoT として run_resolved_engine.py が読み取り、
+#     毎回一時 resolved manifest に展開する。seed 自体は実行結果で永続更新しない。
+#     技術スタックは、技術ブループリント（プロジェクトが選ぶ per-project の入力。init.yaml の
+#     tech_stack_design.filename が指す .agents/docs/ のファイル）から、tech_contract の起案と
+#     mode: split の出力（docs/tech-stack/ と索引 docs/tech-stack.md）で扱う。
+# ------------------------------------------------------------
+
+# ------------------------------------------------------------
+# (2) framework 要件（自己完結 SoT のフレームワーク定義）
+#     unified/bas 由来の思想と、resolver が展開するための schema/default を保持する。
+#     変更は upstream 設計書または本 manifest/templates の設計判断として扱う。
+# ------------------------------------------------------------
+framework:
+  # 配置設計（共通層 / Cursor アダプタ層）。kit が適用先へ配る固定設計のため ADR は起票せず、根拠を本コメントに記録する。
+  #   共通層  .agents/ : skills / docs / .tracking / .artifacts。ツール非依存の資産とワークフロー runtime。
+  #                      Cursor は .agents/skills/ を .cursor/skills/ と同等に読み込む（Cursor 公式ドキュメント Agent Skills）。
+  #   Cursor層 .cursor/ : rules / hooks.json / hooks / cli.json / .session / plans。Cursor 固有の形式・イベント・runtime。
+  #   ルート           : AGENTS.md / CLAUDE.md / manifest.yaml / init.yaml / docs / bin / .cursorignore。
+  # .session を .cursor に残す理由: Cursor の Hook だけが読み書きする runtime のため。
+  # 個人 updater の配置先 ~/.cursor/skills は変更しない（host 個人スキルの置き場であり、リポジトリ配置とは別）。
+  # hook の core / shim 分離、init.yaml の ai_adapters、.claude/ アダプタは別フェーズ。
+  naming:
+    meta_pattern: "UPPER_SNAKE_CASE.md"
+    domain_pattern: "kebab-case.md"
+    official_fixed:
+      - AGENTS.md
+      - CLAUDE.md
+      - CLAUDE.local.md
+      - MEMORY.md
+  hook_events:
+    - sessionStart
+    - beforeSubmitPrompt
+    - afterShellExecution
+    - beforeShellExecution
+    - stop
+    - preCompact
+    - afterAgentResponse
+    - afterAgentThought
+    - subagentStart
+    - subagentStop
+    - postToolUse
+    - postToolUseFailure
+  exit_codes:
+    - code: 0
+      meaning: 全検査PASS。次フェーズへ進む
+    - code: 1
+      meaning: 検査失敗（修正可能）。FAIL項目を修正し再実行（Advisoryループ）
+    - code: 2
+      meaning: 致命的エラー（引数不正/ファイル不在/スクリプト破損）。ループ中断しユーザー報告
+  # 追跡ドキュメント（.agents/.tracking/tracker-{campaign_id}.md）が満たすべき必須セクションの SoT。
+  # session-planning テンプレ（追跡ドキュメント作成ガイド）と plan-gate.sh（機械検査）が同一リストを参照する。
+  # handoff.manifest_required_sections と同じ単一 SoT 方式。重量機構（Finding Code 79 / 数値判定）は採用しない。
+  # tracker 形式 v2: 先頭に「現在の状況」（上書きで最新に保つ。updated_at を持つ。compact 後に本文が注入される）、
+  # 末尾に「判断履歴」（撤回・置換した判断）を置く。並び順は observer が生成する骨格の見出し順になる。
+  plan_required_sections:
+    - "現在の状況"
+    - "目的と完了条件"
+    - "スコープ"
+    - "タスク分解"
+    - "検証ゲート"
+    - "完了チェック"
+    - "レビュー完了承認"
+    - "例外承認記録"
+    - "判断履歴"
+  design_dimensions:
+    - id: D-BOUNDARY
+      desc: Boundaries（Always/Ask First/Never）の追加・変更
+    - id: D-WORKFLOW
+      desc: ワークフロー / Session Protocol の構造変更
+    - id: D-NAMING
+      desc: Documentation Naming Convention（semantic 2層モデル）の変更
+    - id: D-QUALITY
+      desc: 品質ゲートのセマンティクス / exit code / 例外承認フローの変更
+    - id: D-ARCH
+      desc: アーキテクチャのレイヤー責務 / トランザクション境界の変更
+    - id: D-SOT
+      desc: Source of Truth の定義変更
+    - id: D-DEPENDENCY
+      desc: 新しい外部依存（package / API / infra）の導入
+    - id: D-PATTERN
+      desc: 複数箇所で採用される新実装パターンの導入
+  accd_axes:
+    - id: A
+      name: 制約の補完
+      adopted: "AGENTS.md 参照順序 / .cursor/rules/*.mdc / 追跡ドキュメント / handoff manifest"
+      not_adopted: "YAML 正本 + Markdown 生成 / Context Loading Table の機械検証"
+    - id: B
+      name: 専念の委譲
+      adopted: "品質ゲート / verification-gate.sh / session-start-gate.sh / guard-git-write.sh / 軽量検査ID"
+      not_adopted: "Finding Code 79 種体系 / Deterministic Guard の数値判定基盤"
+    - id: C
+      name: 認知的多様性
+      adopted: "Task subagent 並列探索 / 自己反論 / review スキル / deep-thinking（A/B 並列分析 + C 独立裁定）"
+      not_adopted: "engine / model resolver による異モデル強制"
+    - id: D
+      name: 段階的圧縮
+      adopted: "templates required_sections / handoff manifest / Documentation Navigation / 追跡ドキュメント完了時削除"
+      not_adopted: "提案書 7 ステップパイプライン"
+    - id: E
+      name: 自律的進化
+      adopted: "GOTCHAS.md 直接記録 / DECISIONS.md(ADR) / Hook 昇格パス（同一違反3回観測）"
+      not_adopted: "仮説シミュレーション全タスク必須化"
+  agent_conduct:
+    - id: Humble
+      rule: 根拠なし同意の禁止。同意前にコード/docsで裏取りし根拠を1行で示す
+    - id: Cautious
+      rule: 修正前の証拠収集。再現条件/影響範囲/既存実装パターンの3点を明示してから提案
+    - id: Thorough
+      rule: 検証の網羅。ゲート未実行で完了宣言禁止、対症療法（skip/抑制）前に原因仮説を文章化
+    - id: Selective
+      rule: 出力の自己レビュー。提出前に「文脈のない読み手が正しく理解・判断できるか」を検証する
+  budget_thresholds:
+    # 警告閾値（compact / proxy / thrashing）は撤去した。以下は固定値で、この seed が単一 SoT（生成時の再導出は無い）。
+    # tracker_nudge_*: session-tracker-nudge.sh の暫定値（分）。stale_minutes の実測で見直す（値の調整は ADR 不要）。
+    # tracker_stale_prompt_count: session-start-gate の G-SESSION-TRACKER-001（tracker 未更新の検出）が参照する prompt 数。
+    max_injection_bytes: 8192
+    max_snapshot_bytes: 8192
+    tracker_stale_prompt_count: 15
+    tracker_nudge_stale_minutes: 15
+    tracker_nudge_interval_minutes: 15
+  # workflow-orchestrator Mode A の初回 Step⑤で使用する review-start 境界。
+  # prompt event の最大鮮度だけを設定値とし、session 選択は時刻順へ fallback しない。
+  review_start:
+    prompt_max_age_seconds: 600
+  handoff:
+    source_policy: "統一設計書を immutable upstream SoT として読み取り、seed default と root manifest を合成した一時 resolved manifest に展開する"
+    purpose: "長時間セッションや compact をまたいでも、tracker の「現在の状況」で作業状態を保って同じチャットで作業を続け、手動で新規チャットへ移る場合も作業状態を再構築できるようにする"
+    # 劣化の自覚を促す根拠論文と具体例。論文は移植性のため汎用引用のみ（プロジェクト固有チケットは含めない）。
+    paper_citation: "根拠: Liu et al. (2023) 『Lost in the Middle: How Language Models Use Long Contexts』 (TACL)。長い文脈では入力の中央付近にある情報の利用率が相対的に下がることを実証した。"
+    degradation_example: "具体例: 序盤で「この更新処理は必ずトランザクション境界内で実行する」と決めたのに、終盤では境界外に実装してしまう。序盤の制約が AI の注意から落ちるのが典型的な劣化症状で、判断や制約を tracker の「現在の状況」に書き残しておくと、compact 後も再注入で復元できる。"
+    user_invisible: "`.cursor/.session/` のファイルや session_id をユーザーが通常意識する必要はない"
+    # campaign_id は親 campaign の安定 ID。創設 session_id と同値で、再開時も変えない。
+    # campaign_slug（report / envelope 用）とは別の識別子である。
+    # handoff がない場合でも、snapshot 1 件だけなら compact 情報の campaign_id と
+    # tracker_path を厳格に検証して bind し、artifact だけが残る孤児化を防ぐ。
+    campaign_id_field: "campaign_id"
+    campaign_id_source: "sessionStart の session-bootstrap.sh が handoff から bind、handoff なし・snapshot 1 件は検証済み snapshot から bind、それ以外は創設 session_id を mint"
+    state_campaign_id_field: "campaign_id"
+    tracker_path_pattern: ".agents/.tracking/tracker-{campaign_id}.md"
+    active_manifest_path: ".cursor/.session/handoff-{session_id}.md"
+    consumed_manifest_pattern: ".cursor/.session/handoff-consumed-{orig_sid}-{unix}.md"
+    snapshot_path_pattern: ".cursor/.session/pre-compact-{session_id}.md"
+    state_glob: ".cursor/.session/{session_id}.json"
+    state_files:
+      - path: ".cursor/.session/{session_id}.json"
+        role: "セッションごとの累積指標"
+        lifecycle: "session-bootstrap.sh が新規作成し、budget-tracker / shell-tracker / compact-observer が更新する"
+      - path: ".cursor/.session/handoff-{session_id}.md"
+        role: "セッションごとの active handoff manifest（並行セッション対応）"
+        lifecycle: "手動で新規チャットへ移るとき、AI が書き出し（自動の警告による書き出しは廃止）、session-bootstrap.sh が次セッションで消費する。並行セッションは独立した handoff ファイルを持つ"
+      - path: ".cursor/.session/handoff-consumed-{orig_sid}-{unix}.md"
+        role: "消費済み handoff manifest のアーカイブ（元セッション ID 付きでトレーサビリティ確保）"
+        lifecycle: "session-bootstrap.sh が active manifest をリネームして作成する"
+      - path: ".cursor/.session/compact-events.jsonl"
+        role: "compact イベントの観測データログ（警告の判定には使わない）"
+        lifecycle: "session-compact-observer.sh が preCompact 発火時に追記する"
+      - path: ".cursor/.session/{session_id}.tracker-nudge"
+        role: "tracker 書き込み催促の「次に判定してよい時刻（UNIX 秒）」を 1 行で持つマーカー（速い経路用）"
+        lifecycle: "session-tracker-nudge.sh が判定のたびに書き直す。campaign-cleanup が削除する"
+      - path: ".cursor/.session/{session_id}.pending-reread"
+        role: "compact 直後の状況注入（tracker の「現在の状況」と直近のやり取りの本文差し込み）のトリガー（one-shot marker。JSON: compacted_at / tracker / retry）"
+        lifecycle: "compact-observer が preCompact で書き（subagent / 別セッションでは書かない）、compact-reread が最初の親ツール呼び出しで消費する（rename に成功したプロセスだけが差し込む）。ツールを呼ばずにターンが終わっても stop Hook は消さず、次ターンの最初の親ツールで差し込まれる。後退経路（旧形式の tracker）で stop 時に未確認の inflight が retry: false なら、再差し込みのために再び書かれる"
+      - path: ".cursor/.session/{session_id}.reread-inflight"
+        role: "後退経路（tracker に「現在の状況」が無い旧形式・プレースホルダのみ）で、Read 指示を差し込み済みで tracker の Read を確認中の読み直し（JSON は pending-reread と同形）。本文を差し込んだ場合は作らない"
+        lifecycle: "compact-reread が pending-reread の rename で作る。本文を差し込む経路ではその場で削除する。後退経路では tracker の Read（verified）または stop（再差し込みの予約 / unverified）で削除する。回数や状態は state JSON ではなくこのファイルだけで持つ"
+      - path: ".cursor/.session/compact-reread-outcomes.jsonl"
+        role: "compact 後の状況注入と読み直しの結果ログ（session_id / campaign_id / compacted_at / outcome / reason / retried / observed_at。差し込み時の行は outcome が delivered / delivered_fallback で、injected_at / block_bytes / exchanges / truncated / stale_minutes を持つ）。compact-events.jsonl とは別の共有ログ"
+        lifecycle: "compact-reread が差し込み時に delivered / delivered_fallback を、後退経路の確認結果として verified / unverified を追記し、observer が予約中の retry を上書きするときに superseded（unverified の理由）を追記する。campaign-cleanup は compact-events.jsonl と同じく常に削除するため、集計は cleanup の前に転記する"
+      - path: ".cursor/.session/pre-compact-{session_id}.md"
+        role: "preCompact 時の包括的構造化スナップショット（追跡ドキュメントの「現在の状況」ブロック（旧形式は先頭 4096 bytes）+ progress.jsonl の直近のやり取り + state を統合した復旧用退避）"
+        lifecycle: "compact-observer が preCompact 発火時に生成する。session-bootstrap.sh が次セッションで突合・注入に使用する"
+      - path: ".cursor/.session/{session_id}.turns.jsonl"
+        role: "全ターンの prompt + AI 応答 + thinking をゼロコストで記録する会話ログ"
+        lifecycle: "session-response-tracker.sh / session-budget-tracker.sh が追記。preCompact でスナップショットに含まれる"
+      # review_start: workflow Step ⑤ のレビュー検証フェーズ開始を、委譲スキル非依存の
+      # 境界契約として progress.jsonl に残す（表示/ゲート側の PROGRESS 判定用）。
+      # スキル名はイベントに載せない。DONE 証跡は既存の reports / tracker 承認のまま。
+      - path: ".cursor/.session/{session_id}.progress.jsonl"
+        role: "構造化されたセッション観測イベントの追記ログ"
+        lifecycle: "session-progress-emitter.sh が Hook イベントごとに追記する。初回 Step⑤ Mode A では review-start gate が検証後に session-progress-append.sh を呼び kind=review_start を追記・readbackする"
+    # 警告（YELLOW / RED / CHECKPOINT）は出さない。通常の操作は不要で、手動で新規チャットへ移る場合だけ手順がある。
+    user_actions:
+      - warning: "compact の通知（user_message）"
+        action: "操作は不要。同じチャットで作業が続き、次のツール呼び出しで compact 前の状況が自動的に再注入される"
+      - warning: "[CONTEXT_TRACKER_NUDGE]（AI への催促）"
+        action: "操作は不要。AI が追跡ドキュメントの「現在の状況」を更新して作業を続ける"
+      - warning: "劣化を感じたとき（任意・手動）"
+        action: "AI に「現在の状況」の更新と必要なら handoff の書き出しを依頼し、Cmd+N で新規チャットを開いて短文を 1 通送る"
+    # action だけでなく理由を併記する。理由を読むことで「なぜ禁止か」が腑に落ち、
+    # 引き継ぎ失敗（mis-consume / history-reopen）を防ぐ。
+    forbidden_when_handing_off:
+      - action: "別の新規チャットを途中で開く"
+        reason: "意図しない handoff manifest が選択され、本来の再開チャットに正しい文脈が引き継がれない（mis-consume）"
+      - action: "Cursor の過去チャット履歴を開き直して再開したつもりになる"
+        reason: "sessionStart Hook が期待通り再発火せず、handoff manifest が注入されない（history-reopen）"
+    failure_modes:
+      - id: "mis-consume"
+        symptom: "複数の handoff manifest が存在する場合に意図しないものが選択され、本来の文脈が再開チャットに注入されない"
+        mitigation: "セッション固有ファイル名により自動分離される。2件以上検出時は bootstrap がユーザー選択 UI で保護する"
+      - id: "history-reopen"
+        symptom: "過去チャット履歴を開き直しても sessionStart Hook が期待通り再発火しない場合がある"
+        mitigation: "Cmd+N で新規チャットを開き、短文を1通送って bootstrap に注入させる"
+      - id: "stale-tracker"
+        symptom: "tracker の「現在の状況」が古いまま compact が起き、古い状況が再注入される"
+        mitigation: "再注入文の鮮度の行（updated_at と compact 時刻の差）で古さを明示し、時刻が新しい要約とユーザーの直近の入力を優先させる。tracker-nudge が一定時間更新が無いときに更新を促す。stale_minutes の実測で催促の値を見直す"
+      - id: "stale-handoff"
+        symptom: "放棄されたセッションの handoff-{session_id}.md が残存し、新規セッション起動時に 2+ 件として AskQuestion が発火する"
+        mitigation: "bootstrap が handoff ファイルの mtime を確認し、選択肢としてリストする。自動クリーンアップは別タスクで対応予定"
+    metric_updates:
+      - metric: "プロンプト数"
+        update: "beforeSubmitPrompt Hook でユーザー発話ごとに +1 する"
+        reset: "新セッション起動で 0 に戻る"
+      - metric: "シェル出力バイト"
+        update: "afterShellExecution Hook で stdout / output / result の長さを加算する"
+        reset: "新セッション起動で 0 に戻る"
+    # 各指標は直接トークン量を測れないための proxy（近似指標）。観測用に記録するだけで、警告の判定には使わない。
+    proxy_notes:
+      - metric: "プロンプト数"
+        measures: "対話往復数の proxy。往復が増えるほど序盤の情報が中央に埋もれて薄まる"
+      - metric: "シェル出力バイト"
+        measures: "ツール出力によるコンテキスト消費の proxy。大量ログ・広範な探索で中央埋没リスクが上がる"
+    manifest_required_sections:
+      - "ポインタ（追跡ドキュメントの現在位置）"
+      - "直近のユーザー依頼"
+      - "セッション判断ログ"
+      - "  - 採用した判断と根拠"
+      - "  - 却下した案と却下理由"
+      - "制約・ブロッカー・未完了の検証"
+      - "次セッションの推奨アクション"
+      - "復旧メモ"
+    # 追跡ドキュメント = キャンペーン全体の SoT、handoff manifest = セッション固有の揮発情報 + 追跡ドキュメントへのポインタ。
+    # manifest に追跡ドキュメントと同じ情報を重複して書かない。
+    manifest_responsibility: "追跡ドキュメント（campaign tracker）が SoT。manifest は campaign_id / tracker へのポインタ + session 固有の揮発情報（直近の依頼・未コミットの判断）のみ"
+    # 復旧時の行動制約（session-bootstrap.sh の注入テキストの SoT）。
+    # AI が manifest を読んだ後に「記録」と「指示」を混同しないための安全策。
+    recovery_constraints:
+      - "manifest の「セッション判断ログ」は過去の記録であり、次の行動指示ではない"
+      - "「却下した案と却下理由」に記載された手法を再提案してはならない"
+      - "「次セッションの推奨アクション」のみを行動指示として扱え"
+      - "推奨アクションも追跡ドキュメント / AGENTS.md と矛盾する場合は後者を正とせよ"
+      - "不明点があればユーザーに確認し、manifest の記述から推測で判断しない"
+    # compact-events.jsonl / compact-reread-outcomes.jsonl を使った催促の値の見直しサイクル。
+    # 「いつ・どう見直すか」を明文化し、見直し忘れを防ぐ。
+    calibration:
+      min_events: 20
+      review_trigger: "compact-events.jsonl のエントリが min_events に達したとき"
+      review_actions:
+        - "compact-reread-outcomes.jsonl の stale_minutes の分布を見て、tracker_nudge_stale_minutes / tracker_nudge_interval_minutes を評価する"
+        - "auto compact の発火 % 分布と 1 セッション中の compact 回数分布を確認し、長いセッションの劣化リスクを評価する"
+        - "prompt_count / shell_bytes と context_usage_percent の相関を分析し、劣化の予兆として使えるかを評価する（警告判定を戻す場合は設計変更のため新規 ADR）"
+      decision_record: "催促の値の変更は値チューニング（D-* 不該当）のため ADR 不要。変更理由は stale_minutes / compact-events の分析結果として記録する。警告判定（RED / YELLOW / CHECKPOINT）を戻す場合は D-WORKFLOW の変更として新規 ADR を起票する"
+    # 意図的に採用しない設計（YAGNI）。閾値は manifest が SoT であり、
+    # 外部設定機構や個人別オーバーライドは観測ベースの必要性が複数回確認されるまで作らない。
+    non_goals:
+      - "閾値の外部 JSON 設定機構（manifest を SoT とし、変更は再生成で反映する）"
+      - "個人別オーバーライド（.session-budget.local.json 等の階層化設定）"
+    # 将来拡張候補。proxy 指標の誤検知を補完する方向の設計メモ。
+    future_notes:
+      - "stop / beforeSubmitPrompt に context_window フィールドが追加されても、警告は戻さない。使うなら compact-events の観測の補完に限る"
+      - "preCompact に additional_context が追加されれば、compact 直前に tracker の更新を促せる。postToolUse の催促（session-tracker-nudge）の補完候補"
+      - "Cursor Forum の機能要望は compact-events.jsonl の観測データが 20 件以上蓄積してから起票する（データに基づいた要望の方が説得力がある）"
+    # 参考リンク。リポ内の安定リンクのみを焼き込み、プロジェクト固有チケットや
+    # 未検証の外部引用は含めない（移植性とトレーサビリティの両立）。
+    references:
+      - label: "設計判断（採用根拠）"
+        path: "docs/DECISIONS.md"
+      - label: "Hook 技術詳細"
+        path: ".cursor/hooks/README.md"
+      - label: "AI 振る舞い規範"
+        path: "AGENTS.md > Context Budget Protocol"
+# ------------------------------------------------------------
+# (2d) session — Layer 3 セッション管理（親へ内包）
+#   session-planning / session-handover は本 manifest の
+#   outputs[] から生成する。スキル実行後は root manifest.yaml の session.verification
+#   が正式な検証コマンドの置き場になる。
+# ------------------------------------------------------------
+session:
+  tracker_always_required: true
+  large_task_threshold:
+    files: 5
+    subtasks: 3
+  verification:
+    gate_command: "[要確認] Phase 1.65 で導出"
+
+# ------------------------------------------------------------
+# (2g) coderabbit — CodeRabbit 設定（tech_contract 投影 / Phase 1.66）
+#   Phase 1.66（resolve_coderabbit.py）が承認済み tech_contract.review.coderabbit を
+#   解釈せず投影する。技術名・カテゴリから再導出しない。
+#   以下は template 展開用 seed default。
+# ------------------------------------------------------------
+coderabbit:
+  enabled: true
+  language: "ja-JP"
+  tools_enabled:
+    - name: "markdownlint"
+    - name: "yamllint"
+    - name: "shellcheck"
+    - name: "gitleaks"
+    - name: "trufflehog"
+    - name: "github-checks"
+    - name: "ast-grep"
+    - name: "skillspector"
+    - name: "osvScanner"
+    - name: "actionlint"
+    - name: "eslint"
+    - name: "biome"
+    - name: "oxc"
+    - name: "oasdiff"
+    - name: "hadolint"
+  tools_disabled:
+    - name: "ruff"
+    - name: "pylint"
+    - name: "flake8"
+    - name: "phpstan"
+    - name: "phpmd"
+    - name: "phpcs"
+    - name: "golangci-lint"
+    - name: "detekt"
+    - name: "rubocop"
+    - name: "brakeman"
+    - name: "swiftlint"
+    - name: "clippy"
+    - name: "pmd"
+    - name: "fbinfer"
+    - name: "clang"
+    - name: "cppcheck"
+    - name: "fortitudeLint"
+    - name: "luacheck"
+  path_filters:
+    - "!**/*.lock"
+    - "!**/*.generated.*"
+    - "!**/dist/**"
+    - "!**/node_modules/**"
+    - "!**/*.min.js"
+    - "!**/*.min.css"
+    - "!**/coverage/**"
+    - "!**/__snapshots__/**"
+    - "!**/.cursor/plans/**"
+    - "!**/.cursor/.session/**"
+    - "!**/tmp/**"
+    - "!**/.DS_Store"
+    - "!**/pnpm-lock.yaml"
+  path_instructions:
+    - path: "**/*.ts"
+      instructions: "TypeScript strict モードのプロジェクトです。型安全性（any の回避、適切な型ガード）、エラーハンドリングの網羅性、null/undefined の安全な処理を重点的にレビューしてください。"
+    - path: "**/*.tsx"
+      instructions: "React コンポーネントのレビュー: アクセシビリティ（aria 属性、セマンティック HTML）、パフォーマンス（不要な再レンダリング、メモ化）、Server Component / Client Component の境界を確認してください。"
+    - path: "**/workers/**"
+      instructions: "Cloudflare Workers 環境のコードです。Node.js API ではなく Web Standard API を使用しているか、CPU 時間制限を意識した実装か、env バインディングの型安全性を確認してください。"
+    - path: "**/*.yaml"
+      instructions: "YAML ファイルのレビュー: スキーマバリデーションの整合性、OpenAPI 定義の場合は 3.1 仕様への準拠を確認してください。"
+    - path: "**/*.test.*"
+      instructions: "テストファイルのレビュー: エッジケースのカバレッジ、テスト間の独立性（shared state の排除）、アサーションが具体的かつ十分か確認してください。"
+    - path: ".agents/skills/**"
+      instructions: "Cursor Agent Skill ファイルです。SKILL.md のフォーマット準拠とセキュリティリスクを確認してください。"
+    - path: ".cursor/rules/**"
+      instructions: "Cursor Rule ファイルです。ルール間の矛盾がないか、宣言的な制約として記述されているか確認してください。"
+    - path: ".cursor/hooks/**"
+      instructions: "Cursor Hook スクリプトです。シェルスクリプトの堅牢性と副作用のないべき等な動作を確認してください。"
+    - path: "docs/**"
+      instructions: "ドキュメントのレビュー: 他ドキュメントとの整合性と Meta 層 / Domain 層の命名規約準拠を確認してください。"
+    - path: "manifest.yaml"
+      instructions: "manifest.yaml は Agentic Workflow 基盤の Source of Truth です。変更が下流の生成物に正しく反映されるか確認してください。"
+
+# ------------------------------------------------------------
+# (2e) quality_gate_runtime — seed の schema-default（root 非永続。下の quality_gate_runtime ブロック）
+#   承認済み tech_contract が決定論的な consumer 入力となる。
+#   tech_contract は root manifest へ pin するが、投影結果は生成時だけ一時 overlay 注入する。
+#   seed にはテンプレート展開用の空構造を schema-default として保持する。
+# ------------------------------------------------------------
+# (2d-2) domain_docs — Phase 1.67 で承認済み tech_contract から投影されるフィールド。
+#   seed テンプレートの描画に必要な最小デフォルト。consumer は技術名を解釈しない。
+domain_docs:
+  primary_language: "[要確認]"
+  framework: "[要確認]"
+  test_framework: "[要確認]"
+  package_manager: "[要確認]"
+  database: "[要確認]"
+  api_style: "[要確認]"
+  architecture: "[要確認]"
+  coding_standards_sections:
+  data_model_sections:
+  api_sections:
+  workflow_sections:
+
+# bin/quality-gate が実行時に読む設定の本体（YAML 文字列）。承認済み tech_contract から投影する。
+# seed にはテンプレート展開用の空構造を schema-default として保持し、root には複製しない。
+quality_gate_runtime:
+  yaml:
+
+# ------------------------------------------------------------
+# (2f) code_review — agent-code-review スキル（オプション生成）
+#   init.yaml の gen.skills で制御する（対応は apply_kit_init.py の SKILL_FEATURE_PATHS）。
+#   gen.skills を書かない場合は root manifest を直接編集する。seed default: true。
+#   enabled: true の場合のみ outputs[] の feature: code_review エントリが生成対象になる。
+#   run_resolved_engine.py の _filter_outputs_by_features() が outputs[] をフィルタする。
+# ------------------------------------------------------------
+code_review:
+  enabled: true
+  report:
+    enabled: true
+    output_dir: "docs/agent-tasks/reviews"
+
+# ------------------------------------------------------------
+# (2g) github_pr — agent-github-pr スキル（オプション生成）
+#   init.yaml の gen.skills で制御する（対応は apply_kit_init.py の SKILL_FEATURE_PATHS）。
+#   gen.skills を書かない場合は root manifest を直接編集する。seed default: true。
+#   enabled: true の場合のみ outputs[] の feature: github_pr エントリが生成対象になる。
+#   wrapper_mode: PR 発行手段の分岐フラグ。seed default: true（bin/github-pr-create-safe 経由）。
+#     false の場合は pr-prompt.md（seed）を展開した任意プロンプトを出力する。
+#     init.yaml の github_pr.mode（wrapper / prompt）から apply_kit_init.py が投影する。
+#     テンプレートの条件分岐は truthiness のみ評価するため、文字列ではなく bool で持つ。
+# ------------------------------------------------------------
+github_pr:
+  enabled: true
+  wrapper_mode: true
+
+# ------------------------------------------------------------
+# (2h) github_issue — agent-github-issue スキル（オプション生成）
+#   init.yaml の gen.skills で制御する（対応は apply_kit_init.py の SKILL_FEATURE_PATHS）。
+#   gen.skills を書かない場合は root manifest を直接編集する。seed default: true。
+#   enabled: true の場合のみ outputs[] の feature: github_issue エントリが生成対象になる。
+# ------------------------------------------------------------
+github_issue:
+  enabled: true
+
+# ------------------------------------------------------------
+# (2i) agent_workflow — タスク実行ワークフロー docs + orchestrator スキル
+#   init.yaml の gen.skills で制御する（対応は apply_kit_init.py の SKILL_FEATURE_PATHS）。
+#   gen.skills を書かない場合は root manifest を直接編集する。seed default: true。
+#   enabled: true の場合のみ outputs[] の feature: agent_workflow エントリが生成対象になる。
+#   gen.skills 指定時、enabled は workflow-orchestrator / maintenance-docs-workflow /
+#   maintenance-gotchas-workflow / requirement-analysis のいずれかが true なら true に導出される。
+#   orchestrator_skill / maintenance_docs.enabled / maintenance_gotchas.enabled は各 skill の gen.skills 値から投影される。
+#   docs/agent-tasks/agent-workflow/ 配下に 6 段階（①〜⑥、①の退出ゲートを内包）+ index + best-practices を生成する。
+#   docs 反映対象スコープは project.doc_navigation.domain を SoT として再利用する。
+#
+#   orchestrator_skill: true の場合、.agents/skills/workflow-orchestrator/SKILL.md を生成する。
+#   maintenance_docs.enabled: true の場合、.agents/skills/agent-maintenance-docs/SKILL.md を生成する。
+#   maintenance_gotchas.enabled: true の場合、.agents/skills/maintenance-gotchas-workflow/SKILL.md を生成する。
+# ------------------------------------------------------------
+agent_workflow:
+  enabled: true
+  report_slug_format: "{ticket}-{slug}"
+  maintenance_docs:
+    enabled: true
+    judgment_enum:
+      - "pending"
+      - "required"
+      - "not_required"
+    queue_required_front_matter:
+      - "status"
+      - "created"
+      - "source_type"
+      - "source_report"
+      - "target_docs"
+      - "change_type"
+  maintenance_gotchas:
+    enabled: true
+  gate_scripts: true
+  orchestrator_skill: true
+  # step envelope: 全 worker の終端結果（complete/incomplete/blocked/fatal）を保存する永続 artifact（決定 13 / 14）。
+  # complete を含む全状態で書き出し、次ステップの入力・再開・機械検証に用いる。
+  # 前ステップの envelope は次ステップの envelope と正式成果物の検証完了後に削除する。最終残存検査は archive gate が行う。
+  artifact:
+    dir: ".agents/.artifacts"
+    naming_pattern: "{report-slug}--{step}.md"
+    envelope:
+      format: "yaml-front-matter"
+      required_fields:
+        - "status"
+        - "step"
+      # I-4: front matter パーサー依存。PyYAML（yaml.safe_load）を唯一のパーサーとする。
+      # 未導入・不正 front matter・未知必須フィールドは exit 2（致命的エラー）。
+      parser: "python3-pyyaml"
+      parser_missing_exit: 2
+  # --- step6 プロジェクト固有ゲート（任意・設定駆動）---
+  # 下流プロジェクトの root manifest.yaml で以下を設定すると、
+  # workflow-gate.sh step6 実行時にプロジェクトゲート → 汎用ゲート（plan-gate.sh review）の
+  # 順序で実行する。未設定時は既存どおり plan-gate.sh review のみ。
+  # step6:
+  #   project_gate_command:
+  #     - python3
+  #     - .agents/skills/session-handover/scripts/gate-review.py
+  step_gates:
+    - id: step1
+      desc: "調査→レポート境界（Step① envelope 完全検査）"
+      cmd: "gate-artifact.py <step1-envelope>"
+    - id: step2-report
+      desc: "レポート構造検査（必須10セクション充足）"
+      cmd: "gate-report.py"
+    - id: step2
+      desc: "計画→実装境界（必須セクション充足）"
+      cmd: "plan-gate.sh report"
+    - id: step3
+      desc: "実装→検証（Step③ envelope + 基準SHA一致 + Domain実差分）"
+      cmd: "gate-artifact.py → gate-domain-write-scope.py"
+    - id: step4
+      desc: "実装→検証（コードゲート + 完了チェック3項目）"
+      cmd: "code-gate → gate-test.py"
+    - id: step5
+      desc: "検証→PR（検証ゲート）"
+      cmd: "verification-gate.sh"
+    - id: review-start
+      desc: "初回 Step⑤レビュー開始（prompt/session/PR/readback 境界）"
+      cmd: "review-start-gate.sh"
+    - id: step6
+      desc: "PR→完了（レビュー完了承認）"
+      cmd: "plan-gate.sh review"
+    - id: adr
+      desc: "ADR 起票内容の機械検査"
+      cmd: "gate-adr.py"
+    - id: artifact
+      desc: "Worker artifact envelope 検査"
+      cmd: "gate-artifact.py"
+    - id: redispatch
+      desc: "re-dispatch 前の復元差分照合"
+      cmd: "gate-redispatch.py"
+    - id: maintenance-docs
+      desc: "maintenance-docs 起票判定と queue 整合性の機械検査"
+      cmd: "gate-maintenance-docs.py"
+    - id: archive
+      desc: "完了チェック6項目 + 残存artifact検査 + maintenance-docs整合性検査 + archives移動検査"
+      cmd: "archive-gate.sh"
+  # ステップ別モデル設定（PO 決定値）。
+  # config.yaml テンプレートがこの値を seed 初期値として使い、生成後は PO が直接 config.yaml を編集できる。
+  # Step ⑤⑥ は親直接実行のため config 対象外。
+  models:
+    step1_investigation: "claude-sonnet-5-5-high"
+    step2_report: "composer-2.5-fast"
+    step3_implementation: "grok-4.7-high"
+    step4_testing: "composer-2.5-fast"
+  # モデル利用不可時の方針: ABORT（親が起動前に即終了・設定見直しを案内）
+  model_unavailable: "ABORT"
+  # チケット管理サービスの設定。gate-report.py がレポート検証時に参照する。
+  # format: レポート ID 全体の正規表現。必須。未設定または空なら生成とゲートを止める。
+  # ファイル名は `{ticket}-{slug}.md`。example は format に完全一致し、example に
+  # `-x` を足した値は一致しない。
+  ticket:
+    service: github
+    format: "TICKET-[0-9]+"
+    example: "TICKET-123"
+
+# ------------------------------------------------------------
+# (2k) deep_thinking — 多角評価スキル（オプション生成）
+#   init.yaml の gen.skills で制御する（対応は apply_kit_init.py の SKILL_FEATURE_PATHS）。
+#   gen.skills を書かない場合は root manifest を直接編集する。seed default: true。
+#   enabled: true の場合のみ outputs[] の feature: deep_thinking エントリが生成対象になる。
+#   A（推進視点）・B（反証視点）の並列 readonly subagent と C（統合裁定・親エージェント）で
+#   内部的に多角分析を行い、通常のチャット返答と同じ体裁で応答する。
+#   内部の A/B 分析プロセスはユーザーに表示しない。
+#   C のモデルはスキル呼び出し時に選択し、A/B のモデルだけを設定する。
+# ------------------------------------------------------------
+deep_thinking:
+  enabled: true
+  models:
+    analyst_a: "composer-2.5-fast"
+    analyst_b: "grok-4.7-high"
+  execution:
+    require_distinct_agents: true
+    require_distinct_models: true
+    model_unavailable: "ABORT"
+    max_rounds: 3
+    max_rebuttal_turns_per_issue: 1
+    max_issues_per_round: 1
+    stop_when: "NO_MATERIAL_ISSUES"
+  static_gate:
+    enabled: true
+    checks:
+      - id: G-DEEP-CONFIG-001
+        desc: "必須キー・型・空値"
+      - id: G-DEEP-MODEL-001
+        desc: "require_distinct_models 時の A/B モデル重複"
+      - id: G-DEEP-BUDGET-001
+        desc: "再審上限（max_rounds / max_rebuttal_turns_per_issue / max_issues_per_round）の正の整数検査"
+      - id: G-DEEP-POLICY-001
+        desc: "model_unavailable / stop_when の契約値検査"
+    not_verifiable:
+      - "実モデル割当（Cursor Subagent API が返さない）"
+      - "A/B の相互非参照（プロセス間隔離を外部観測できない）"
+      - "別プロセス実行（Subagent 起動の内部実装に依存）"
+  high_impact_categories:
+    - "security_or_authorization"
+    - "secret_or_sensitive_data"
+    - "data_deletion_or_migration"
+    - "breaking_external_api"
+    - "irreversible_architecture"
+    - "unapproved_cost_or_schedule"
+    - "must_requirement_conflict"
+
+# ------------------------------------------------------------
+# (2k) requirement_analysis — 要求分析スキル（オプション生成）
+#   agent_workflow.enabled: true 時に自動有効化される子 feature。
+#   init.yaml の gen.skills.requirement-analysis で制御する。true なら agent_workflow.enabled も true に導出される。
+#   3 段階ガード（要求完全性・仕様整合性・実現性）と分析深度判定を統括する。
+#   deep 経路は deep_thinking.enabled: true を前提とする。
+#   deep_thinking.enabled: false の場合: deep 判定は standard に降格し警告を出す。
+# ------------------------------------------------------------
+requirement_analysis:
+  enabled: true
+  models:
+    normalize: "composer-2.5-fast"
+    depth_triage: "grok-4.7-high"
+    standard_investigation: "grok-4.7-high"
+  execution:
+    score_threshold: 2
+    max_gate_retries: 3
+    model_unavailable: "ABORT"
+  high_impact_categories:
+    - "security_or_authorization"
+    - "secret_or_sensitive_data"
+    - "data_deletion_or_migration"
+    - "breaking_external_api"
+    - "irreversible_architecture"
+    - "unapproved_cost_or_schedule"
+    - "must_requirement_conflict"
+# ------------------------------------------------------------
+# (2n) github_access — AI の GitHub API / HTTPS Git credential provider
+#   init.yaml が provider と Keychain locator だけを所有する。token / PAT / JWT は保存しない。
+#   API と Git transport は同一 provider を使い、AI の Git network operation は HTTPS 固定。
+# ------------------------------------------------------------
+github_access:
+  api_credential_provider: "github_app"
+  keychain:
+    service: "agentic-workflow-github-api"
+    account: ""
+
+#   init.yaml の gen.skills で制御する（対応は apply_kit_init.py の SKILL_FEATURE_PATHS）。
+#   gen.skills を書かない場合は root manifest を直接編集する。seed default: true。
+#   enabled: true の場合のみ outputs[] の feature: cross_repo_knowledge エントリが生成対象になる。
+#   関連リポジトリの知識参照を wrapper（bin/cross-repo-sync-safe）経由で安全に実行する。
+#   git clone / fetch / checkout / pull はすべて wrapper 経由で行い、
+#   AI が直接 git コマンドを実行しない設計。
+# ------------------------------------------------------------
+cross_repo_knowledge:
+  enabled: true
+  clone_base_path: "/tmp/cross-repo-knowledge"
+
+# ------------------------------------------------------------
+# (2l) foundation — 基盤保守ゲート（条件生成）
+#   foundation.enabled: true の場合のみ bin/foundation-gate を生成する。
+#   seed default は true。下流プロジェクトは root overlay で false に設定できる。
+#   ROOT_OVERLAY_KEYS に "foundation" を含め、root manifest から合成する。
+# ------------------------------------------------------------
+foundation:
+  enabled: true
+
+# root manifest にのみ承認済みの値を pin する派生 SoT の schema-default。
+# review / Domain docs は契約の構造化入力であり、consumer は技術名を解釈しない。
+# 具体的なスタック契約は対話 SKILL の draft → validate → apply で確定する。
+tech_contract:
+  schema_version: 1
+  approval:
+    status: "unapproved"
+  classification:
+    profile: "unclassified"
+  quality_gate:
+  runtime_materialization:
+    actions:
+  review:
+    coderabbit:
+      enabled: true
+      language: "ja-JP"
+      tools_enabled:
+      tools_disabled:
+      path_filters:
+      path_instructions:
+  domain_docs:
+    resolved:
+      primary_language: "[要確認]"
+      api_style: "[要確認]"
+      database: "[要確認]"
+      architecture: "[要確認]"
+      framework: "[要確認]"
+      test_framework: "[要確認]"
+      package_manager: "[要確認]"
+      spec_sections:
+      architecture_sections:
+      api_sections:
+      data_model_sections:
+      coding_standards_sections:
+      workflow_sections:
+  provisioning:
+    policy: "explicit"
+  source_fingerprint: ""
+
+# ------------------------------------------------------------
+# (2b) outputs — 生成対象ファイルの機械可読カタログ（audit/generate の SoT）
+#   mode: render = テンプレート全展開 / marker = マーカーブロックを既存ファイルへ upsert
+#   required_sections: 生成結果に必ず含まれるべき文字列（設計書準拠の機械検査）
+# ------------------------------------------------------------
+outputs:
+  - path: AGENTS.md
+    template: AGENTS.md.template
+    mode: render
+    required_sections:
+      - "## Workflow Pattern"
+      - "## Documentation Naming Convention"
+      - "## Agent Role"
+      - "## Session Protocol"
+      - "## Context Budget Protocol"
+      - "## Boundaries"
+      - "campaign_id"
+  - path: CLAUDE.md
+    template: CLAUDE.md.template
+    mode: render
+    required_sections:
+      - "@AGENTS.md"
+  - path: .cursor/rules/00-init.mdc
+    template: rules/00-init.mdc.template
+    mode: render
+    required_sections:
+      - "alwaysApply: true"
+  - path: .cursor/rules/01-critical-constraints.mdc
+    template: rules/01-critical-constraints.mdc.template
+    mode: render
+    required_sections:
+      - "alwaysApply: true"
+  - path: .cursor/rules/02-agent-conduct.mdc
+    template: rules/02-agent-conduct.mdc.template
+    mode: render
+    required_sections:
+      - "Humble"
+      - "Cautious"
+      - "Thorough"
+      - "Selective"
+  - path: .cursor/hooks/guard-git-write.sh
+    template: hooks/guard-git-write.sh.template
+    mode: render
+    executable: true
+    required_sections:
+      - "beforeShellExecution"
+      - "permission"
+      - "deny_class_failclose"
+      - "gh api"
+      - "gh auth token"
+      - "secret store"
+      - "git credential"
+      - "認証設定ファイルの読み取りはブロック"
+      - ".env / .pem / .key ファイルの読み取りはブロック"
+      - "security[[:space:]]+(find-generic-password|find-internet-password|dump-keychain) ]]"
+      - "git[[:space:]]+credential[[:space:]]+(fill|approve|reject) ]]"
+  # Context Budget の source 専用 UTF-8 byte-count helper。
+  # hooks.json には登録せず、各 Hook が BASH_SOURCE から source する。
+  - path: .cursor/hooks/session-byte-count.sh
+    template: hooks/session-byte-count.sh.template
+    mode: render
+    executable: true
+    required_sections:
+      - "session_byte_count"
+      - "session_byte_prefix"
+      - "session_byte_suffix"
+      - "source 専用ライブラリ"
+      - "return contract"
+  - path: .cursor/hooks/session-bootstrap.sh
+    template: hooks/session-bootstrap.sh.template
+    mode: render
+    executable: true
+    required_sections:
+      - "additional_context"
+  - path: .cursor/hooks/session-budget-tracker.sh
+    template: hooks/session-budget-tracker.sh.template
+    mode: render
+    executable: true
+    required_sections:
+      - "prompt_count"
+  - path: .cursor/hooks/session-shell-tracker.sh
+    template: hooks/session-shell-tracker.sh.template
+    mode: render
+    executable: true
+    required_sections:
+      - "shell_bytes"
+  - path: .cursor/hooks/session-response-tracker.sh
+    template: hooks/session-response-tracker.sh.template
+    mode: render
+    executable: true
+    required_sections:
+      - "afterAgentResponse"
+      - "turns.jsonl"
+  - path: .cursor/hooks/session-progress-emitter.sh
+    template: hooks/session-progress-emitter.sh.template
+    mode: render
+    executable: true
+    required_sections:
+      - "progress.jsonl"
+      - "subagent_start"
+      - "subagent_stop"
+      - "pr_urls"
+      - "prompt_sha256"
+  - path: .cursor/hooks/session-progress-append.sh
+    template: hooks/session-progress-append.sh.template
+    mode: render
+    executable: true
+    required_sections:
+      - "progress.jsonl"
+      - "review_start"
+      - "CTX_BUDGET_SESSION_ID"
+      - "gate_id"
+      - "review_go_id"
+      - "source"
+      - "fail_closed"
+  - path: .cursor/hooks/session-compact-observer.sh
+    template: hooks/session-compact-observer.sh.template
+    mode: render
+    executable: true
+    required_sections:
+      - "preCompact"
+      - "compact-events.jsonl"
+      - "pending-reread"
+      - "parent_agent_id"
+      - "REQUIRED_SECTIONS"
+  - path: .cursor/hooks/session-compact-reread.sh
+    template: hooks/session-compact-reread.sh.template
+    mode: render
+    executable: true
+    required_sections:
+      - "postToolUse"
+      - "postToolUseFailure"
+      - "pending-reread"
+      - "reread-inflight"
+      - "additional_context"
+      - "parent_agent_id"
+      - "compact-reread-outcomes.jsonl"
+      - "CONTEXT_RESTORE"
+      - "delivered_fallback"
+  - path: .cursor/hooks/session-tracker-nudge.sh
+    template: hooks/session-tracker-nudge.sh.template
+    mode: render
+    executable: true
+    required_sections:
+      - "postToolUse"
+      - "additional_context"
+      - "parent_agent_id"
+      - "tracker-nudge"
+  - path: .cursor/hooks/README.md
+    template: hooks/README.md.template
+    mode: render
+    required_sections:
+      - "fail_open"
+      - "tracker 書き込み催促"
+      - "仕組みの全体像"
+      - "review_start"
+      - "find-generic-password|find-internet-password|dump-keychain"
+      - "git credential fill|approve|reject"
+  - path: .cursor/hooks.json
+    template: hooks.json.template
+    mode: render
+    required_sections:
+      - '"version": 1'
+      - "sessionStart"
+      - "postToolUse"
+      - "postToolUseFailure"
+      - "stop"
+  - path: docs/AGENT_RUNBOOK.md
+    template: docs/AGENT_RUNBOOK.md.template
+    mode: render
+    required_sections:
+      - "ACCD"
+      - "5層モデル"
+      - "復旧プロトコル"
+  # DECISIONS.md / GOTCHAS.md は ADR / Gotchas を継続追記する append-log。
+  # render だと generate のたびに追記内容を上書き消失させるため seed モード
+  # （存在しなければ初期生成・存在すれば不可侵）にする。
+  - path: docs/DECISIONS.md
+    template: docs/DECISIONS.md.template
+    mode: seed
+    required_sections:
+      - "D-BOUNDARY"
+      - "D-PATTERN"
+      - "Significance"
+      - "Alternatives Considered"
+  - path: docs/GOTCHAS.md
+    template: docs/GOTCHAS.md.template
+    mode: seed
+    required_sections:
+      - "起票トリガー"
+      - "Observe"
+      - "Evolve-A"
+  - path: docs/QUALITY_GATE.md
+    template: docs/QUALITY_GATE.md.template
+    mode: render
+    required_sections:
+      - "review-start"
+      - "exit code"
+      - "G-GEN"
+      - "Hook"
+      - "リンク衛生"
+      - "品質ゲートの契約（入口・実体・中身）"
+      - "検査 ID"
+      - "セッション開始ゲート"
+      - "計画ライフサイクルゲート"
+      - "token"
+      - "secret store"
+      - "G-PLAN-SECTION-001"
+      - "例外承認記録"
+      - "フェーズ境界"
+      - "campaign_id"
+      - "親 = campaign"
+      # text + feature の形式は、feature が有効なときだけ必須とする（gen.skills で無効化できる skill の記述）。
+      # run_resolved_engine.py の _filter_outputs_by_features が、resolved manifest で文字列へ展開する。
+      - text: "G-REPORT-DOC-SCOPE-001"
+        feature: agent_workflow
+      - "G-WRITE-SCOPE-DOMAIN-001"
+      - "G-ARTIFACT-STEP3-UNTRACKED-001"
+      - text: "G-MDOCS-REASON-002"
+        feature: agent_workflow.maintenance_docs
+      - "cat ~/.config/gh/*"
+      - "cat ~/.ssh/*"
+      - "cat .env"
+      - "cat *.pem"
+      - "cat *.key"
+  - path: docs/CONTEXT_BUDGET.md
+    template: docs/CONTEXT_BUDGET.md.template
+    mode: render
+    required_sections:
+      - "CONTEXT_BUDGET"
+      - "handoff-{session_id}.md"
+      - "tracker-{campaign_id}.md"
+      - "campaign_id"
+      - "## 生成根拠"
+      - "## なぜ必要か"
+      - "## ユーザーが実際にやること"
+      - "## 失敗モード"
+      - "## チェックリスト"
+      - "## 参考リンク"
+      - "並行セッション対応"
+      - "review_start"
+      - "context-budget-internals.md"
+  - path: docs/references/context-budget-internals.md
+    template: docs/references/context-budget-internals.md.template
+    mode: render
+    required_sections:
+      - "preCompact"
+      - "compact-events.jsonl"
+      - "催促の値の見直しサイクル"
+      - "MemPalace"
+      - "将来拡張候補"
+      - "意図的に採用しない設計"
+      - "固定値の位置づけ"
+      - "tracker と handoff manifest"
+      - "campaign_id"
+  # 技術ブループリント（project.tech_stack_design_filename が指す .agents/docs/ の正本）を、
+  # 見出し単位で機械的に分割した逐語ファイル群（docs/tech-stack/）と、その索引（docs/tech-stack.md）。
+  # mode: split は engine の機能（agentic-workflow-engine/scripts/splitlib.py）。分割は人や LLM の判断を挟まない。
+  # 出力ディレクトリは kit が専有する（再生成で過不足を直す）。
+  # placeholder_check は、正本の二重波括弧のプレースホルダが、束縛節（docs/architecture.md の
+  # 「技術ブループリントの適用」）に記入欄として存在するかを audit で照合する。
+  # required_sections は索引のヘッダの目印だけにする（ブループリントの見出しを必須にすると、kit がスタックに結合する）。
+  - path: docs/tech-stack/
+    template: docs/tech-stack.md.template
+    mode: split
+    index_path: docs/tech-stack.md
+    source_dir: .agents/docs
+    source_key: project.tech_stack_design_filename
+    # 上限・下限は、タスクごとに読むファイルの数と読込量のバランスで決めた値（PO 確定）。
+    # 区切りは見出し（内容の境界）で決め、サイズは分割の深さを決める上限としてだけ使う。
+    max_bytes: 16384
+    min_bytes: 3200
+    placeholder_check:
+      path: docs/architecture.md
+      heading: 技術ブループリントの適用
+    required_sections:
+      - "## 優先順位"
+      - "## タスク別の必読節"
+      - "## 目次"
+  # Domain 層ドキュメント（seed: 初回のみ生成、PO が内容を充実させる）。
+  # resolve_domain_docs.py（Phase 1.67）が承認済み tech_contract.domain_docs.resolved を投影し、
+  # テンプレート内の {{#each}} で契約済みセクションを展開する。
+  # Design Doc 由来の本文は本カタログの対象外。kit は器（見出し・節順・[TODO]）だけを書き、
+  # 本文は、単独起動の domain-docs スキルの結果を domain_docs_apply.py が埋める（生成プロセスの外）。
+  # 既存ファイルは seed として上書きしない。
+  - path: docs/spec.md
+    template: docs/spec.md.template
+    mode: seed
+    required_sections:
+      - "## 目的と背景"
+      - "## ドメイン用語集"
+  - path: docs/spec/README.md
+    template: docs/spec/README.md.template
+    mode: seed
+    required_sections:
+      - "## 収録仕様"
+      - "## 命名規約"
+      - "## テンプレート"
+  # 「技術ブループリントの適用」（束縛節）は所有権表の対象外で、domain-docs が結果ファイルの `binding` で
+  # fill だけ書く（scripts/domain_docs_apply.py）。版は kit の生成が正本の frontmatter から転記し、
+  # プレースホルダの具体値・名前決定表・ツリー・担当範囲・方針は、Design Doc と規則から自動で決める
+  # （承認の対話は無い。確認は事後の git diff）。kit 自身の生成仕様の変更なので ADR は起票しない
+  # （docs/DECISIONS.md の「起票しないケース」。SKILL.md の「`docs/DECISIONS.md` は…ADR 化する場所ではない」）。
+  - path: docs/architecture.md
+    template: docs/architecture.md.template
+    mode: seed
+    required_sections:
+      - "## システム全体構成"
+      - "## 技術ブループリントの適用"
+  - path: docs/api.md
+    template: docs/api.md.template
+    mode: seed
+    required_sections:
+      - "## API設計概要"
+  - path: docs/data-models.md
+    template: docs/data-models.md.template
+    mode: seed
+    required_sections:
+      - "## データベース設計思想"
+  - path: docs/coding-standards.md
+    template: docs/coding-standards.md.template
+    mode: seed
+    required_sections:
+      - "コーディング規約"
+  - path: docs/workflows.md
+    template: docs/workflows.md.template
+    mode: seed
+    required_sections:
+      - "## 主要ユースケースの処理フロー"
+  # CodeRabbit 設定（tech_contract.review.coderabbit 投影 / feature: coderabbit で条件生成）。
+  # coderabbit.enabled: true の場合のみ生成される。seed default: true。変更は root manifest 直接編集。
+  - path: .coderabbit.yaml
+    template: coderabbit.yaml.template
+    mode: render
+    feature: coderabbit
+    required_sections:
+      - "coderabbit.ai/integrations/schema.v2.json"
+      - "path_instructions"
+      - "tools"
+  # Domain docs 本文の起案手順。feature 条件は付けない。本文の SoT は domain_docs_apply.py の OWNERSHIP。
+  - path: .agents/skills/domain-docs/SKILL.md
+    template: skills/domain-docs/SKILL.md.template
+    mode: render
+    required_sections:
+      - "name: domain-docs"
+      - "tmp/domain-docs-result.yaml"
+      - "## 所有権表"
+      - "## 持ち込む内容"
+      - "## 図の引継ぎ"
+      - "docs/spec/{slug}.md"
+  # Layer 3 セッション管理スキル群（親 manifest に内包）。
+  - path: .agents/skills/session-planning/SKILL.md
+    template: skills/session-planning/SKILL.md.template
+    mode: render
+    required_sections:
+      - "name: session-planning"
+      - "## 追跡ドキュメントの存在保証"
+      - "## ワークフローパターン"
+      - "## 追跡ドキュメント"
+  - path: .agents/skills/campaign-cleanup/SKILL.md
+    template: skills/campaign-cleanup/SKILL.md.template
+    mode: render
+    required_sections:
+      - "name: campaign-cleanup"
+      - "inventory"
+      - "apply"
+      - "--current-session-id"
+      - "current campaign"
+      - "reports / Domain docs"
+  - path: .agents/skills/campaign-cleanup/config.yaml
+    template: skills/campaign-cleanup/config.yaml.template
+    mode: seed
+    required_sections:
+      - "mode: current_campaign_only"
+      - "current_campaign_only"
+  - path: .agents/skills/session-handover/SKILL.md
+    template: skills/session-handover/SKILL.md.template
+    mode: render
+    required_sections:
+      - "name: session-handover"
+      - "## 検証ゲート"
+      - "## リンク衛生"
+      - "## 再開プロトコル"
+  - path: .agents/skills/session-handover/scripts/verification-gate.sh
+    template: skills/session-handover/scripts/verification-gate.sh.template
+    mode: render
+    executable: true
+    required_sections:
+      - "quality gate profile"
+      - "=== verification gate ==="
+  - path: .agents/skills/campaign-cleanup/scripts/campaign-cleanup.sh
+    template: skills/campaign-cleanup/scripts/campaign-cleanup.sh.template
+    mode: render
+    executable: true
+    required_sections:
+      - "campaign-cleanup.sh"
+      - "inventory"
+      - "apply"
+      - "--current-session-id"
+      - "git ls-files"
+      - "symlink"
+      - "compact-events.jsonl"
+      - "rm -rf"
+  - path: .agents/skills/session-handover/scripts/session-start-gate.sh
+    template: skills/session-handover/scripts/session-start-gate.sh.template
+    mode: render
+    executable: true
+    required_sections:
+      - "=== session-start gate ==="
+      - "G-SESSION-HANDOFF-001"
+      - "G-SESSION-STALE-001"
+  - path: .agents/skills/session-handover/scripts/plan-gate.sh
+    template: skills/session-handover/scripts/plan-gate.sh.template
+    mode: render
+    executable: true
+    required_sections:
+      - "=== plan gate"
+      - "G-PLAN-SECTION-001"
+      - "G-PLAN-REVIEW-001"
+  - path: .agents/skills/session-handover/scripts/workflow-gate.sh
+    template: skills/session-handover/scripts/workflow-gate.sh.template
+    mode: render
+    feature: agent_workflow
+    executable: true
+    required_sections:
+      - "=== workflow gate ==="
+      - "step1"
+      - "step2"
+      - "step2-report"
+      - "step3"
+      - "step4"
+      - "gate-domain-write-scope.py"
+      - "G-WRITE-SCOPE-DOMAIN-001"
+      - "review-start"
+      - "adr"
+      - "maintenance-docs"
+      - "archive"
+  - path: .agents/skills/session-handover/scripts/review-start-gate.sh
+    template: skills/session-handover/scripts/review-start-gate.sh.template
+    mode: render
+    feature: agent_workflow
+    executable: true
+    required_sections:
+      - "G-REVIEW-START-INPUT-001"
+      - "G-REVIEW-START-REPORT-001"
+      - "G-REVIEW-START-URL-001"
+      - "G-REVIEW-START-STEP4-001"
+      - "G-REVIEW-START-PROMPT-001"
+      - "G-REVIEW-START-SESSION-001"
+      - "G-REVIEW-START-BIND-001"
+      - "G-REVIEW-START-LOCK-001"
+      - "G-REVIEW-START-WRITE-001"
+      - "G-REVIEW-START-READBACK-001"
+      - "G-REVIEW-START-IDEMPOTENCY-001"
+  - path: .agents/skills/session-handover/scripts/archive-gate.sh
+    template: skills/session-handover/scripts/archive-gate.sh.template
+    mode: render
+    feature: agent_workflow
+    executable: true
+    required_sections:
+      - "=== archive gate ==="
+      - "G-ARCHIVE-CHECK-001"
+      - text: "G-ARCHIVE-MDOCS-001"
+        feature: agent_workflow.maintenance_docs
+      - "G-WRITE-SCOPE-DOMAIN-001"
+  - path: .agents/skills/session-handover/scripts/gate-report.py
+    template: skills/session-handover/scripts/gate-report.py.template
+    mode: render
+    feature: agent_workflow
+    executable: true
+    required_sections:
+      - "G-REPORT-SECTION-001"
+      - "G-REPORT-DOC-SCOPE-001"
+      - "=== report gate ==="
+  - path: .agents/skills/session-handover/scripts/domain_doc_scope.py
+    template: skills/session-handover/scripts/domain_doc_scope.py.template
+    mode: render
+    feature: agent_workflow
+    executable: false
+    required_sections:
+      - "POLICY_ENABLED"
+      - "classify_path"
+      - "normalize_path_cell"
+  - path: .agents/skills/session-handover/scripts/gate-domain-write-scope.py
+    template: skills/session-handover/scripts/gate-domain-write-scope.py.template
+    mode: render
+    feature: agent_workflow
+    executable: true
+    required_sections:
+      - "G-WRITE-SCOPE-DOMAIN-001"
+      - "implementation-base-commit"
+      - "G-WRITE-SCOPE-BASE-001"
+  - path: .agents/skills/session-handover/scripts/gate-test.py
+    template: skills/session-handover/scripts/gate-test.py.template
+    mode: render
+    feature: agent_workflow
+    executable: true
+    required_sections:
+      - "G-TEST-COMP-001"
+      - "G-TEST-COMP-002"
+      - "G-TEST-COMP-003"
+  - path: .agents/skills/session-handover/scripts/gate-adr.py
+    template: skills/session-handover/scripts/gate-adr.py.template
+    mode: render
+    feature: agent_workflow
+    executable: true
+    required_sections:
+      - "G-ADR-SIGNIFICANCE-001"
+      - "G-ADR-ALTERNATIVES-001"
+      - "G-ADR-DRAFT-SINGLE-001"
+      - "G-ADR-DRAFT-ID-001"
+      - "G-ADR-DRAFT-STATUS-001"
+      - "G-ADR-DRAFT-EMPTY-001"
+  - path: .agents/skills/session-handover/scripts/gate-artifact.py
+    template: skills/session-handover/scripts/gate-artifact.py.template
+    mode: render
+    feature: agent_workflow
+    executable: true
+    required_sections:
+      - "G-ARTIFACT-PARSE-001"
+      - "G-ARTIFACT-FIELD-001"
+      - "G-ARTIFACT-STATUS-001"
+      - "G-ARTIFACT-ADR-SHA-001"
+      - "G-ARTIFACT-ADR-ALTS-001"
+      - "G-ARTIFACT-STEP3-UNTRACKED-001"
+  - path: .agents/skills/session-handover/scripts/gate-redispatch.py
+    template: skills/session-handover/scripts/gate-redispatch.py.template
+    mode: render
+    feature: agent_workflow
+    executable: true
+    required_sections:
+      - "G-REDISPATCH-SHA-001"
+      - "G-REDISPATCH-CHANGED-001"
+  - path: .agents/skills/session-handover/scripts/gate-maintenance-docs.py
+    template: skills/session-handover/scripts/gate-maintenance-docs.py.template
+    mode: render
+    feature: agent_workflow
+    executable: true
+    required_sections:
+      - "G-MDOCS-JUDGMENT-001"
+      - "G-MDOCS-QUEUE-001"
+      - "G-MDOCS-REASON-001"
+      - "G-MDOCS-REASON-002"
+      - "=== maintenance-docs gate ==="
+  # agent-code-review スキル（feature: code_review で条件生成）。
+  # code_review.enabled: true の場合のみ生成される。seed default: true。変更は root manifest 直接編集。
+  - path: .agents/skills/agent-code-review/SKILL.md
+    template: skills/agent-code-review/SKILL.md.template
+    mode: render
+    feature: code_review
+    required_sections:
+      - "name: agent-code-review"
+      - "## 前提条件"
+      - "## ワークフロー"
+      - "Step Gate Matrix"
+  - path: .agents/skills/agent-code-review/references/judgment-contract.md
+    template: skills/agent-code-review/references/judgment-contract.md.template
+    mode: render
+    feature: code_review
+    required_sections:
+      - "Hard Stop"
+      - "J1"
+      - "J2"
+      - "J3"
+      - "J4"
+      - "J5"
+      - "J6"
+      - "J7"
+      - "J8"
+      - "J9"
+      - "J10"
+      - "J11"
+      - "J12"
+      - "J13"
+      - "[REPO]"
+      - "Blind"
+      - "自己反論"
+      - "Phase 3.5"
+      - "ask_first"
+      - "追加 Read"
+      - "judgment-contract.md 読込済み"
+  - path: .agents/skills/agent-code-review/references/judgment-protocol.md
+    template: skills/agent-code-review/references/judgment-protocol.md.template
+    mode: render
+    feature: code_review
+    required_sections:
+      - "4.1 コード検証"
+      - "4.2 判定フロー"
+      - "4.2.5 自己反論ステップ"
+      - "4.3 検証結果の記録"
+      - "[REPO]"
+      - "Blind first read"
+      - "Phase 3.5"
+  - path: .agents/skills/agent-code-review/references/approval-contract.md
+    template: skills/agent-code-review/references/approval-contract.md.template
+    mode: render
+    feature: code_review
+    required_sections:
+      - "Hard Stop"
+      - "A1"
+      - "A2"
+      - "A3"
+      - "A4"
+      - "A5"
+      - "A6"
+      - "A7"
+      - "A8"
+      - "A9"
+      - "A10"
+      - "A11"
+      - "A12"
+      - "A13"
+      - "アクション語彙"
+      - "入力モード"
+      - "pending"
+      - "保留"
+      - "追加 Read"
+      - "approval-contract.md 読込済み"
+  - path: .agents/skills/agent-code-review/references/self-rebuttal.md
+    template: skills/agent-code-review/references/self-rebuttal.md.template
+    mode: render
+    feature: code_review
+  - path: .agents/skills/agent-code-review/references/approval-loop.md
+    template: skills/agent-code-review/references/approval-loop.md.template
+    mode: render
+    feature: code_review
+  - path: .agents/skills/agent-code-review/references/mode-b-reminder.md
+    template: skills/agent-code-review/references/mode-b-reminder.md.template
+    mode: render
+    feature: code_review
+    required_sections:
+      - "Hard Stop"
+      - "不変条件"
+      - "Mode B 突入時のフロー"
+      - "judgment-contract.md"
+      - "approval-contract.md"
+      - "review-completion.md"
+      - "Post Quality Gate"
+      - "Step 3 へ直接進む"
+  - path: .agents/skills/agent-code-review/references/gh-commands.md
+    template: skills/agent-code-review/references/gh-commands.md.template
+    mode: render
+    feature: code_review
+    required_sections:
+      - "wrapper"
+      - "github-pr-reviews-safe"
+      - "github-pr-reply-safe"
+  - path: .agents/skills/agent-code-review/references/reply-templates.md
+    template: skills/agent-code-review/references/reply-templates.md.template
+    mode: render
+    feature: code_review
+  - path: .agents/skills/agent-code-review/references/group-presentation-templates.md
+    template: skills/agent-code-review/references/group-presentation-templates.md.template
+    mode: render
+    feature: code_review
+  - path: .agents/skills/agent-code-review/references/review-completion.md
+    template: skills/agent-code-review/references/review-completion.md.template
+    mode: render
+    feature: code_review
+  - path: .agents/skills/agent-code-review/references/review-report-format.md
+    template: skills/agent-code-review/references/review-report-format.md.template
+    mode: render
+    feature: code_review
+  - path: .agents/skills/agent-code-review/references/checklist.md
+    template: skills/agent-code-review/references/checklist.md.template
+    mode: render
+    feature: code_review
+  # agent-github-pr スキル（feature: github_pr で条件生成）。
+  # github_pr.enabled: true の場合のみ生成される。seed default: true。変更は root manifest 直接編集。
+  - path: .agents/skills/agent-github-pr/SKILL.md
+    template: skills/agent-github-pr/SKILL.md.template
+    mode: render
+    feature: github_pr
+    required_sections:
+      - "name: agent-github-pr"
+      - "## 前提条件"
+      # wrapper 固有の記述。prompt モード（github_pr.wrapper_mode: false）では SKILL.md から外れるため条件付き。
+      - text: "github-pr-create-safe"
+        feature: github_pr.wrapper_mode
+  # agent-github-pr の依頼文雛形（PR 発行手段が prompt のとき、SKILL.md が読み込んで出力する）。
+  # mode: seed — 初回生成のみ。以後はユーザーが任意のプロンプトへ自由に編集する（再生成で上書きしない）。
+  # 自由編集を前提とするため required_sections は付けない（付けると kit 自身の audit が編集で落ちる）。
+  # github_pr.enabled: true の間は wrapper_mode に関わらず生成する（モード切替後に雛形が存在するように）。
+  - path: .agents/skills/agent-github-pr/pr-prompt.md
+    template: skills/agent-github-pr/pr-prompt.md.template
+    mode: seed
+    feature: github_pr
+  - path: .agents/skills/agent-github-pr/references/pr-commands.md
+    template: skills/agent-github-pr/references/pr-commands.md.template
+    mode: render
+    feature: github_pr
+    required_sections:
+      - "wrapper"
+      - "github-pr-create-safe"
+  # agent-github-issue スキル（feature: github_issue で条件生成）。
+  # github_issue.enabled: true の場合のみ生成される。seed default: true。変更は root manifest 直接編集。
+  - path: .agents/skills/agent-github-issue/SKILL.md
+    template: skills/agent-github-issue/SKILL.md.template
+    mode: render
+    feature: github_issue
+    required_sections:
+      - "name: agent-github-issue"
+      - "## 前提条件"
+      - "github-issue-create-safe"
+      - "github-issue-read-safe"
+  - path: .agents/skills/agent-github-issue/references/issue-format.md
+    template: skills/agent-github-issue/references/issue-format.md.template
+    mode: render
+    feature: github_issue
+    required_sections:
+      - "## Context"
+      - "## Objective"
+      - "## Acceptance Criteria"
+  - path: .agents/skills/agent-github-issue/references/issue-commands.md
+    template: skills/agent-github-issue/references/issue-commands.md.template
+    mode: render
+    feature: github_issue
+    required_sections:
+      - "wrapper"
+      - "github-issue-create-safe"
+      - "github-issue-read-safe"
+  - path: bin/github-issue-create-safe
+    template: bin/github-issue-create-safe.template
+    mode: render
+    feature: github_issue
+    executable: true
+  - path: bin/github-issue-read-safe
+    template: bin/github-issue-read-safe.template
+    mode: render
+    feature: github_issue
+    executable: true
+  # GitHub provider dispatcher / backend は GitHub API または Git network feature の OR 条件で生成する。
+  # 各 operation wrapper は対応 feature で条件生成する。
+  # .cursorignore で AI アクセスを遮断する。
+  - path: bin/_github-auth.sh
+    template: bin/_github-auth.sh.template
+    mode: render
+    feature:
+      - code_review
+      - github_pr
+      - github_issue
+      - cross_repo_knowledge
+    executable: true
+    required_sections:
+      - "_get_github_token"
+      - "_github_git_with_remote"
+      - "GIT_ASKPASS"
+      - "credential.helper="
+  - path: bin/_github-keychain-auth.sh
+    template: bin/_github-keychain-auth.sh.template
+    mode: render
+    feature:
+      - code_review
+      - github_pr
+      - github_issue
+      - cross_repo_knowledge
+    executable: true
+    required_sections:
+      - "_github_keychain_get_token"
+      - "/usr/bin/security"
+  - path: bin/_github-app-auth.sh
+    template: bin/_github-app-auth.sh.template
+    mode: render
+    feature:
+      - code_review
+      - github_pr
+      - github_issue
+      - cross_repo_knowledge
+    executable: true
+    required_sections:
+      - "_github_app_get_token"
+      - "/repos/${owner}/${repo}/installation"
+      - "/app/installations/${installation_id}/access_tokens"
+  - path: bin/github-git-fetch-safe
+    template: bin/github-git-fetch-safe.template
+    mode: render
+    feature: code_review
+    executable: true
+    required_sections:
+      - "_github_git_with_remote"
+      - "fetch"
+  - path: bin/github-pr-reviews-safe
+    template: bin/github-pr-reviews-safe.template
+    mode: render
+    feature: code_review
+    executable: true
+  - path: bin/github-pr-comment-safe
+    template: bin/github-pr-comment-safe.template
+    mode: render
+    feature: code_review
+    executable: true
+  - path: bin/github-pr-reply-safe
+    template: bin/github-pr-reply-safe.template
+    mode: render
+    feature: code_review
+    executable: true
+  - path: bin/github-pr-create-safe
+    template: bin/github-pr-create-safe.template
+    mode: render
+    feature: github_pr
+    executable: true
+    required_sections:
+      - "_github_git_with_remote"
+      - "_github_api_request"
+  # quality-gate wrapper（常時生成・必須）。
+  # アプリ品質の公開入口。AI・docs・gate scripts はこの wrapper 経由で検証を実行する。
+  - path: bin/quality-gate
+    template: bin/quality-gate.template
+    mode: render
+    executable: true
+    required_sections:
+      - "quality-gate"
+      - "SUBCMD"
+      - "verify"
+      - "gen"
+      - "build"
+      - "lint"
+      - "test"
+  # quality-gate の実行部（常時生成・必須）。argv を設定ファイルから読み、シェルを経由せずに実行する。
+  - path: bin/_quality-gate-run.py
+    template: bin/_quality-gate-run.py.template
+    mode: render
+    executable: true
+    required_sections:
+      - "quality-gate"
+      - "run_stage"
+      - "work-tree"
+  # quality-gate の実行時設定（常時生成・必須）。承認済み tech_contract から投影する。
+  # リポジトリ直下に置く（`.coderabbit.yaml` と同じ、tech_contract の projection）。
+  - path: quality-gate.yaml
+    template: quality-gate.yaml.template
+    mode: render
+    required_sections:
+      - "quality_gate:"
+      - "work_tree:"
+      - "build:"
+      - "lint:"
+      - "test:"
+  # project-setup wrapper（feature: foundation で条件生成）。
+  # provision_runtime.py に依存するため foundation.enabled: false では生成しない。
+  - path: bin/project-setup
+    template: bin/project-setup.template
+    mode: render
+    feature: foundation
+    executable: true
+    required_sections:
+      - "project-setup"
+      - "--plan"
+      - "--apply"
+  # foundation-gate wrapper（feature: foundation で条件生成）。
+  # 基盤保守の公開入口。foundation.enabled: true の場合のみ生成される。
+  - path: bin/foundation-gate
+    template: bin/foundation-gate.template
+    mode: render
+    feature: foundation
+    executable: true
+    required_sections:
+      - "foundation-gate"
+      - "SUBCMD"
+      - "audit"
+      - "generate"
+      - "check"
+      - "scripts"
+      - "self"
+  # CLI 許可設定（feature: foundation で条件生成）。プロジェクト側のみ（.cursor/cli.json）。
+  # 個人の許可は ~/.cursor/cli-config.json に置き、生成対象にしない。
+  # bin/foundation-gate をサンドボックス外で実行するための許可を、そのラッパーと同じ条件で生成する。
+  - path: .cursor/cli.json
+    template: cli.json.template
+    mode: render
+    feature: foundation
+    required_sections:
+      - '"allow"'
+      - "Shell(bin/foundation-gate)"
+  # agent-workflow docs（feature: agent_workflow で条件生成）。
+  # docs/agent-tasks/agent-workflow/ 配下に 6 段階（①〜⑥、①の退出ゲートを内包）+ index + best-practices を生成する。
+  # .gitkeep は seed モード（既存ディレクトリがあれば不可侵）。
+  - path: docs/agent-tasks/reports/.gitkeep
+    template: gitkeep.template
+    mode: seed
+    feature: agent_workflow
+  - path: docs/agent-tasks/reports/archives/.gitkeep
+    template: gitkeep.template
+    mode: seed
+    feature: agent_workflow
+  - path: docs/agent-tasks/reviews/.gitkeep
+    template: gitkeep.template
+    mode: seed
+    feature: code_review
+  - path: docs/agent-tasks/agent-workflow.md
+    template: docs/agent-tasks/agent-workflow.md.template
+    mode: render
+    feature: agent_workflow
+    required_sections:
+      - "基本フロー"
+      - "ステップ別詳細"
+      - "reports/"
+  - path: docs/agent-tasks/README.md
+    template: docs/agent-tasks/README.md.template
+    mode: render
+    feature: agent_workflow
+    required_sections:
+      - "1キャンペーン"
+      - "reports/"
+  - path: docs/agent-tasks/agent-workflow/01-investigation.md
+    template: docs/agent-tasks/agent-workflow/01-investigation.md.template
+    mode: render
+    feature: agent_workflow
+    required_sections:
+      - "ドキュメントの参照"
+      - "コードの調査"
+      - "ADR 起票判定"
+  - path: docs/agent-tasks/agent-workflow/02-report-creation.md
+    template: docs/agent-tasks/agent-workflow/02-report-creation.md.template
+    mode: render
+    feature: agent_workflow
+    required_sections:
+      - "必須セクション"
+      - "プレースホルダ禁止"
+      - "進行中キャンペーン"
+      - "review-pr-url:"
+      - "implementation-base-commit:"
+      - "maintenance-docs-workflow"
+  - path: docs/agent-tasks/agent-workflow/03-implementation.md
+    template: docs/agent-tasks/agent-workflow/03-implementation.md.template
+    mode: render
+    feature: agent_workflow
+    required_sections:
+      - "既存実装の踏襲"
+      - "設計判断が発生した場合"
+      - text: "Domain docs 本体を編集しない"
+        feature: agent_workflow.maintenance_docs
+  - path: docs/agent-tasks/agent-workflow/04-testing.md
+    template: docs/agent-tasks/agent-workflow/04-testing.md.template
+    mode: render
+    feature: agent_workflow
+    required_sections:
+      - "コードゲート"
+      - "合格条件"
+      - "禁止事項"
+  - path: docs/agent-tasks/agent-workflow/05-pr-review.md
+    template: docs/agent-tasks/agent-workflow/05-pr-review.md.template
+    mode: render
+    feature: agent_workflow
+    required_sections:
+      - "PR 作成"
+      - "指摘の検証"
+      - "レビュー完了承認"
+      - "review_start"
+      - "workflow-gate.sh review-start"
+      - "review-pr-url"
+  - path: docs/agent-tasks/agent-workflow/06-completion.md
+    template: docs/agent-tasks/agent-workflow/06-completion.md.template
+    mode: render
+    feature: agent_workflow
+    required_sections:
+      - text: "maintenance-docs/"
+        feature: agent_workflow.maintenance_docs
+      - "完了条件の確認"
+      - "archives 移動"
+  - path: docs/agent-tasks/agent-workflow/best-practices.md
+    template: docs/agent-tasks/agent-workflow/best-practices.md.template
+    mode: render
+    feature: agent_workflow
+    required_sections:
+      - "推測禁止"
+      - "既存実装の踏襲"
+      - "archives 移動"
+  # workflow-orchestrator スキル（feature: agent_workflow.orchestrator_skill で条件生成）。
+  # agent_workflow.orchestrator_skill: true の場合のみ生成される。
+  # 6 段階標準ワークフロー（①〜⑥、①の退出ゲートを内包）の制御フロー・Step Gate Matrix・スキル連携を一元管理する。
+  - path: .agents/skills/workflow-orchestrator/SKILL.md
+    template: skills/workflow-orchestrator/SKILL.md.template
+    mode: render
+    feature: agent_workflow.orchestrator_skill
+    required_sections:
+      - "name: workflow-orchestrator"
+      - "## 前提条件"
+      - "Step Gate Matrix"
+      - "## Context Budget 到達時の対応"
+      - "## 進行中タスクレポートからの再開"
+      - "## ベストプラクティス"
+      - "review_start"
+      - "workflow-gate.sh review-start"
+      - "review-pr-url"
+  # workflow-orchestrator config.yaml（ステップ別モデル設定 / mode: seed で PO 直接編集可）。
+  - path: .agents/skills/workflow-orchestrator/config.yaml
+    template: skills/workflow-orchestrator/config.yaml.template
+    mode: seed
+    feature: agent_workflow.orchestrator_skill
+    required_sections:
+      - "models"
+      - "model_unavailable"
+  # workflow-orchestrator dispatch reference（analyst-brief.md 相当）。
+  # 各ステップの subagent 起動方式・モデルキー・step envelope 契約を定義する。
+  - path: .agents/skills/workflow-orchestrator/references/worker-dispatch.md
+    template: skills/workflow-orchestrator/references/worker-dispatch.md.template
+    mode: render
+    feature: agent_workflow.orchestrator_skill
+    required_sections:
+      - "dispatch モード"
+      - "Subagent 起動方式"
+      - "config.yaml"
+      - "model"
+      - "モデル利用不可時"
+      - "step envelope"
+  # maintenance-docs-workflow スキル（feature: agent_workflow.maintenance_docs で条件生成）。
+  # agent_workflow.maintenance_docs.enabled: true の場合のみ生成される。
+  # docs/agent-tasks/maintenance-docs/ を入力キューとして Domain 層 docs メンテナンスを独立パイプラインで実行する。
+  - path: .agents/skills/maintenance-docs-workflow/SKILL.md
+    template: skills/maintenance-docs-workflow/SKILL.md.template
+    mode: render
+    feature: agent_workflow.maintenance_docs
+    required_sections:
+      - "name: maintenance-docs-workflow"
+      - "## 実行フロー"
+      - "## 反映判定基準"
+      - "## 責務境界テーブル"
+      - "## Context Budget 到達時の対応"
+  - path: docs/agent-tasks/maintenance-docs/.gitkeep
+    template: gitkeep.template
+    mode: seed
+    feature: agent_workflow.maintenance_docs
+  - path: docs/agent-tasks/maintenance-docs/archives/.gitkeep
+    template: gitkeep.template
+    mode: seed
+    feature: agent_workflow.maintenance_docs
+  # maintenance-gotchas-workflow スキル（feature: agent_workflow.maintenance_gotchas で条件生成）。
+  # agent_workflow.maintenance_gotchas.enabled: true の場合のみ生成される。
+  # GOTCHAS.md のエントリを解析し、メタ層プロセス改善修復を独立パイプラインとして実行する。
+  - path: .agents/skills/maintenance-gotchas-workflow/SKILL.md
+    template: skills/maintenance-gotchas-workflow/SKILL.md.template
+    mode: render
+    feature: agent_workflow.maintenance_gotchas
+    required_sections:
+      - "name: maintenance-gotchas-workflow"
+      - "## 実行フロー"
+      - "## 修復対象の判定基準"
+      - "## 修復種別別検証マトリクス"
+      - "## 責務境界テーブル"
+      - "## Context Budget 到達時の対応"
+  # deep-thinking スキル（feature: deep_thinking で条件生成）。
+  # deep_thinking.enabled: true の場合のみ生成される。seed default: true。変更は root manifest 直接編集。
+  - path: .agents/skills/deep-thinking/SKILL.md
+    template: skills/deep-thinking/SKILL.md.template
+    mode: render
+    feature: deep_thinking
+    required_sections:
+      - "name: deep-thinking"
+      - "## 内部フロー"
+      - "コンテキスト収集"
+      - "## 応答の契約"
+      - "表示しない内部情報"
+  - path: .agents/skills/deep-thinking/config.yaml
+    template: skills/deep-thinking/config.yaml.template
+    mode: seed
+    feature: deep_thinking
+    required_sections:
+      - "models"
+      - "execution"
+      - "high_impact_categories"
+  - path: .agents/skills/deep-thinking/README.md
+    template: skills/deep-thinking/README.md
+    mode: render
+    feature: deep_thinking
+    required_sections:
+      - "## 動作の要点"
+      - "## 実行設定と前提"
+      - "## 有効なユースケース"
+      - "## 起動判断フロー"
+  - path: .agents/skills/deep-thinking/references/analyst-brief.md
+    template: skills/deep-thinking/references/analyst-brief.md.template
+    mode: render
+    feature: deep_thinking
+    required_sections:
+      - "Evidence Ledger"
+      - "相補分析の視点指示"
+      - "プロジェクトコンテキスト"
+      - "## 検査次元カバレッジ"
+  - path: .agents/skills/deep-thinking/references/verification-flags.md
+    template: skills/deep-thinking/references/verification-flags.md.template
+    mode: render
+    feature: deep_thinking
+    required_sections:
+      - "DISTINCT_AGENT_EXECUTION_UNVERIFIED"
+      - "MODEL_ASSIGNMENT_UNVERIFIED"
+      - "LOOP_CONVERGED"
+  - path: .agents/skills/deep-thinking/references/issue-card-format.md
+    template: skills/deep-thinking/references/issue-card-format.md.template
+    mode: render
+    feature: deep_thinking
+    required_sections:
+      - "匿名化争点カード"
+      - "除外する要素"
+      - "## 停止条件"
+  - path: .agents/skills/deep-thinking/references/response-synthesis.md
+    template: skills/deep-thinking/references/response-synthesis.md.template
+    mode: render
+    feature: deep_thinking
+    required_sections:
+      - "応答生成ガイド"
+      - "禁止される表現パターン"
+      - "許容される表現パターン"
+      - "高影響領域の扱い"
+  - path: .agents/skills/deep-thinking/references/workflow-triage.md
+    template: skills/deep-thinking/references/workflow-triage.md.template
+    mode: render
+    feature: deep_thinking
+    required_sections:
+      - "即時起動条件"
+      - "スコア起動条件"
+      - "triage_result"
+      - "失敗種別"
+  # requirement-analysis スキル（feature: requirement_analysis で条件生成）。
+  # agent_workflow.enabled: true 時に自動有効化される子 feature。
+  # 3 段階ガード + 分析深度判定を統括する workflow-orchestrator の内部スキル。
+  - path: .agents/skills/requirement-analysis/SKILL.md
+    template: skills/requirement-analysis/SKILL.md.template
+    mode: render
+    feature: requirement_analysis
+    required_sections:
+      - "name: requirement-analysis"
+      - "## 全体フロー"
+      - "## 親 / Subagent 境界"
+      - "## ガード失敗時の問題解消ループ"
+      - "## 分析深度と経路"
+      - "## ユーザー向け出力規則"
+  - path: .agents/skills/requirement-analysis/config.yaml
+    template: skills/requirement-analysis/config.yaml.template
+    mode: seed
+    feature: requirement_analysis
+    required_sections:
+      - "models"
+      - "execution"
+      - "high_impact_categories"
+  - path: .agents/skills/requirement-analysis/references/requirement-contract.md
+    template: skills/requirement-analysis/references/requirement-contract.md.template
+    mode: render
+    feature: requirement_analysis
+    required_sections:
+      - "## 3 段階ガード"
+      - "## Issue Ledger"
+      - "## Step ① 退出契約"
+  - path: .agents/skills/requirement-analysis/references/analysis-depth.md
+    template: skills/requirement-analysis/references/analysis-depth.md.template
+    mode: render
+    feature: requirement_analysis
+    required_sections:
+      - "## 分析深度 enum"
+      - "## deep 即時起動条件"
+      - "## deferred 判定"
+  - path: .agents/skills/requirement-analysis/references/deep-brief.md
+    template: skills/requirement-analysis/references/deep-brief.md.template
+    mode: render
+    feature: requirement_analysis
+    required_sections:
+      - "## 必須ブリーフ要素"
+      - "## 検査次元インベントリ"
+  - path: .agents/skills/requirement-analysis/references/user-presentation.md
+    template: skills/requirement-analysis/references/user-presentation.md.template
+    mode: render
+    feature: requirement_analysis
+    required_sections:
+      - "## 用語対応表"
+      - "## 不足時の質問テンプレ"
+      - "## 進捗サマリテンプレ"
+      - "## 例外経路テンプレ"
+      - "## 確認事項の表示分類"
+      - "## 禁止事項"
+  - path: .agents/skills/requirement-analysis/references/investigation-memo.md
+    template: skills/requirement-analysis/references/investigation-memo.md.template
+    mode: render
+    feature: requirement_analysis
+    required_sections:
+      - "## 必須セクション"
+      - "## Step ② Worker との契約"
+      - "## Issue Ledger の格納場所"
+  # cross-repository-knowledge-link スキル（feature: cross_repo_knowledge で条件生成）。
+  # cross_repo_knowledge.enabled: true の場合のみ生成される。seed default: true。変更は root manifest 直接編集。
+  # git 操作はすべて bin/cross-repo-sync-safe wrapper 経由で実行する。
+  - path: .agents/skills/cross-repository-knowledge-link/SKILL.md
+    template: skills/cross-repository-knowledge-link/SKILL.md.template
+    mode: render
+    feature: cross_repo_knowledge
+    required_sections:
+      - "name: cross-repository-knowledge-link"
+      - "## 発動条件"
+      - "## 安全対策"
+      - "cross-repo-sync-safe"
+      - "## 実行フロー"
+      - "Step Gate Matrix"
+      - "Hard Stop"
+      - "## 関連スキル"
+      - "active: true"
+      - "origin/HEAD"
+  - path: .agents/skills/cross-repository-knowledge-link/config.json
+    template: skills/cross-repository-knowledge-link/config.json.template
+    mode: seed
+    feature: cross_repo_knowledge
+    required_sections:
+      - '"repositories"'
+  - path: .agents/skills/cross-repository-knowledge-link/references/sync-commands.md
+    template: skills/cross-repository-knowledge-link/references/sync-commands.md.template
+    mode: render
+    feature: cross_repo_knowledge
+    required_sections:
+      - "cross-repo-sync-safe"
+      - "エラーハンドリング詳細"
+      - "追跡ドキュメント"
+      - "origin/HEAD"
+      - "repositories[]"
+  - path: .agents/skills/cross-repository-knowledge-link/references/knowledge-retrieval.md
+    template: skills/cross-repository-knowledge-link/references/knowledge-retrieval.md.template
+    mode: render
+    feature: cross_repo_knowledge
+    required_sections:
+      - "3 段フォールバック"
+      - "パターン A"
+      - "パターン B"
+      - "パターン C"
+      - "Meta / Domain 2 層"
+  - path: .agents/skills/cross-repository-knowledge-link/references/repository-admin.md
+    template: skills/cross-repository-knowledge-link/references/repository-admin.md.template
+    mode: render
+    feature: cross_repo_knowledge
+    required_sections:
+      - "config.json"
+      - "バリデーション"
+      - "追加フロー"
+      - "無効化フロー"
+      - "active: false"
+      - "origin/HEAD"
+  - path: bin/cross-repo-sync-safe
+    template: bin/cross-repo-sync-safe.template
+    mode: render
+    feature: cross_repo_knowledge
+    executable: true
+    required_sections:
+      - "cross-repo-sync-safe"
+      - "validate_name"
+      - "clone_base_path"
+      - "REPO_ACTIVE"
+      - "REPO_BRANCH"
+      - "origin/HEAD"
+  - path: .gitignore
+    template: gitignore.block.template
+    mode: marker
+  - path: .cursorignore
+    template: cursorignore.block.template
+    mode: marker
+
+# ------------------------------------------------------------
+# (3) project_overrides — root manifest 生成用のプロジェクト固有値 seed
+#     本ツールキットは新規リポジトリにコピーして実行する配布モデル。project.* は
+#     (a) AskQuestion(workflow_pattern のみ) / (b) 自動導出(name/slug/tracking_artifact/quality_gate) /
+#     (c) 固定値(one_liner/agent_role/priorities/boundaries/doc_navigation = 本基盤の機能説明)
+#     の3分類で確定する（SKILL.md Phase 1.5 参照）。自由入力・PO 直接手入力は廃止。
+#     スキル実行により root manifest.yaml が生成された後、PO が正式な project manifest として評価する。
+# ------------------------------------------------------------
+project:
+  # コピー先（実行先）リポジトリのディレクトリ名から自動導出する（PO には問わない）。
+  # 本ツールキットは新規リポジトリにコピーして実行する配布モデルのため、固定文字列を焼き込まない。
+  name: "[自動導出] コピー先リポジトリのディレクトリ名"
+  # name から自動導出（小文字化・空白をハイフン化）。PO には問わない
+  slug: "[自動導出] name から導出"
+  # 固定値（本基盤が表す機能の説明。PO には問わない）。
+  one_liner: "自己完結した manifest + templates を SoT とし、Agentic Workflow 基盤ファイル群を冪等・再現的に生成/メンテナンスする（技術スタックは techstack 設計書から動的取り込み）"
+  # 任意のプロジェクト固有補足。空文字の項目は AGENTS.md に出力しない。
+  agents_optional:
+    architecture: ""
+    architecture_dirs: ""
+    domain_knowledge: ""
+    working_with_codebase: ""
+    collaboration: ""
+    code_patterns: ""
+    critical_files: ""
+  # 開発型固定。init.yaml / apply_kit_init.py が "開発型" を書き込む。他パターンは非対応
+  workflow_pattern: "開発型"
+  # init.yaml tech_stack_design.filename から apply_kit_init.py が書き込む。
+  # tech_contract.py（resolve_design_doc）と mode: split の出力が .agents/docs/{filename} を解決する。
+  tech_stack_design_filename: "[要確認]"
+  # init.yaml tech_contract.auto_approve から投影。省略時 false。
+  # true のとき対話 SKILL は validate PASS 後に AskQuestion なしで tech_contract apply する。
+  # sealed tech_contract スキーマには含めない（承認ポリシーは project 側）。
+  tech_contract_auto_approve: false
+  # init.yaml provisioning.auto_approve から投影。省略時 false。
+  # true は Phase 1.68 の対話承認を省略する PO opt-in。plan digest 検証は常に維持する。
+  # sealed tech_contract.provisioning とは別の対話承認ポリシー。
+  provisioning_auto_approve: false
+  # 全 workflow_pattern 共通の固定パス。campaign 単位の SoT で、状態管理ファイルのため
+  # .gitignore 対象・完了時は削除。campaign_id は創設 session_id と同値で、
+  # campaign_slug（report / envelope 名）とは別の値である。
+  # 設計根拠（SoT §6 からの意図的逸脱）:
+  #   追跡ドキュメントはセッション固有の揮発的状態（フェーズ・TODO・ブロッカー）のみで構成され、
+  #   永続化すべき判断は DECISIONS.md / GOTCHAS.md に抽出する設計。
+  #   git 履歴にセッション状態のノイズを入れず、ルートディレクトリを .cursor/ 配下に隔離する。
+  # 下流注記: トレーサビリティ要件がある業務プロジェクトでは SoT §6 準拠
+  #   （ルート直下 plan.md + archive/ 保管 + git 管理）に戻すことを推奨する。
+  tracking_artifact: ".agents/.tracking/tracker-{campaign_id}.md"
+  # 固定値（本基盤が表す機能の説明。PO には問わない）。
+  agent_role: "自己完結 SoT（manifest + templates）から Agentic Workflow 基盤ファイル群を決定論的に生成・監査・メンテナンスするエージェント"
+  # 固定値（PO には問わない）。
+  priorities:
+    - "冪等性と Source of Truth 一元化（manifest → 出力）を最優先する"
+    - "出力ファイルの直接編集ではなく manifest/templates 経由の再生成で変更する"
+    - "仕様は docs(SoT)で裏取りし、推測で断定しない（BAS Humble）"
+  # 承認済み tech_contract.classification から Phase 1.65 が決定論的に投影する。
+  # 段ごとの argv は root へ書かず、bin/quality-gate が実行時に読む設定
+  # （quality-gate.yaml）へ生成時に投影する。
+  # 技術名の推論や package.json の script 検出は行わない。
+  quality_gate:
+    # 単一 selector。foundation は kit 自己検証、application は下流 G-* を選ぶ。
+    profile: "application"
+    gate_command: "bin/quality-gate verify"
+    # 任意。PO が「不要」なら [要確認] のままスキップ可
+    extra:
+      - "[要確認] 追加ゲート（任意）"
+  # 固定値（本基盤の運用制約。PO には問わない）。
+  boundaries:
+    # 読込制約は kit が適用先へ配る固定設計であり、kit 自身では ADR を起票しない。
+    # 適用先が Boundaries を変更する場合は、そのリポジトリで ADR を起票する。
+    # 編集対象の全文確認を維持しつつ、影響調査は存在・該当する呼び出し関係・契約・
+    # テスト・設定・保存形式・同種実装に限定し、無関係なファイルの一律全文読込を避ける。
+    always:
+      - "出力ファイルを直接編集しない（manifest.yaml / templates を編集して再生成する）"
+      - "編集するファイルは全文を読んでから変更する。加えて、直接の呼び出し元と呼び出し先、関連テスト、設定、スキーマ、永続化形式、公開シグネチャと境界、同種の既存実装のうち、存在・該当するものを読む。契約の定義は、契約を変えるときと、実装がその契約に従うときの両方で読む"
+      - "AI の GitHub API と git clone/fetch/pull/push は、init.yaml で選択した provider を使う bin/*-safe wrapper 経由の HTTPS に限定する（ユーザー直接 SSH は対象外）"
+    ask_first:
+      - "framework.* の変更（Meta 層の設計判断）"
+      - "git commit / push などの履歴操作"
+    # never の git 不可逆操作は framework 固定（guard-git-write.sh で deterministic deny）。
+    never_extra:
+      - "自己完結 SoT（manifest / templates）を迂回して生成物（AGENTS.md / rules / hooks / docs）を直接改変する"
+      - "token / secret / credential 環境変数の値を表示・出力する（guard-git-write.sh で deny）"
+      - "認証ファイル（.env / *.pem / *.key / ~/.config/gh / ~/.git-credentials / ~/.netrc / ~/.ssh/**）を読み取る"
+      - "AI シェルから OS credential store / secret manager（Keychain / 1Password / AWS SM / Vault 等）へ直接アクセスする（bin/*-safe wrapper 内部の選択 provider 取得だけを許可）"
+  # 固定値（生成物 docs/tech-stack.md、docs/tech-stack/ + Domain 層ドキュメント群を指す。PO には問わない）。
+  doc_navigation:
+    domain:
+      - path: "docs/tech-stack.md"
+        desc: "技術スタックと構成のベストプラクティスの索引。タスク別の必読節と目次を持つ（mode: split の生成物）"
+      - path: "docs/tech-stack/"
+        desc: "ブループリントを見出し単位で分割した逐語ファイル群。ディレクトリ構成・レイヤ・DB・ビルド・設定などの規範の正本（mode: split の生成物）"
+      - path: "docs/spec.md"
+        desc: "仕様概要 — ドメインコンテキスト + 機能インデックス。各機能の詳細は docs/spec/*.md（seed 生成物）"
+      - path: "docs/spec/"
+        desc: "機能別詳細仕様 — Design Doc から推論した各機能の SoT。README.md に収録一覧とテンプレート（seed 生成物）"
+      - path: "docs/architecture.md"
+        desc: "アーキテクチャ設計 — システム構成・コンポーネント責務・依存関係方針（seed 生成物）"
+      - path: "docs/api.md"
+        desc: "API 仕様 — エンドポイント一覧・リクエスト/レスポンス・エラーハンドリング（seed 生成物）"
+      - path: "docs/data-models.md"
+        desc: "データモデル — DB スキーマ・ER 関係・マイグレーション規約（seed 生成物）"
+      - path: "docs/coding-standards.md"
+        desc: "コーディング規約 — ブループリントを複製せず、docs/tech-stack/ の該当節へのリンクとプロジェクト固有の内容を持つ（seed 生成物）"
+      - path: "docs/workflows.md"
+        desc: "ワークフロー — 主要ユースケースの処理フロー・状態遷移・エラーハンドリング（seed 生成物）"

@@ -1,0 +1,8 @@
+{
+  "permissions": {
+    "allow": [
+      "Shell(bin/foundation-gate)"
+    ],
+    "deny": []
+  }
+}

@@ -1,0 +1,74 @@
+# 同期コマンド詳細
+
+> Step 1（同期）突入時にこの reference を Read する。未読のまま wrapper 実行に進まない。
+
+## wrapper による同期実行
+
+対象リポジトリに対して、**全自動・ユーザー確認なし**で以下を実行する。
+
+```bash
+bin/cross-repo-sync-safe sync .agents/skills/cross-repository-knowledge-link/config.json {name}
+```
+
+wrapper が内部で以下を実行する。network operation はすべて `github_access` の選択 provider + HTTPS を使い、既存 SSH origin は恒久変更しない:
+1. 健全性チェック（対象パスが `git rev-parse --show-toplevel` と一致する非 bare 作業ツリーの root か検証）
+   - 対象パス不在 → 通常 clone
+   - 既存パスが健全 → fetch
+   - 既存だが非健全なパス（通常ファイル・dangling symlink を含む。破損・bare・親リポジトリ配下のサブディレクトリ）→ 固定形式 `mv` 退避（`{name}-yyyyMMddhhmmss`）→ 再 clone
+2. 明示した HTTPS URL で `refs/heads/*` を fetch する（永続 remote URL は変更しない。この fetch は `origin/HEAD` を更新しない）
+3. 同期ブランチの決定
+   - 対象 `repositories[]` エントリの `branch` が空（既定）: 同じ HTTPS URL で `origin/HEAD` を更新し、その指すリモート既定ブランチを使う。更新に失敗した場合は古い値を使わず exit 1
+   - 対象 `repositories[]` エントリの `branch` が非空: ユーザーが指定したブランチ（ref 形式と `origin/<branch>` の存在を検証）
+4. ブランチ切り替え + pull（pull 失敗時は WARN + exit 0 で継続）
+
+破損退避の詳細:
+- 退避先: `{clone_base_path}/{name}-yyyyMMddhhmmss`（固定形式、連番なし）
+- 退避先が既に存在する場合（dangling symlink を含む）: exit 1（上書きしない）
+- `rm` は一切使わない。退避残骸は残してよい
+- 退避先衝突は秒が変われば新しい退避先になり、再実行で解消し得る
+- 退避後の clone 失敗: exit 1（退避物は残る。clone 先が不在なら次回 sync で通常 clone、部分ディレクトリが残存した場合は再退避して clone）
+
+## 同期結果の確認
+
+wrapper は JSON で結果を返す:
+
+```json
+{"name":"repo-name","branch":"main","commit_short":"a1b2c3d","commit_date":"2026-06-23 ...","commit_msg":"..."}
+```
+
+同期したブランチ名とコミットハッシュをユーザーに簡潔に伝える。
+
+## 同期前のステータス確認（任意）
+
+同期前に現在の状態を確認する場合:
+
+```bash
+bin/cross-repo-sync-safe status .agents/skills/cross-repository-knowledge-link/config.json {name}
+```
+
+## 追跡ドキュメントへの参照記録（呼び出し元の責務）
+
+本スキルの **入力契約には `{ticket}` の受け渡しがない** ため、本スキル自身は `docs/agent-tasks/reports/{ticket}-*.md` への書き込みを行わない。
+
+代わりに、**呼び出し元（タスク実行ワークフロー等）の責務として**、本スキルが返したコミット情報を、自分の追跡ドキュメントに以下の書式で 1 行追記する:
+
+```markdown
+- [cross-repo] {name}@{branch} ({commit_short}): {読み取った主要ファイル or 得た知見の 1 行要約}
+```
+
+## エラーハンドリング詳細
+
+| エラー | wrapper の挙動 | 対処 |
+|--------|---------------|------|
+| wrapper exit 2（致命的） | 即時終了 | config.json の設定を確認するようユーザーに案内 |
+| 破損検知 → 退避成功 → clone 成功 | exit 0（通常 JSON） | 自動復旧。ユーザー通知不要 |
+| 破損検知 → 退避先衝突（dangling symlink を含む） | exit 1 | 退避先パスの存在を確認するようユーザーに案内。秒が変われば新しい退避先になり、再実行で解消し得る |
+| 破損検知 → 退避成功 → clone 失敗 | exit 1（退避物は残る） | ネットワーク / 認証を確認するようユーザーに案内。clone 先が不在なら次回 sync は通常 clone、部分ディレクトリが残存した場合は再退避して clone |
+| 健全時の fetch 失敗 | exit 1（退避しない） | ネットワーク / 認証設定を確認するようユーザーに案内 |
+| `branch` の形式不正 | exit 2 | 対象 repository エントリの `branch` を有効なブランチ名へ修正するようユーザーに案内 |
+| `origin/HEAD` 解決失敗 | exit 1 | リモートの default branch 設定と clone の ref 状態を確認するようユーザーに案内 |
+| 指定ブランチ不在 | exit 1 | 対象 repository エントリの `branch` とリモートブランチを確認するようユーザーに案内 |
+| pull 失敗 | WARN + exit 0（成功 JSON） | fetch 済み状態で継続。知識参照は可能 |
+| clone 失敗（初回） | exit 1 | ネットワーク / 認証設定を確認するようユーザーに案内 |
+| AGENTS.md 不在 | — | パターン B の CLAUDE.md フォールバックへ（[`references/knowledge-retrieval.md`](knowledge-retrieval.md) 参照） |
+| CLAUDE.md も不在 | — | パターン C のコードサーチへ（[`references/knowledge-retrieval.md`](knowledge-retrieval.md) 参照） |
