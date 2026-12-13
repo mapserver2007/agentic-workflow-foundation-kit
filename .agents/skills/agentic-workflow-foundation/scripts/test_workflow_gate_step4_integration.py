@@ -73,8 +73,9 @@ def _stage_gate(tmp: Path, profile: str = "foundation", *, gen_defined: bool = T
         (tmp / "bin").mkdir(exist_ok=True)
         shutil.copy2(ROOT / "bin" / "_quality-gate-run.py", tmp / "bin" / "_quality-gate-run.py")
         _write_quality_gate_config(tmp, gen_defined=gen_defined)
-        # stub の呼び出しログは作業ツリーの中に出る。G-GEN の前後比較に混ざらないよう無視する。
-        (tmp / ".gitignore").write_text("*.log\n", encoding="utf-8")
+        # stub の呼び出しログと、domain scope gate の import で出る __pycache__ は作業ツリーの中に出る。
+        # G-GEN の前後比較に混ざらないよう無視する。
+        (tmp / ".gitignore").write_text("*.log\n__pycache__/\n", encoding="utf-8")
         _git(tmp, "init")
         (tmp / "src").mkdir()
         (tmp / "src/main.py").write_text("base\n", encoding="utf-8")
