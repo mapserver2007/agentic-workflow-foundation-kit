@@ -1,0 +1,100 @@
+# AI エージェント向けタスク実行ワークフロー
+
+Cursor 内で AI エージェントが各種タスク（バグ修正、パフォーマンス改善、リファクタリング、新機能開発など）を依頼された際の**標準ワークフロー index**。
+
+**Progressive Disclosure** に従い、本ファイルは概要とステップ index のみを担い、詳細手順は `agent-workflow/` 配下の step 別ファイル（L3）に分割している。
+
+{{#if agent_workflow.orchestrator_skill}}
+> **制御スキル**: [`workflow-orchestrator`](../../.agents/skills/workflow-orchestrator/SKILL.md)（6 段階標準ワークフローの制御スキル）
+{{/if}}
+{{#if code_review.enabled}}
+> **関連スキル**: [`agent-code-review`](../../.agents/skills/agent-code-review/SKILL.md)（Step ⑤ PR レビュー検証）
+{{/if}}
+{{#if agent_workflow.maintenance_docs.enabled}}
+> **関連スキル**: [`maintenance-docs-workflow`](../../.agents/skills/maintenance-docs-workflow/SKILL.md)（独立 docs メンテナンスパイプライン）
+{{/if}}
+
+---
+
+## 基本フロー
+
+```
+（セッション開始: session-start-gate.sh で handoff / tracker 停滞 / archive 可能な reports の取り残し / reports 停滞を確認）<!-- contract: session-start-checks-archivable-reports -->
+ ↓
+ユーザーからタスク実行依頼
+ ↓
+① タスクの調査・分析（退出ゲート: 判定チェックリスト 5 項目を内包）
+ ↓
+①の機械退出 PASS + 4分類進捗通知（人間 ack なしで同一ターンに②を dispatch）
+ ↓
+② タスクレポートの作成（docs/agent-tasks/reports/ 直下のファイル存在 = 進行中キャンペーンの SoT。archives/ は除く）
+ ↓
+②の機械退出: step2-report → step2 PASS
+ ↓
+POレビュー + 実装開始承認（唯一の実装開始 STOP）
+ ↓
+③ 実装の実行
+ ↓
+④ テスト実装（＋コードゲート通過＋完了チェック3項目）
+ ↓
+⑤ PR レビュー検証（{{#if agent_workflow.gate_scripts}}`step5` → `review-start` → `step6`{{else}}検証ゲート → レビュー完了承認{{/if}}）
+ ↓
+⑥ 完了報告（最終判定<!-- contract: step6-order-final-judgment --> → {{#if agent_workflow.gate_scripts}}archive gate<!-- contract: step6-order-archive-gate --> → {{/if}}report archive<!-- contract: step6-order-report-archive -->{{#if agent_workflow.maintenance_docs.enabled}} → pending queue があれば独立 `maintenance-docs-workflow`<!-- contract: step6-order-maintenance-docs -->{{/if}}）
+```
+
+各ステップは [docs/QUALITY_GATE.md](../QUALITY_GATE.md) §3 のフェーズ境界と対応しており、境界ごとに出入口条件を満たすこと。
+{{#if agent_workflow.gate_scripts}}
+
+**フェーズ境界ゲート**: `.agents/skills/session-handover/scripts/workflow-gate.sh <step>` で統一実行する（§1.7）。
+{{/if}}
+
+---
+
+## ステップ別詳細（L3 リンク）
+
+| ステップ | 詳細ファイル | 主要成果物 | 対応フェーズ境界 |
+| --- | --- | --- | --- |
+| ① 調査・分析 | [agent-workflow/01-investigation.md](agent-workflow/01-investigation.md) | 調査結果の整理 + step1 envelope | {{#if agent_workflow.gate_scripts}}`workflow-gate.sh step1 --campaign-id <campaign_id> <step1-envelope>`{{else}}`gate-artifact.py <step1-envelope>`{{/if}} |
+| ② タスクレポートの作成 | [agent-workflow/02-report-creation.md](agent-workflow/02-report-creation.md) | report + step2 envelope + 機械ゲートPASS | {{#if agent_workflow.gate_scripts}}`workflow-gate.sh step2-report` → {{/if}}`step2` PASS → PO待ち |
+| ③ 実装の実行 | [agent-workflow/03-implementation.md](agent-workflow/03-implementation.md) | コード変更 + reports 完了チェック更新 | {{#if agent_workflow.gate_scripts}}`workflow-gate.sh step3`{{else}}親の実差分検査{{/if}} → ④ dispatch |
+| ④ テスト実装 | [agent-workflow/04-testing.md](agent-workflow/04-testing.md) | テストコード + コードゲート + G-TEST-COMP-001/002/003 PASS | 実装 → 検証（{{#if agent_workflow.gate_scripts}}`workflow-gate.sh step4`{{else}}コードゲート{{/if}}） <!-- contract: matrix-step4-impl-then-verify --> |
+| ⑤ PR レビュー検証 | [agent-workflow/05-pr-review.md](agent-workflow/05-pr-review.md) | レビュー対応完了 | {{#if agent_workflow.gate_scripts}}`step5` → `review-start` → `step6`{{else}}検証ゲート → レビュー完了承認{{/if}} |
+| ⑥ 完了報告 + archives 移動 | [agent-workflow/06-completion.md](agent-workflow/06-completion.md) | 最終判定 + `docs/agent-tasks/reports/archives/` への移動{{#if agent_workflow.maintenance_docs.enabled}} + pending queue の独立 workflow 引き渡し{{/if}} | {{#if agent_workflow.gate_scripts}}archive gate → {{/if}}report archive{{#if agent_workflow.maintenance_docs.enabled}} → `maintenance-docs-workflow`{{/if}} |
+
+---
+
+## 横断ドキュメント
+
+- [agent-workflow/best-practices.md](agent-workflow/best-practices.md) — 各段階で守るべき運用ベストプラクティス
+
+---
+
+## reports/ の必須セクション
+
+`docs/agent-tasks/reports/{report}.md`（命名規約: `{{agent_workflow.report_slug_format}}`）は、以下のセクションを必ず含む。
+
+1. タスクの概要（タスクタイプ / 発見日 / 優先度）
+2. 問題・要件の詳細
+3. 原因・背景
+4. 影響範囲
+5. 実装方針
+6. コード変更の詳細
+7. テスト計画
+8. 関連する既存コード
+9. 追加調査が必要な項目
+10. 完了チェック（6 項目: 実装 / テスト / コードゲート / PR レビュー / {{#if agent_workflow.maintenance_docs.enabled}}maintenance-docs/ 起票判定{{else}}docs への仕様反映{{/if}} / ADR 起票判定）。Step④では最初の3項目（実装完了 / テスト完了 / コードゲート通過）を `gate-test.py` が検査する。
+
+---
+
+## 参考資料
+
+### 関連ドキュメント
+- [AGENTS.md](../../AGENTS.md) — AI エージェントガイド全体 / Session Protocol / Gotchas / Boundaries
+- [docs/DECISIONS.md](../DECISIONS.md) — ADR 起票フォーマットとトリガー
+- [docs/QUALITY_GATE.md](../QUALITY_GATE.md) — フェーズ境界別ゲート / 例外承認フロー
+- [docs/GOTCHAS.md](../GOTCHAS.md) — 失敗事例記録
+- [docs/AGENT_RUNBOOK.md](../AGENT_RUNBOOK.md) — AI エージェント運用フレームワーク
+- [README.md](README.md) — クイックスタートガイド
+
+### 命名規約
+- [AGENTS.md > Documentation Naming Convention](../../AGENTS.md) — Meta/Domain semantic 2層モデル

@@ -1,0 +1,6 @@
+# agentic-workflow-foundation: Context Budget セッション state（コミットしない）
+.cursor/.session/
+# agentic-workflow-foundation: 追跡ドキュメント（キャンペーン状態管理ファイル・コミットしない）
+.agents/.tracking/
+# agentic-workflow-foundation: ステップ間パイプラインの中間生成物（不完全な中間物はコミットしない）
+.agents/.artifacts/

@@ -14,7 +14,7 @@ project:
 
 # 技術ブループリント（技術スタックと構成のベストプラクティス）。
 # tech_contract の起案元であり、engine の mode: split が docs/tech-stack/ と索引 docs/tech-stack.md へ出力する。
-# 配置ディレクトリは .cursor/docs/ 固定。ファイル名のみ指定する。
+# 配置ディレクトリは .agents/docs/ 固定。ファイル名のみ指定する。
 # AI_AGENT_UNIFIED_DESIGN / AI_BUSINESS_AGENT_SUITE はここに書かない
 # （kit 実行時の immutable upstream SoT として常に固定参照）。
 tech_stack_design:
@@ -88,7 +88,7 @@ github_access:
 #     bin/github-pr-create-safe 経由で GitHub PR を作成する（省略時の既定）。
 #     init.yaml の github_access で選択した provider を使う。
 #   prompt:
-#     GitHub API / push を行わず、.cursor/skills/agent-github-pr/pr-prompt.md を
+#     GitHub API / push を行わず、.agents/skills/agent-github-pr/pr-prompt.md を
 #     読んでプレースホルダ（{base} {head} {title} {body}）を展開した任意プロンプトを
 #     出力する（Devin など、GitHub App を使えない環境向け）。
 #     pr-prompt.md は初回生成のみ（mode: seed）。以後はユーザーが自由に編集できる。
