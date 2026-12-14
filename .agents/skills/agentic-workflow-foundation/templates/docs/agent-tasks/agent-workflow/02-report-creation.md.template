@@ -47,6 +47,8 @@
 
 > Domain docs は AC・実装方針・§6 の直接書込み対象にしない。必要な成果は `maintenance-docs/` queue または後続 `maintenance-docs-workflow` として記録する。§5 の参照ドキュメントと §8 の docs-first 読取り証跡は許可する。
 
+> **受入条件は確定値を転記する**: 「問題・要件の詳細 > 受入条件」には、Step① 調査メモの「確定済み受入条件」の AC-ID と本文を言い換えず転記する（補足の追記・削除・言い換えをしない）。`G-REPORT-RA-AC-002` が AC-ID と本文を調査メモと照合し、承認 digest の payload にも AC 本文が含まれる。抽出・正規化の規則は [`requirement-contract.md`](../../../.agents/skills/requirement-analysis/references/requirement-contract.md) の「AC の抽出・正規化規則」に従う。
+
 ### テンプレート
 
 以下のスケルトンをコピーして `reports/{report}.md` に使用する:
@@ -195,6 +197,7 @@ Step②の機械検査を完了しました：
 - ファイル: docs/agent-tasks/reports/{report}.md
 - タスクタイプ: {バグ修正 / パフォーマンス改善 / リファクタリング / 新機能}
 - 優先度: {High / Medium / Low}
+- 受入条件の照合: Step① の確定 AC {N} 件と本文が一致（G-REPORT-RA-AC-002 PASS）
 - 実装方針: {概要}
 
 完成レポートを確認し、この内容で実装を開始してよいか判断してください。承認時のみ親が Step③ の pre-dispatch digest 照合後に実装を開始します。

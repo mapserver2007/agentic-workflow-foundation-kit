@@ -134,6 +134,24 @@ issues:
 
 ---
 
+## AC の抽出・正規化規則
+
+Step① 調査メモの「確定済み受入条件」と Step② レポートの「問題・要件の詳細 > 受入条件」は、同じ規則で AC を読む（`acceptance_criteria.py`）。`G-REPORT-RA-AC-002`（Step② の本文照合）と approved plan digest の `acceptance_criteria` はこの規則を共有し、解釈が乖離しない。
+
+| 規則 | 内容 |
+| --- | --- |
+| 対象の節 | メモは `## 確定済み受入条件`、レポートは `## 問題・要件の詳細`（番号付き可）直下の `### 受入条件` だけを読む。次の同階層以上の見出しまたは末尾で終了する。見出しの欠落・重複は拒否し、他節の AC 参照で補わない |
+| 定義 | `AC-NNN: 本文`（先頭の `-` / `*` は省略可）。本文は定義行から必須。次の定義まで、定義行より深く字下げされた非空の継続行を本文に含める |
+| 区切り | 空行は区切り。空行をはさんだ字下げ行は継続行ではなく、規則外の行として拒否する |
+| digest 行 | レポート末尾の独立した `requirements_digest` 行は本文に含めない。その後の記述は黙って捨てず拒否する |
+| 拒否するもの | 0 件、不正 ID（`AC-1` / `AC001` / `ac-001` 等）、重複 ID、空またはプレースホルダのみの本文、規則外の行、コードフェンス |
+| 正規化 | 本文は継続行を含め空白と改行を単一空白へ畳む（`" ".join(s.split())`）。正規化後の文字列が完全一致する場合だけ同一とする。`通知  しない` と `通知\n  しない` は同一、`通知しない` と `通知\n  しない` は異なる。空白の全削除や言い換えはしない |
+| digest 上の順序 | `acceptance_criteria` だけは AC-ID 昇順の `[{id, text}]`。記載順の変更だけでは approved plan digest は変わらない。他の配列は記載順 |
+
+Step② worker は確定した AC-ID と本文を言い換えず転記する。補足の追記・削除・言い換えは R1（AC の変更）であり、`G-REPORT-RA-AC-002` が FAIL にする。
+
+---
+
 ## フィールド格納 SoT
 
 | フィールド | 格納場所 | 形式 | ゲート ID（予定） |
@@ -201,7 +219,7 @@ Issue Ledger 更新時、Memo body に `## requirement_delta` として差分箇
 Step① envelope / 中間 artifact は `step2-report` PASS 後にも削除しない。R1 の再ゲートに必要なため、`implementation_approval.status: approved` かつ Step③ dispatch 直前の digest 一致確認後まで保持する。Step② envelope は Step③ envelope と正式成果物の検証完了まで保持する。
 
 1. Memo→レポート変換表に**必須転記対象**を明記:
-   - 既存レポート節に canonical requirements / AC を反映し、`requirements_digest` を付与
+   - 既存レポート節に canonical requirements / AC を反映し、`requirements_digest` を付与（AC は上記「AC の抽出・正規化規則」に従い、確定した ID と本文を言い換えず転記する）
    - resolved / waived Issue の簡潔な判断根拠
 2. Step①系 artifact 削除の前提条件: 上記の転記済み、PO承認済み、およびStep③ dispatch直前の digest 一致
 3. R1 発生時: Step①再ゲート + requirements digest再生成 + Step②再作成 + PO境界承認を再取得（要件確認の再取得は禁止）
@@ -218,7 +236,7 @@ handoff schema は変更しない。既存契約どおり tracker を SoT とし
 | **R2** | 実装方針・変更ファイル・テスト計画の変更 | approved plan digest が変化し PO承認を失効 | Step②更新 + 両機械ゲート再実行 + PO境界承認 |
 | **R3** | 完了チェック / payload外 non-blocking 文言 | digest・承認は維持 | 記録のみ、再承認不要 |
 
-digest 再計算は R1/R2 の payload 変更を機械的に検知する。変更が R1 か R2 かの意味分類だけは Advisory 契約とし、R3 は payload 外のため digest と承認状態を維持する。
+digest 再計算は R1/R2 の payload 変更を機械的に検知し、approved plan digest の不一致は Step③ の開始を止める。payload は AC 本文を含むため、承認後の AC 本文の変更も検知対象である。変更が R1 か R2 かの意味分類は Advisory 契約とし、親が差分から行う（digest の不一致だけで R1 と断定しない）。R3 は payload 外のため digest と承認状態を維持する。
 
 ---
 

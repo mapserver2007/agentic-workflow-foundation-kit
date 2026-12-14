@@ -12,7 +12,7 @@
 
 ### 受入条件
 
-- AC-001: artifact gate の正常系 fixture が検証を通過する
+- AC-001: artifact gate が正常系 fixture を受理する
 - **requirements_digest**: a1b2c3d4e5f67890a1b2c3d4e5f67890a1b2c3d4e5f67890a1b2c3d4e5f67890
 
 ## 原因・背景

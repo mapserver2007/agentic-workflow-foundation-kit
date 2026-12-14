@@ -66,7 +66,7 @@ Step ② Worker はこの Memo のみから必須 10 セクションのタスク
 
 Step② レポートへの転記後も、step1 envelope / 中間 artifact は PO承認済みかつ Step③ dispatch 直前の digest 一致確認まで保持する。以下はレポートに必ず転記する:
 
-- canonical requirements / AC（`問題・要件の詳細 > 受入条件` として AC-ID 付きで転記）
+- canonical requirements / AC（`問題・要件の詳細 > 受入条件` として AC-ID 付きで転記。ID と本文を言い換えず、[requirement-contract.md > AC の抽出・正規化規則](requirement-contract.md) に従う。`G-REPORT-RA-AC-002` が Memo の「確定済み受入条件」と照合する）
 - `requirements_digest`（レポートの `問題・要件の詳細` 末尾に記録）
 - resolved / waived Issue の簡潔な判断根拠（`原因・背景` に統合）
 

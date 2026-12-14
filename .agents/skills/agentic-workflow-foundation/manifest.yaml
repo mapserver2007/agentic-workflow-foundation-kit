@@ -1191,6 +1191,15 @@ outputs:
       - "POLICY_ENABLED"
       - "classify_path"
       - "normalize_path_cell"
+  - path: .agents/skills/session-handover/scripts/acceptance_criteria.py
+    template: skills/session-handover/scripts/acceptance_criteria.py.template
+    mode: render
+    feature: agent_workflow
+    executable: false
+    required_sections:
+      - "AcceptanceCriteriaError"
+      - "extract_from_memo"
+      - "extract_from_report"
   - path: .agents/skills/session-handover/scripts/gate-domain-write-scope.py
     template: skills/session-handover/scripts/gate-domain-write-scope.py.template
     mode: render

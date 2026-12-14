@@ -18,9 +18,9 @@ def _load():
     manifest = load_manifest(str(SKILL / "manifest.yaml"))
     with tempfile.TemporaryDirectory() as td:
         target = Path(td)
-        for name in ("domain_doc_scope.py", "gate_report.py"):
+        for name in ("domain_doc_scope.py", "acceptance_criteria.py", "gate_report.py"):
             source = SKILL / "templates/skills/session-handover/scripts" / (
-                "domain_doc_scope.py.template" if name == "domain_doc_scope.py" else "gate-report.py.template"
+                "gate-report.py.template" if name == "gate_report.py" else f"{name}.template"
             )
             (target / name).write_text(render(source.read_text(encoding="utf-8"), manifest), encoding="utf-8")
         sys.path.insert(0, str(target))

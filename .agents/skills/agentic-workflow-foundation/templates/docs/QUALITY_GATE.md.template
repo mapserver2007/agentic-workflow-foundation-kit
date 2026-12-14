@@ -337,6 +337,7 @@ workflow-gate.sh step6 {{agent_workflow.ticket.example}}
 | 検査 ID | 検査内容 |
 | --- | --- |
 | G-REPORT-RA-AC-001 | レポートに「受入条件」見出しと `AC-NNN:` 定義が 1 件以上存在し重複がない |
+| G-REPORT-RA-AC-002 | レポートの「問題・要件の詳細 > 受入条件」の AC-ID と本文が、Step① 調査メモ「確定済み受入条件」と一致する。本文は空白と改行を単一空白へ畳んだ後の完全一致で比べる。欠落・追加・本文差異に加え、調査メモを解決・解析できない場合も FAIL（fail-closed）。AC の抽出規則は `acceptance_criteria.py`（`gate-report.py` と承認 digest の payload が共有）で、`requirement-contract.md`「AC の抽出・正規化規則」に従う |
 | G-REPORT-RA-DIGEST-001 | レポートの `requirements_digest` が64桁の SHA-256 hex 形式で、Step① envelope の値と大小文字非依存で一致する |
 {{/if}}
 
