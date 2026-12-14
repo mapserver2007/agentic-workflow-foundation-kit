@@ -222,8 +222,8 @@ Mode B（完了後の追加コメント対応）{{#if code_review.enabled}}と s
 | Step① envelope なし + handoff に Step① 途中記録あり | Step① を最初から再実行 |
 {{/if}}| report / step2 envelope なし | Step② worker から |
 | worker complete だが `step2-report` / `step2` 未PASS | 未完の機械ゲートから |
-| 両ゲートPASS + `implementation_approval.status: pending` | POレビュー待ちを再提示 <!-- contract: resume-pending-approval --> |
-| `approved` だが digest 不一致 | 承認を失効し R1/R2 判定 <!-- contract: resume-approved-digest-mismatch --> |
+| 両ゲートPASS + `implementation_approval.status: pending` | POレビュー待ちを再提示。旧 6 項目 payload の候補 digest なら、現在の report から新形式の digest を再生成し両ゲートを再実行してから再提示 <!-- contract: resume-pending-approval --> |
+| `approved` だが digest 不一致 | 承認を失効し R1/R2 判定（旧 6 項目 payload の digest だけが原因なら再分類せず再承認。詳細は `references/worker-dispatch.md` の「旧形式（6 項目 payload）の承認の扱い」） <!-- contract: resume-approved-digest-mismatch --> |
 | `approved` + digest一致 + Step③ envelopeなし | Step③ を dispatch <!-- contract: resume-approved-digest-match-no-step3-envelope --> |
 | 実装完了 `[x]` のみ | Step ④（テスト）から |
 | テスト + コードゲート `[x]` | Step ⑤（PR レビュー）から |

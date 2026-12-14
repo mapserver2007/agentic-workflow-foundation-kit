@@ -101,6 +101,7 @@ def test_document_templates_preserve_bundling_contracts():
 def test_rendered_python_templates_parse():
     for relative in (
         "skills/session-handover/scripts/domain_doc_scope.py.template",
+        "skills/session-handover/scripts/acceptance_criteria.py.template",
         "skills/session-handover/scripts/gate-domain-write-scope.py.template",
         "skills/session-handover/scripts/gate-report.py.template",
         "skills/session-handover/scripts/gate-artifact.py.template",
@@ -141,7 +142,11 @@ def _run_rendered_gate_report(ticket_format, report_text, *, json_mode=True):
         root = Path(td)
         scripts = root / "scripts"
         scripts.mkdir()
-        for filename in ("gate-report.py.template", "domain_doc_scope.py.template"):
+        for filename in (
+            "gate-report.py.template",
+            "domain_doc_scope.py.template",
+            "acceptance_criteria.py.template",
+        ):
             (scripts / filename.removesuffix(".template")).write_text(
                 render(
                     (TEMPLATES / "skills/session-handover/scripts" / filename).read_text(

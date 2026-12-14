@@ -71,6 +71,7 @@ TESTS_IN_ORDER = [
     "test_gate_adr.py",
     "test_domain_doc_scope.py",
     "test_gate_report_doc_scope.py",
+    "test_gate_report_ac.py",
     "test_gate_domain_write_scope.py",
     "test_workflow_gate_domain_scope.py",
     "test_domain_docs_wiring.py",

@@ -466,7 +466,7 @@ bin/quality-gate verify
 | Optional Review | `.agents/skills/agent-code-review/**`、`bin/github-git-fetch-safe`、`bin/github-pr-{reviews,comment,reply}-safe`、`.coderabbit.yaml`、`docs/agent-tasks/reviews/.gitkeep` |
 | Optional GitHub PR | `.agents/skills/agent-github-pr/**`、`bin/github-pr-create-safe` |
 | Optional GitHub Issue | `.agents/skills/agent-github-issue/**`、`bin/github-issue-{create,read}-safe` |
-| Optional Agent Workflow | `docs/agent-tasks/agent-workflow/**`、`docs/agent-tasks/README.md`、`docs/agent-tasks/{reports,maintenance-docs}/`、`.agents/skills/workflow-orchestrator/**`、`.agents/skills/requirement-analysis/**`、任意の `.agents/skills/maintenance-{docs,gotchas}-workflow/**`、`.agents/skills/session-handover/scripts/` の `workflow-gate.sh`、`review-start-gate.sh`、`archive-gate.sh`、`gate-report.py`、`domain_doc_scope.py`、`gate-domain-write-scope.py`、`gate-test.py`、`gate-adr.py`、`gate-artifact.py`、`gate-redispatch.py`、`gate-maintenance-docs.py` |
+| Optional Agent Workflow | `docs/agent-tasks/agent-workflow/**`、`docs/agent-tasks/README.md`、`docs/agent-tasks/{reports,maintenance-docs}/`、`.agents/skills/workflow-orchestrator/**`、`.agents/skills/requirement-analysis/**`、任意の `.agents/skills/maintenance-{docs,gotchas}-workflow/**`、`.agents/skills/session-handover/scripts/` の `workflow-gate.sh`、`review-start-gate.sh`、`archive-gate.sh`、`gate-report.py`、`domain_doc_scope.py`、`acceptance_criteria.py`、`gate-domain-write-scope.py`、`gate-test.py`、`gate-adr.py`、`gate-artifact.py`、`gate-redispatch.py`、`gate-maintenance-docs.py` |
 | Optional Deep Thinking | `.agents/skills/deep-thinking/SKILL.md`、`.agents/skills/deep-thinking/config.yaml`、`.agents/skills/deep-thinking/README.md`、`.agents/skills/deep-thinking/references/**` |
 | Optional Cross-Repo | `.agents/skills/cross-repository-knowledge-link/**`、`bin/cross-repo-sync-safe` |
 | Ignore Blocks | `.gitignore`、`.cursorignore` |
@@ -482,7 +482,7 @@ bin/quality-gate verify
 - `.agents/skills/agent-github-pr/**` と `bin/github-pr-create-safe` — `github_pr.enabled: true` の場合のみ
 - `.agents/skills/agent-github-issue/**` と `bin/github-issue-{create,read}-safe` — `github_issue.enabled: true` の場合のみ
 - `.coderabbit.yaml` — `coderabbit.enabled: true` の場合のみ
-- `docs/agent-tasks/agent-workflow/**`、`docs/agent-tasks/reports/`、`.agents/skills/workflow-orchestrator/**`、`.agents/skills/session-handover/scripts/` の `workflow-gate.sh`、`review-start-gate.sh`、`archive-gate.sh`、`gate-report.py`、`domain_doc_scope.py`、`gate-domain-write-scope.py`、`gate-test.py`、`gate-adr.py`、`gate-artifact.py`、`gate-redispatch.py`、`gate-maintenance-docs.py` — `agent_workflow.enabled: true` の場合のみ
+- `docs/agent-tasks/agent-workflow/**`、`docs/agent-tasks/reports/`、`.agents/skills/workflow-orchestrator/**`、`.agents/skills/session-handover/scripts/` の `workflow-gate.sh`、`review-start-gate.sh`、`archive-gate.sh`、`gate-report.py`、`domain_doc_scope.py`、`acceptance_criteria.py`、`gate-domain-write-scope.py`、`gate-test.py`、`gate-adr.py`、`gate-artifact.py`、`gate-redispatch.py`、`gate-maintenance-docs.py` — `agent_workflow.enabled: true` の場合のみ
 - `.agents/skills/requirement-analysis/**` — `agent_workflow.enabled: true` の場合
 - `.agents/skills/maintenance-docs-workflow/**` — `agent_workflow.maintenance_docs.enabled: true` の場合のみ
 - `.agents/skills/maintenance-gotchas-workflow/**` — `agent_workflow.maintenance_gotchas.enabled: true` の場合のみ

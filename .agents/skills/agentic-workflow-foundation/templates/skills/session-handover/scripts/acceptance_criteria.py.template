@@ -1,0 +1,190 @@
+"""受入条件（AC）の抽出・正規化・照合の共通モジュール。
+
+gate-report.py（Step② の本文照合）と gate-artifact.py（承認 digest の payload）が同じ規則で
+AC を解釈するために使う import 専用モジュール。標準ライブラリのみを使い、ファイルの読み込み・
+パス解決・承認状態は扱わない。解釈できない入力は黙って捨てず AcceptanceCriteriaError で拒否する。
+
+契約: requirement-contract.md「AC の抽出・正規化規則」
+"""
+from __future__ import annotations
+
+import re
+
+MEMO_HEADING = "確定済み受入条件"
+REPORT_REQUIREMENTS_HEADING = "問題・要件の詳細"
+REPORT_AC_HEADING = "受入条件"
+
+_AC_ID = re.compile(r"AC-[0-9]{3}")
+_DEFINITION = re.compile(r"^(?P<indent>[ \t]*)(?:[-*][ \t]*)?AC-(?P<id>[0-9]{3}):[ \t]*(?P<body>.*)$")
+# AC-1 / AC001 / ac-001 などの崩れた書式。定義として黙って無視せず拒否する。
+_MALFORMED_DEFINITION = re.compile(r"^[ \t]*(?:[-*][ \t]*)?(?i:ac)[-_ ]?[0-9]+[ \t]*[:：]")
+_DIGEST_LINE = re.compile(r"^[ \t]*(?:[-*][ \t]*)?(?:\*\*)?requirements_digest\b[^\n:：]*[:：]")
+_PLACEHOLDER = re.compile(r"^(?:\{[^{}]*\}|<[^<>]*>|TBD|TODO|未定|なし)$", re.IGNORECASE)
+_FENCE = re.compile(r"^[ \t]*(```|~~~)")
+
+
+class AcceptanceCriteriaError(ValueError):
+    """AC を一意に抽出できない（見出しの欠落・重複、書式不正、規則外の行など）。"""
+
+
+def normalize_text(value: str) -> str:
+    """AC 本文の正規化。空白と改行を単一の半角空白へ畳むだけで、言い換えや空白の除去はしない。"""
+    return " ".join(value.split())
+
+
+def _indent_width(line: str) -> int:
+    expanded = line.expandtabs(4)
+    return len(expanded) - len(expanded.lstrip(" "))
+
+
+def _heading_level(line: str) -> int:
+    match = re.match(r"^(#{1,6})[ \t]+\S", line)
+    return len(match.group(1)) if match else 0
+
+
+def _iter_lines(text: str):
+    """(行, フェンス外か) を返す。コードフェンス内の見出しは見出しとして扱わない。"""
+    in_fence = False
+    for line in text.splitlines():
+        if _FENCE.match(line):
+            in_fence = not in_fence
+            yield line, False
+            continue
+        yield line, not in_fence
+
+
+def _find_sections(text: str, heading_re: re.Pattern, level: int, end_level: int) -> list:
+    """level の見出しに一致する節の本文を全件返す。次の end_level 以下の見出しで終了する。"""
+    sections = []
+    current = None
+    for line, outside in _iter_lines(text):
+        depth = _heading_level(line) if outside else 0
+        if depth and depth <= end_level:
+            if current is not None:
+                sections.append(current)
+                current = None
+        if depth == level and heading_re.match(line):
+            current = []
+            continue
+        if current is not None:
+            current.append(line)
+    if current is not None:
+        sections.append(current)
+    return sections
+
+
+def _single_section(text: str, heading_re: re.Pattern, level: int, end_level: int, label: str) -> list:
+    sections = _find_sections(text, heading_re, level, end_level)
+    if not sections:
+        raise AcceptanceCriteriaError(f"「{label}」見出しが存在しません")
+    if len(sections) > 1:
+        raise AcceptanceCriteriaError(f"「{label}」見出しが {len(sections)} 件あります（1 件のみ許容）")
+    return sections[0]
+
+
+def _parse_definitions(lines: list, allow_digest_line: bool) -> dict:
+    """節の本文行から {AC-ID: 正規化済み本文} を作る。規則外の行は拒否する。"""
+    definitions: dict = {}
+    current_id = None
+    current_indent = 0
+    parts: list = []
+    digest_seen = False
+
+    def flush() -> None:
+        nonlocal current_id, parts
+        if current_id is not None:
+            text = normalize_text(" ".join(parts))
+            if not text or _PLACEHOLDER.match(text):
+                raise AcceptanceCriteriaError(f"AC-{current_id} の本文が空またはプレースホルダです")
+            definitions[f"AC-{current_id}"] = text
+        current_id = None
+        parts = []
+
+    for line in lines:
+        if _FENCE.match(line):
+            raise AcceptanceCriteriaError("受入条件の節にコードフェンスは使えません")
+        if not line.strip():
+            flush()
+            continue
+        if digest_seen:
+            raise AcceptanceCriteriaError("requirements_digest 行の後に受入条件の記述があります")
+        if allow_digest_line and _DIGEST_LINE.match(line):
+            flush()
+            digest_seen = True
+            continue
+        match = _DEFINITION.match(line)
+        if match:
+            flush()
+            ac_id = match.group("id")
+            if f"AC-{ac_id}" in definitions:
+                raise AcceptanceCriteriaError(f"AC-{ac_id} の定義が重複しています")
+            if not match.group("body").strip():
+                raise AcceptanceCriteriaError(f"AC-{ac_id} の本文が定義行にありません")
+            current_id = ac_id
+            current_indent = _indent_width(match.group("indent"))
+            parts = [match.group("body")]
+            continue
+        if _MALFORMED_DEFINITION.match(line):
+            raise AcceptanceCriteriaError(f"AC-ID の書式が不正です（AC-NNN: 形式のみ）: {line.strip()[:40]}")
+        if current_id is not None and _indent_width(line) > current_indent:
+            parts.append(line.strip())
+            continue
+        raise AcceptanceCriteriaError(f"規則外の行があります: {line.strip()[:40]}")
+    flush()
+    if not definitions:
+        raise AcceptanceCriteriaError("AC-NNN: 定義が 0 件です（1 件以上必須）")
+    return definitions
+
+
+def extract_from_memo(text: str) -> dict:
+    """Step① 調査メモの「確定済み受入条件」節から確定 AC を抽出する。"""
+    heading = re.compile(r"^##[ \t]+(?:[0-9]+\.[ \t]*)?" + re.escape(MEMO_HEADING) + r"(?:[ \t（(].*)?$")
+    lines = _single_section(text, heading, 2, 2, MEMO_HEADING)
+    return _parse_definitions(lines, allow_digest_line=False)
+
+
+def extract_from_report(text: str) -> dict:
+    """タスクレポートの「問題・要件の詳細 > 受入条件」から AC を抽出する。"""
+    requirements = re.compile(
+        r"^##[ \t]+(?:[0-9]+\.[ \t]*)?" + re.escape(REPORT_REQUIREMENTS_HEADING) + r"[ \t]*$"
+    )
+    section = _single_section(text, requirements, 2, 2, REPORT_REQUIREMENTS_HEADING)
+    ac_heading = re.compile(r"^###[ \t]+" + re.escape(REPORT_AC_HEADING) + r"[ \t]*$")
+    # 受入条件の節は、次の 1〜3 階層の見出しで終了する（G-REPORT-RA-AC-001 と同じ境界）。
+    lines = _single_section("\n".join(section), ac_heading, 3, 3, f"{REPORT_AC_HEADING}")
+    return _parse_definitions(lines, allow_digest_line=True)
+
+
+def compare(expected: dict, actual: dict) -> dict:
+    """確定 AC（expected）とレポートの AC（actual）を比較し、差分を ID で返す。"""
+    return {
+        "missing": sorted(set(expected) - set(actual)),
+        "extra": sorted(set(actual) - set(expected)),
+        "changed": sorted(ac_id for ac_id in set(expected) & set(actual) if expected[ac_id] != actual[ac_id]),
+    }
+
+
+def to_payload(criteria: dict) -> list:
+    """承認 payload 用に、ID 昇順の [{id, text}] へ変換する。記載順の違いは digest に影響しない。"""
+    return [{"id": ac_id, "text": criteria[ac_id]} for ac_id in sorted(criteria)]
+
+
+def validate_payload(value) -> str | None:
+    """payload の acceptance_criteria の形を検証する。問題があれば理由を返す。"""
+    if not isinstance(value, list) or not value:
+        return "acceptance_criteria が空または不正です"
+    seen = set()
+    for item in value:
+        if not isinstance(item, dict) or set(item) != {"id", "text"}:
+            return "acceptance_criteria の要素が {id, text} ではありません"
+        ac_id, text = item["id"], item["text"]
+        if not isinstance(ac_id, str) or _AC_ID.fullmatch(ac_id) is None:
+            return f"acceptance_criteria の id が AC-NNN 形式ではありません: {ac_id!r}"
+        if ac_id in seen:
+            return f"acceptance_criteria の id が重複しています: {ac_id}"
+        seen.add(ac_id)
+        if not isinstance(text, str) or not text.strip() or text != normalize_text(text):
+            return f"acceptance_criteria の text が空または未正規化です: {ac_id}"
+    if [item["id"] for item in value] != sorted(seen):
+        return "acceptance_criteria が ID 昇順ではありません"
+    return None

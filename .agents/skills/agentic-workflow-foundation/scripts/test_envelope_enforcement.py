@@ -186,6 +186,7 @@ def _stage_gate(tmp: Path) -> Path:
         "workflow-gate.sh",
         "gate-artifact.py",
         "gate-report.py",
+        "acceptance_criteria.py",
         *DOMAIN_WRITE_SCOPE_SCRIPTS,
     ):
         src = src_dir / name
@@ -492,6 +493,35 @@ def test_gate_report_artifact_dir_cli():
         )
 
 
+def test_gate_report_cli_rejects_ac_only_rewrite_with_digest_kept():
+    """FAIL: digest と構造が正しくても、AC 本文だけの言い換えは G-REPORT-RA-AC-002 で exit 1。"""
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        artifact_dir = tmp / "artifacts"
+        artifact_dir.mkdir()
+        report = tmp / "sample-report.md"
+        original = (REPORT_FIXTURES_DIR / "sample-report.md").read_text(encoding="utf-8")
+        assert "artifact gate が正常系 fixture を受理する" in original
+        report.write_text(
+            original.replace("artifact gate が正常系 fixture を受理する", "artifact gate が fixture を受理しない"),
+            encoding="utf-8",
+        )
+        shutil.copy2(
+            FIXTURES_DIR / "sample-report--step1.md",
+            artifact_dir / "sample-report--step1.md",
+        )
+        result = subprocess.run(
+            [sys.executable, str(_gate_report_path), "--artifact-dir", str(artifact_dir), str(report)],
+            capture_output=True,
+            text=True,
+            env={**os.environ, "PYTHONPATH": str(GATE_SCRIPTS_DIR)},
+        )
+        out = f"\nstdout: {result.stdout}\nstderr: {result.stderr}"
+        assert result.returncode == 1, f"AC 本文の改変は exit 1 になるべき (got {result.returncode}){out}"
+        assert "G-REPORT-RA-AC-002" in result.stdout, out
+        assert "AC-001" in result.stdout, out
+
+
 def main() -> int:
     tests = [
         # gate-artifact.py expect options
@@ -519,6 +549,7 @@ def main() -> int:
         test_report_digest_case_difference_passes,
         test_report_digest_mismatch_fails,
         test_gate_report_artifact_dir_cli,
+        test_gate_report_cli_rejects_ac_only_rewrite_with_digest_kept,
     ]
     passed = 0
     failed = 0

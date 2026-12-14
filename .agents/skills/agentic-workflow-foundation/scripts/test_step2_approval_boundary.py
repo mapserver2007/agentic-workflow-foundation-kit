@@ -2,6 +2,7 @@
 """Step②→③ 承認境界と digest の契約テスト。"""
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import subprocess
@@ -38,6 +39,13 @@ REPORT = """\
 ## 2. 問題・要件の詳細
 - **対象**: API
 - **対象外**: UI
+
+### 受入条件
+
+- AC-001: 不正な入力では 400 を返す
+- AC-002: 正常な入力では
+  従来どおり処理する
+
 - **requirements_digest**: abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789
 
 ## 5. 実装方針
@@ -77,6 +85,10 @@ def test_payload_changes_invalidate_digest() -> None:
     payload = gate.extract_approved_plan_payload(REPORT)
     assert payload == {
         "requirements_digest": "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+        "acceptance_criteria": [
+            {"id": "AC-001", "text": "不正な入力では 400 を返す"},
+            {"id": "AC-002", "text": "正常な入力では 従来どおり処理する"},
+        ],
         "scope_in": ["API"],
         "scope_out": ["UI"],
         "implementation_plan": "既存の API 契約を維持して検証を追加する。",
@@ -89,6 +101,8 @@ def test_payload_changes_invalidate_digest() -> None:
         REPORT.replace("src/api.py", "src/other.py"),
         REPORT.replace("正常系を検証する", "境界値を検証する"),
         REPORT.replace("- **対象**: API", "- **対象**: API と管理画面"),
+        REPORT.replace("400 を返す", "500 を返す"),
+        REPORT.replace("従来どおり処理する", "従来どおり処理しない"),
     ):
         assert gate.compute_approved_plan_digest(changed) != baseline
 
@@ -98,6 +112,99 @@ def test_r3_text_preserves_digest() -> None:
     assert gate.compute_approved_plan_digest(REPORT) == gate.compute_approved_plan_digest(
         REPORT.replace("- [ ] 実装完了", "- [x] 実装完了\n\n補足: 実装後の非ブロッキング記録")
     )
+
+
+def test_acceptance_criteria_digest_rules() -> None:
+    """AC は ID 昇順・正規化後の本文で digest に入る。並び替えと空白差では承認を失効させない。"""
+    gate = _gate()
+    baseline = gate.compute_approved_plan_digest(REPORT)
+
+    swapped = REPORT.replace(
+        "- AC-001: 不正な入力では 400 を返す\n- AC-002: 正常な入力では\n  従来どおり処理する\n",
+        "- AC-002: 正常な入力では\n  従来どおり処理する\n- AC-001: 不正な入力では 400 を返す\n",
+    )
+    assert swapped != REPORT
+    assert gate.compute_approved_plan_digest(swapped) == baseline
+
+    spaced = REPORT.replace("正常な入力では\n  従来どおり処理する", "正常な入力では   従来どおり処理する")
+    assert spaced != REPORT
+    assert gate.compute_approved_plan_digest(spaced) == baseline
+
+    # 正規化は空白を単一空白へ畳むだけで、空白の有無は区別する。
+    assert gate.compute_approved_plan_digest(
+        REPORT.replace("正常な入力では\n  従来どおり処理する", "正常な入力では従来どおり処理する")
+    ) != baseline
+
+    # 他の配列は従来どおり記載順を区別する。
+    reordered_tests = REPORT.replace(
+        "- [ ] 正常系を検証する\n- [x] 不正入力を検証する\n",
+        "- [x] 不正入力を検証する\n- [ ] 正常系を検証する\n",
+    )
+    assert reordered_tests != REPORT
+    assert gate.compute_approved_plan_digest(reordered_tests) != baseline
+
+    # AC の欠落・追加は digest を変える（追加は定義として抽出できる場合のみ）。
+    added = REPORT.replace(
+        "\n- **requirements_digest**",
+        "- AC-003: 追加条件\n\n- **requirements_digest**",
+    )
+    assert gate.compute_approved_plan_digest(added) != baseline
+    removed = REPORT.replace("- AC-001: 不正な入力では 400 を返す\n", "")
+    assert gate.compute_approved_plan_digest(removed) != baseline
+
+
+def test_approval_checker_rejects_acceptance_criteria_changes() -> None:
+    """承認後に AC が変わる・解釈できない・旧 payload の digest のときは実装開始を止める。"""
+    gate = _gate()
+    digest = gate.compute_approved_plan_digest(REPORT)
+    with tempfile.TemporaryDirectory() as tmp:
+        report_path = Path(tmp) / "report.md"
+        report_path.write_text(REPORT, encoding="utf-8")
+        approved = _approved_envelope(digest, report_path)
+        assert gate.validate_implementation_approval(approved, REPORT, report_path)[0]
+
+        flipped = REPORT.replace("400 を返す", "400 を返さない")
+        ok, detail = gate.validate_implementation_approval(approved, flipped, report_path)
+        assert not ok and "不一致" in detail, detail
+
+        for broken, reason in (
+            (REPORT.replace("### 受入条件\n", "### 他の条件\n"), "受入条件"),
+            (REPORT.replace("AC-002:", "AC-001:"), "重複"),
+            (REPORT.replace("- AC-001:", "- ac-001:"), "AC-ID"),
+            (REPORT.replace("不正な入力では 400 を返す", "{テスト可能な受入条件}"), "プレースホルダ"),
+        ):
+            ok, detail = gate.validate_implementation_approval(approved, broken, report_path)
+            assert not ok and reason in detail, (reason, detail)
+
+        # 旧 6 項目 payload の digest は、AC を含む新 payload の承認として受理しない。
+        legacy_payload = gate.extract_approved_plan_payload(REPORT)
+        del legacy_payload["acceptance_criteria"]
+        legacy = hashlib.sha256(
+            json.dumps(legacy_payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+        assert legacy != digest
+        ok, detail = gate.validate_implementation_approval(
+            _approved_envelope(legacy, report_path), REPORT, report_path
+        )
+        assert not ok and "不一致" in detail, detail
+
+        # CLI は不一致のとき非 0 で終了し、worker 入力の snapshot を返さない。
+        subprocess.run(["git", "init", "-q"], cwd=tmp, check=True)
+        envelope_path = Path(tmp) / "step2.md"
+        envelope_path.write_text(
+            "---\n" + json.dumps(approved, ensure_ascii=False) + "\n---\n", encoding="utf-8"
+        )
+        report_path.write_text(flipped, encoding="utf-8")
+        result = subprocess.run(
+            [
+                sys.executable, str(GATE), "--check-implementation-approval",
+                str(envelope_path), str(report_path), "--emit-validated-report-json",
+            ],
+            capture_output=True, check=False, cwd=tmp, text=True,
+        )
+        assert result.returncode == 1, result.stdout
+        output = json.loads(result.stdout)
+        assert output["valid"] is False and "validated_report_snapshot" not in output
 
 
 def test_placement_basis_column_is_not_in_payload() -> None:
@@ -161,6 +268,7 @@ def test_pre_dispatch_fails_closed() -> None:
             REPORT.replace("| src/api.py | handler | 入力検証を追加 |\n", ""),
             REPORT.replace("- [ ] 正常系を検証する\n- [x] 不正入力を検証する\n", ""),
             REPORT.replace("abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789", "bad", 1),
+            REPORT.replace("### 受入条件\n", "### 他の条件\n"),
         ):
             assert not gate.validate_implementation_approval(approved, malformed, report_path)[0]
 
@@ -399,7 +507,12 @@ BOUNDARY_MARKERS = (
     (
         "skills/workflow-orchestrator/SKILL.md",
         "resume-pending-approval",
-        ("implementation_approval.status: pending",),
+        ("implementation_approval.status: pending", "旧 6 項目 payload", "再生成"),
+    ),
+    (
+        "skills/workflow-orchestrator/SKILL.md",
+        "resume-approved-digest-mismatch",
+        ("approved", "digest 不一致", "R1/R2", "旧 6 項目 payload", "再承認"),
     ),
     (
         "skills/workflow-orchestrator/SKILL.md",
@@ -425,6 +538,21 @@ BOUNDARY_MARKERS = (
         "skills/requirement-analysis/references/requirement-contract.md",
         "step1-pass-dispatches-step2-immediately",
         ("dispatch",),
+    ),
+    (
+        "skills/workflow-orchestrator/references/worker-dispatch.md",
+        "legacy-pending-regenerates-digest",
+        ("pending", "step2-report", "step2", "再提示"),
+    ),
+    (
+        "skills/workflow-orchestrator/references/worker-dispatch.md",
+        "legacy-approved-invalidated",
+        ("approved", "pending", "再承認", "R1/R2"),
+    ),
+    (
+        "skills/workflow-orchestrator/references/worker-dispatch.md",
+        "legacy-step3-started-not-retroactive",
+        ("Step③ 開始済み", "遡及適用しない"),
     ),
     (
         "docs/agent-tasks/agent-workflow/02-report-creation.md",
@@ -530,6 +658,8 @@ def main() -> int:
     tests = [
         test_payload_changes_invalidate_digest,
         test_r3_text_preserves_digest,
+        test_acceptance_criteria_digest_rules,
+        test_approval_checker_rejects_acceptance_criteria_changes,
         test_placement_basis_column_is_not_in_payload,
         test_pre_dispatch_fails_closed,
         test_step_status_report_path_binding,

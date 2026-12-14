@@ -91,13 +91,25 @@ Step② phase complete 後にだけ、完成レポートのレビューと実装
 
 ### approved plan digest 契約
 
-`gate-artifact.py` の `compute_approved_plan_digest()` は、UTF-8・object key 辞書順・配列は記載順・各文字列を trim/連続空白と改行を単一空白へ畳む・compact JSON（`separators=(",", ":")`）で次を SHA-256 小文字hex化する。
+`gate-artifact.py` の `compute_approved_plan_digest()` は、UTF-8・object key 辞書順・配列は記載順（`acceptance_criteria` だけは AC-ID 昇順）・各文字列を trim/連続空白と改行を単一空白へ畳む・compact JSON（`separators=(",", ":")`）で次の 7 項目を SHA-256 小文字hex化する。
 
 ```json
-{"change_files":[{"change":"...","path":"..."}],"implementation_plan":"...","requirements_digest":"...","scope_in":["..."],"scope_out":["..."],"test_plan":["..."]}
+{"acceptance_criteria":[{"id":"AC-001","text":"..."}],"change_files":[{"change":"...","path":"..."}],"implementation_plan":"...","requirements_digest":"...","scope_in":["..."],"scope_out":["..."],"test_plan":["..."]}
 ```
 
-抽出元は report の「問題・要件の詳細」（`requirements_digest`、対象・対象外）、 「実装方針」本文、「コード変更の詳細」表の変更対象ファイル・変更内容列、「テスト計画」のチェック項目である。完了チェック、承認状態、実装後の結果、payload外の non-blocking 文言は含めない。Step③ dispatch前と再開時は保存値を信用せず、現在reportから再抽出・再計算する。
+`acceptance_criteria` は AC の本文を payload に含め、`requirements_digest`（転記値）だけでは検出できない承認後の本文変更を digest 不一致として検知する。AC は ID で識別するため、並び替えだけでは digest は変わらない。他の配列は記載順を区別する。AC の抽出・正規化は `acceptance_criteria.py` が担い、`gate-report.py` の `G-REPORT-RA-AC-002` と同じ規則（`requirement-contract.md`「AC の抽出・正規化規則」）を使う。AC を一意に解釈できないレポートは payload を作れず、checker は非0で停止する。digest の不一致は実装開始を止める機械検知であり、R1 か R2 かの意味分類は親が差分から行う（digest だけで R1 と断定しない）。旧 6 項目 payload の digest は新契約の承認として受理しない。
+
+抽出元は report の「問題・要件の詳細」（`requirements_digest`、対象・対象外、「受入条件」）、 「実装方針」本文、「コード変更の詳細」表の変更対象ファイル・変更内容列、「テスト計画」のチェック項目である。完了チェック、承認状態、実装後の結果、payload外の non-blocking 文言は含めない。Step③ dispatch前と再開時は保存値を信用せず、現在reportから再抽出・再計算する。
+
+### 旧形式（6 項目 payload）の承認の扱い
+
+digest の値だけでは新旧の payload を判別できないため、保存済みの digest を信用せず、再開時に現在の report から 7 項目 payload の digest を再計算して照合する。不一致の理由が内容差分ではなく旧形式だけと判断できるときは、R1/R2 に再分類せず、次の手順で再承認を得る。
+
+- 旧 `pending`（Step③ 未開始）: 現在の report から新形式の候補 digest を再生成し、`step2-report` → `step2` の両機械ゲートを再実行して PO へ再提示する。 <!-- contract: legacy-pending-regenerates-digest -->
+- 旧 `approved`（Step③ 未開始）: 承認を失効させて `pending` に戻し、上記と同じ手順で再承認を得る。旧 digest は新たな実装開始に流用しない。要件・計画の内容差分があるときだけ R1/R2 に分類する。 <!-- contract: legacy-approved-invalidated -->
+- Step③ 開始済み: 開始済みの作業に新しい開始条件を遡及適用しない。既存の再開手順を維持し、旧 digest を新たな実装開始には流用しない。 <!-- contract: legacy-step3-started-not-retroactive -->
+
+Step①の調査メモ・envelope が失われていて AC を照合できないときは、照合を省略せず、証跡を復元するか Step① を再ゲートするまで停止する。
 
 ## Step ① の分析深度優先ルール
 

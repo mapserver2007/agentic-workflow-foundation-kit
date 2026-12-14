@@ -110,13 +110,23 @@ def _extract_requirements_digest(section: str) -> str:
     return match.group(1).lower() if match else ""
 
 
+def _acceptance_criteria_module():
+    """AC 抽出の共通モジュールを遅延 import する（gate-report.py と同じ規則を使うため）。"""
+    script_dir = str(Path(__file__).resolve().parent)
+    if script_dir not in sys.path:
+        sys.path.insert(0, script_dir)
+    import acceptance_criteria
+    return acceptance_criteria
+
+
 def extract_approved_plan_payload(report_text: str,
                                   requirements_digest: str | None = None) -> dict:
     """完成レポートから固定 approved_plan payload を再抽出する。
 
-    抽出元は「問題・要件の詳細」の requirements_digest / 対象 / 対象外、
+    抽出元は「問題・要件の詳細」の requirements_digest / 対象 / 対象外 / 受入条件、
     「実装方針」本文、「コード変更の詳細」表の先頭・末尾列、
     「テスト計画」のチェック項目である。完了チェック等は含めない。
+    受入条件を一意に解釈できないときは AcceptanceCriteriaError を送出する（黙って空にしない）。
     """
     requirements = _extract_section(report_text, "問題・要件の詳細")
     plan = _extract_section(report_text, "実装方針")
@@ -156,8 +166,12 @@ def extract_approved_plan_payload(report_text: str,
         if text:
             test_plan.append(text)
 
+    ac_module = _acceptance_criteria_module()
+    criteria = ac_module.extract_from_report(report_text)
+
     return {
         "requirements_digest": (requirements_digest or _extract_requirements_digest(requirements)).lower(),
+        "acceptance_criteria": ac_module.to_payload(criteria),
         "scope_in": scope_in,
         "scope_out": scope_out,
         "implementation_plan": _normalize_text(plan),
@@ -171,6 +185,9 @@ def _validate_approved_plan_payload(payload: dict) -> str | None:
     digest = payload.get("requirements_digest")
     if not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest, re.IGNORECASE) is None:
         return "payload requirements_digest が64桁の SHA-256 hex形式ではありません"
+    criteria_error = _acceptance_criteria_module().validate_payload(payload.get("acceptance_criteria"))
+    if criteria_error:
+        return f"payload {criteria_error}"
     for field in ("scope_in", "scope_out", "test_plan"):
         value = payload.get(field)
         if not isinstance(value, list) or not value or any(
@@ -234,7 +251,12 @@ def validate_implementation_approval(
     digest = approval.get("approved_plan_digest")
     if not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest, re.IGNORECASE) is None:
         return False, "approved_plan_digest が64桁の SHA-256 hex形式ではありません"
-    payload = extract_approved_plan_payload(report_text)
+    try:
+        payload = extract_approved_plan_payload(report_text)
+    except ImportError as exc:
+        return False, f"acceptance_criteria を読めません: {exc}"
+    except _acceptance_criteria_module().AcceptanceCriteriaError as exc:
+        return False, f"payload の受入条件を抽出できません: {exc}"
     payload_error = _validate_approved_plan_payload(payload)
     if payload_error:
         return False, payload_error

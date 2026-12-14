@@ -21,7 +21,7 @@ GATE_NAMES = (
     "gate-maintenance-docs.py",
     "gate-domain-write-scope.py",
 )
-IMPORT_ONLY_MODULES = ("domain_doc_scope.py",)
+IMPORT_ONLY_MODULES = ("domain_doc_scope.py", "acceptance_criteria.py")
 FUTURE_IMPORT = "from __future__ import annotations"
 
 

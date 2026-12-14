@@ -18,6 +18,7 @@ import re
 import sys
 from pathlib import Path
 
+import acceptance_criteria
 from domain_doc_scope import POLICY_ENABLED, classify_path
 
 REQUIRED_SECTIONS = [
@@ -151,6 +152,69 @@ def _load_step1_requirements_digest(filepath: str | None) -> str | None:
         re.IGNORECASE | re.MULTILINE,
     )
     return digest_match.group(1) if digest_match else None
+
+
+def _load_step1_memo_text(filepath: str | None) -> tuple[str | None, str | None]:
+    """Step1 envelope の investigation_memo_path が指す調査メモ本文を返す（本文, エラー理由）。
+
+    gate-artifact.py の Memo 解決と同じ規則: envelope 自身への参照、または envelope と同じ
+    ディレクトリにある同名ファイルだけを許可する。
+    """
+    if not filepath or not os.path.isfile(filepath):
+        return None, f"Step1 envelope がありません: {filepath!r}"
+    envelope = Path(filepath)
+    text = envelope.read_text(encoding="utf-8")
+    fm_match = re.match(r"^---\s*\n(.*?)\n---\s*\n", text, re.DOTALL)
+    if not fm_match:
+        return None, "Step1 envelope に front matter がありません"
+    path_match = re.search(
+        r"""^investigation_memo_path:[ \t]*["']?(.+?)["']?[ \t]*$""",
+        fm_match.group(1),
+        re.MULTILINE,
+    )
+    if not path_match:
+        return None, "Step1 envelope に investigation_memo_path がありません"
+    memo_ref = path_match.group(1).strip()
+    if memo_ref == str(envelope) or Path(memo_ref).name == envelope.name:
+        return text, None
+    candidate = envelope.parent / Path(memo_ref).name
+    if not candidate.is_file():
+        return None, f"investigation_memo_path の参照先を解決できません: {memo_ref!r}"
+    return candidate.read_text(encoding="utf-8"), None
+
+
+def _check_ac_text(content: str, step1_envelope_path: str | None) -> dict:
+    """レポートの AC を Step1 調査メモの確定済み受入条件と ID・本文で照合する（fail-closed）。"""
+    check = {"id": "G-REPORT-RA-AC-002", "status": "FAIL"}
+    memo_text, memo_error = _load_step1_memo_text(step1_envelope_path)
+    if memo_text is None:
+        check["message"] = f"Step1 調査メモを読めないため AC 本文を照合できません: {memo_error}"
+        return check
+    try:
+        expected = acceptance_criteria.extract_from_memo(memo_text)
+    except acceptance_criteria.AcceptanceCriteriaError as exc:
+        check["message"] = f"Step1 調査メモの確定済み受入条件を解析できません: {exc}"
+        return check
+    try:
+        actual = acceptance_criteria.extract_from_report(content)
+    except acceptance_criteria.AcceptanceCriteriaError as exc:
+        check["message"] = f"レポートの受入条件を解析できません: {exc}"
+        return check
+    diff = acceptance_criteria.compare(expected, actual)
+    problems = []
+    if diff["missing"]:
+        problems.append(f"確定 AC がレポートにありません: {', '.join(diff['missing'])}")
+    if diff["extra"]:
+        problems.append(f"確定 AC にない AC がレポートにあります: {', '.join(diff['extra'])}")
+    if diff["changed"]:
+        problems.append(f"本文が確定 AC と一致しません: {', '.join(diff['changed'])}")
+    if problems:
+        check["message"] = "; ".join(problems)
+        check["diff"] = diff
+        return check
+    check["status"] = "PASS"
+    check["message"] = f"受入条件 {len(actual)} 件の本文が Step1 調査メモと一致"
+    return check
 
 
 def _load_step1_campaign_slug(filepath: str | None) -> str | None:
@@ -338,6 +402,12 @@ def check_report(
             "status": "PASS",
             "message": f"受入条件 AC-ID {len(ac_matches)} 件充足",
         })
+
+    # --- G-REPORT-RA-AC-002: 受入条件の本文を Step1 調査メモの確定 AC と照合 (FAIL) ---
+    ac_text_check = _check_ac_text(content, step1_envelope_path)
+    if ac_text_check["status"] == "FAIL":
+        results["fail"] = True
+    results["checks"].append(ac_text_check)
 
     # --- G-REPORT-RA-DIGEST-001: requirements_digest 転記チェック (FAIL) ---
     digest_pattern = re.compile(
