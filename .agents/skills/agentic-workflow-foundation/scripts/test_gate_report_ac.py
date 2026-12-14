@@ -267,6 +267,63 @@ def test_acceptance_criteria_module_contract():
     }
 
 
+def test_nested_shorter_fence_does_not_close_outer_fence():
+    """外側が4バッククォートのフェンスでは、内側の3バッククォートで閉じず、本物の確定節を読む。"""
+    memo = (
+        "## 正規化済み要求\n要求\n\n"
+        "````markdown\n```\n## 確定済み受入条件\n- AC-001: fake\n## 例\n````\n\n"
+        + MEMO_BODY
+    )
+    criteria = AC.extract_from_memo(memo)
+    assert criteria["AC-001"] == "有効注文 0 件なら AddOrder を実行せず安全に終了する", criteria
+    assert "fake" not in " ".join(criteria.values())
+
+
+def test_closing_hash_heading_is_recognized_in_report():
+    """閉じ # 付きの見出しは抽出でき、重複があれば fail-closed で拒否する。"""
+    closed = REPORT.replace("## 2. 問題・要件の詳細", "## 2. 問題・要件の詳細 ##").replace(
+        "### 受入条件", "### 受入条件 ###"
+    )
+    assert _check(closed)["status"] == "PASS"
+    duplicated = closed.replace("## 3. 原因・背景", "### 受入条件 ###\n- AC-003: x\n\n## 3. 原因・背景")
+    assert "2 件" in _fail_message(duplicated)
+
+
+def test_memo_path_with_trailing_yaml_comment_resolves():
+    """front matter の行末コメント（引用符の内外）を除き、正しい参照先を解決する。"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        (root / "T--step1-memo.md").write_text(MEMO_BODY, encoding="utf-8")
+        for reference in (
+            'investigation_memo_path: ".agents/.artifacts/T--step1-memo.md" # memo',
+            "investigation_memo_path: .agents/.artifacts/T--step1-memo.md # memo",
+            "investigation_memo_path: .agents/.artifacts/T--step1-memo.md",
+        ):
+            envelope = root / "T--step1.md"
+            envelope.write_text(
+                f"---\ncampaign_slug: T\n{reference}\nrequirements_digest: {DIGEST}\n---\n",
+                encoding="utf-8",
+            )
+            text, error = GATE._load_step1_memo_text(str(envelope))
+            assert error is None and text == MEMO_BODY, (reference, error)
+
+
+def test_unreadable_memo_becomes_fail_reason_not_exception():
+    """不正な UTF-8 の調査メモは例外で止めず、G-REPORT-RA-AC-002 の FAIL 理由として返す。"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        (root / "T--step1-memo.md").write_bytes(b"\xff\xfe\x00bad")
+        envelope = root / "T--step1.md"
+        envelope.write_text(
+            "---\ncampaign_slug: T\ninvestigation_memo_path: .agents/.artifacts/T--step1-memo.md\n"
+            f"requirements_digest: {DIGEST}\n---\n",
+            encoding="utf-8",
+        )
+        check = GATE._check_ac_text(REPORT, str(envelope))
+    assert check["status"] == "FAIL" and check["id"] == "G-REPORT-RA-AC-002", check
+    assert "調査メモを読み込めません" in check["message"], check
+
+
 def main() -> int:
     tests = [
         test_matching_ac_passes_including_whitespace_only_differences,
@@ -278,6 +335,10 @@ def main() -> int:
         test_memo_resolution_and_parse_failures_fail_closed,
         test_gate_report_fails_when_ac_text_differs_and_exposes_id_in_json,
         test_acceptance_criteria_module_contract,
+        test_nested_shorter_fence_does_not_close_outer_fence,
+        test_closing_hash_heading_is_recognized_in_report,
+        test_memo_path_with_trailing_yaml_comment_resolves,
+        test_unreadable_memo_becomes_fail_reason_not_exception,
     ]
     for test in tests:
         test()

@@ -34,7 +34,7 @@ tech_contract:
 # 宣言されたすべての file action を実行する。コマンドは実行しない。
 # sealed tech_contract.provisioning.preflight_checks とは別の対話ポリシー。
 provisioning:
-  auto_approve: true
+  auto_approve: false
 
 # AI の GitHub 認証 provider（Phase 1.5 で root manifest.yaml > github_access へ投影）。
 #

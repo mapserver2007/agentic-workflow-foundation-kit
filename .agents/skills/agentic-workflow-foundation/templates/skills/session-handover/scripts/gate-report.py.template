@@ -154,6 +154,23 @@ def _load_step1_requirements_digest(filepath: str | None) -> str | None:
     return digest_match.group(1) if digest_match else None
 
 
+def _yaml_scalar_value(raw: str) -> str:
+    """front matter の単一行スカラーから値を取り出す（標準ライブラリのみ）。
+
+    引用符で囲まれた値は引用符の内側だけを返す。引用符のない値は、空白に続く `#` 以降を行末コメントとして除く。
+    gate-artifact.py の yaml.safe_load と同じ値になることを目標とする。
+    """
+    value = raw.strip()
+    if value[:1] in ("'", '"'):
+        end = value.find(value[0], 1)
+        if end != -1:
+            return value[1:end]
+    comment = re.search(r"[ \t]#", value)
+    if comment:
+        value = value[: comment.start()]
+    return value.strip()
+
+
 def _load_step1_memo_text(filepath: str | None) -> tuple[str | None, str | None]:
     """Step1 envelope の investigation_memo_path が指す調査メモ本文を返す（本文, エラー理由）。
 
@@ -163,24 +180,26 @@ def _load_step1_memo_text(filepath: str | None) -> tuple[str | None, str | None]
     if not filepath or not os.path.isfile(filepath):
         return None, f"Step1 envelope がありません: {filepath!r}"
     envelope = Path(filepath)
-    text = envelope.read_text(encoding="utf-8")
+    try:
+        text = envelope.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        return None, f"Step1 envelope を読み込めません: {exc}"
     fm_match = re.match(r"^---\s*\n(.*?)\n---\s*\n", text, re.DOTALL)
     if not fm_match:
         return None, "Step1 envelope に front matter がありません"
-    path_match = re.search(
-        r"""^investigation_memo_path:[ \t]*["']?(.+?)["']?[ \t]*$""",
-        fm_match.group(1),
-        re.MULTILINE,
-    )
-    if not path_match:
+    path_match = re.search(r"^investigation_memo_path:(.*)$", fm_match.group(1), re.MULTILINE)
+    memo_ref = _yaml_scalar_value(path_match.group(1)) if path_match else ""
+    if not memo_ref:
         return None, "Step1 envelope に investigation_memo_path がありません"
-    memo_ref = path_match.group(1).strip()
     if memo_ref == str(envelope) or Path(memo_ref).name == envelope.name:
         return text, None
     candidate = envelope.parent / Path(memo_ref).name
     if not candidate.is_file():
         return None, f"investigation_memo_path の参照先を解決できません: {memo_ref!r}"
-    return candidate.read_text(encoding="utf-8"), None
+    try:
+        return candidate.read_text(encoding="utf-8"), None
+    except (OSError, UnicodeError) as exc:
+        return None, f"調査メモを読み込めません: {exc}"
 
 
 def _check_ac_text(content: str, step1_envelope_path: str | None) -> dict:

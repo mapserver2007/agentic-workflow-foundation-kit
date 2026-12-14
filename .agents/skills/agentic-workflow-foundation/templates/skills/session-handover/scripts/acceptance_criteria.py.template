@@ -21,6 +21,7 @@ _MALFORMED_DEFINITION = re.compile(r"^[ \t]*(?:[-*][ \t]*)?(?i:ac)[-_ ]?[0-9]+[ 
 _DIGEST_LINE = re.compile(r"^[ \t]*(?:[-*][ \t]*)?(?:\*\*)?requirements_digest\b[^\n:：]*[:：]")
 _PLACEHOLDER = re.compile(r"^(?:\{[^{}]*\}|<[^<>]*>|TBD|TODO|未定|なし)$", re.IGNORECASE)
 _FENCE = re.compile(r"^[ \t]*(```|~~~)")
+_FENCE_OPEN = re.compile(r"^[ \t]*(`{3,}|~{3,})")
 
 
 class AcceptanceCriteriaError(ValueError):
@@ -43,14 +44,30 @@ def _heading_level(line: str) -> int:
 
 
 def _iter_lines(text: str):
-    """(行, フェンス外か) を返す。コードフェンス内の見出しは見出しとして扱わない。"""
-    in_fence = False
+    """(行, フェンス外か) を返す。コードフェンス内の見出しは見出しとして扱わない。
+
+    開始フェンスの文字と長さを保持し、終了は「同じ文字が開始以上の長さで続き、その後は空白のみ」の
+    行だけで閉じる（CommonMark 準拠）。内側の短いフェンスで外側のフェンスを閉じない。
+    """
+    fence: tuple | None = None
     for line in text.splitlines():
-        if _FENCE.match(line):
-            in_fence = not in_fence
-            yield line, False
+        if fence is None:
+            opened = _FENCE_OPEN.match(line)
+            if opened:
+                marker = opened.group(1)
+                fence = (marker[0], len(marker))
+                yield line, False
+                continue
+            yield line, True
             continue
-        yield line, not in_fence
+        char, length = fence
+        if _fence_closes(line, char, length):
+            fence = None
+        yield line, False
+
+
+def _fence_closes(line: str, char: str, length: int) -> bool:
+    return re.match(r"^ {0,3}" + re.escape(char) + "{" + str(length) + r",}[ \t]*$", line) is not None
 
 
 def _find_sections(text: str, heading_re: re.Pattern, level: int, end_level: int) -> list:
@@ -145,11 +162,13 @@ def extract_from_memo(text: str) -> dict:
 
 def extract_from_report(text: str) -> dict:
     """タスクレポートの「問題・要件の詳細 > 受入条件」から AC を抽出する。"""
+    # 見出しは閉じ `#`（`### 受入条件 ###`）を許容する。_heading_level の境界判定と同じ形式を扱うため。
     requirements = re.compile(
-        r"^##[ \t]+(?:[0-9]+\.[ \t]*)?" + re.escape(REPORT_REQUIREMENTS_HEADING) + r"[ \t]*$"
+        r"^##[ \t]+(?:[0-9]+\.[ \t]*)?" + re.escape(REPORT_REQUIREMENTS_HEADING)
+        + r"(?:[ \t]+#+)?[ \t]*$"
     )
     section = _single_section(text, requirements, 2, 2, REPORT_REQUIREMENTS_HEADING)
-    ac_heading = re.compile(r"^###[ \t]+" + re.escape(REPORT_AC_HEADING) + r"[ \t]*$")
+    ac_heading = re.compile(r"^###[ \t]+" + re.escape(REPORT_AC_HEADING) + r"(?:[ \t]+#+)?[ \t]*$")
     # 受入条件の節は、次の 1〜3 階層の見出しで終了する（G-REPORT-RA-AC-001 と同じ境界）。
     lines = _single_section("\n".join(section), ac_heading, 3, 3, f"{REPORT_AC_HEADING}")
     return _parse_definitions(lines, allow_digest_line=True)
